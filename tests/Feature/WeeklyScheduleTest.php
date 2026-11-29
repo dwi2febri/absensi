@@ -1,0 +1,119 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Employee;
+use App\Models\Shift;
+use App\Models\User;
+use App\Models\WorkSchedule;
+use App\Services\AttendanceService;
+use App\Services\RequestService;
+use App\Services\WorkCalendarService;
+use Carbon\CarbonImmutable;
+use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Laravel\Sanctum\Sanctum;
+use Tests\TestCase;
+
+class WeeklyScheduleTest extends TestCase
+{
+    use LazilyRefreshDatabase;
+
+    private function activate(array $weekdays = [1, 2, 3, 4, 5]): Shift
+    {
+        $shift = Shift::create(['name' => 'Reguler', 'start_time' => '07:45', 'end_time' => '16:00', 'grace_minutes' => 5, 'weekdays' => $weekdays]);
+        app(WorkCalendarService::class)->activate(User::factory()->create(['role' => 'super_admin']), $shift);
+
+        return $shift;
+    }
+
+    public function test_weekly_pattern_applies_to_existing_and_future_employees(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-11-30 08:00', 'Asia/Jakarta'));
+        $existing = Employee::factory()->create();
+        $this->activate();
+        $new = Employee::factory()->create();
+        foreach ([$existing, $new] as $employee) {
+            $this->assertCount(5, app(WorkCalendarService::class)->range($employee, '2026-11-30', '2026-12-06'));
+        }
+        $this->assertDatabaseCount('work_schedules', 0);
+    }
+
+    public function test_six_day_pattern_includes_saturday_but_excludes_holidays_and_sunday(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-11-30', 'Asia/Jakarta'));
+        $this->activate([1, 2, 3, 4, 5, 6]);
+        DB::table('holidays')->insert(['date' => '2026-12-01', 'name' => 'Libur']);
+        $rows = app(WorkCalendarService::class)->range(Employee::factory()->create(), '2026-11-30', '2026-12-06');
+        $this->assertCount(5, $rows);
+        $this->assertContains('2026-12-05', array_column($rows, 'work_date'));
+        $this->assertNotContains('2026-12-01', array_column($rows, 'work_date'));
+    }
+
+    public function test_custom_weekdays_and_manual_override_are_respected(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-11-30', 'Asia/Jakarta'));
+        $this->activate([1, 3]);
+        $employee = Employee::factory()->create();
+        $special = Shift::create(['name' => 'Khusus', 'start_time' => '10:00', 'end_time' => '18:00']);
+        WorkSchedule::create(['employee_id' => $employee->id, 'shift_id' => $special->id, 'work_date' => '2026-12-01']);
+        $rows = app(WorkCalendarService::class)->range($employee, '2026-11-30', '2026-12-06');
+        $this->assertCount(3, $rows);
+        $this->assertSame('Khusus', $rows[1]['name']);
+    }
+
+    public function test_activation_keeps_previous_period_snapshot(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-11-23', 'Asia/Jakarta'));
+        $first = $this->activate();
+        $this->travelTo(CarbonImmutable::parse('2026-11-30', 'Asia/Jakarta'));
+        $this->activate([1, 2, 3, 4, 5, 6]);
+        $first->update(['name' => 'Edited', 'start_time' => '09:00']);
+        $rows = app(WorkCalendarService::class)->range(Employee::factory()->create(), '2026-11-23', '2026-12-06');
+        $this->assertCount(11, $rows);
+        $this->assertSame('Reguler', $rows[0]['name']);
+        $this->assertSame('07:45', substr($rows[0]['start_time'], 0, 5));
+    }
+
+    public function test_activation_endpoint_and_weekday_validation(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-11-30', 'Asia/Jakarta'));
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $payload = ['name' => 'Senin Sabtu', 'start_time' => '07:45', 'end_time' => '16:00', 'grace_minutes' => 0, 'weekdays' => [1, 2, 3, 4, 5, 6], 'activate_all' => true];
+        $this->actingAs($admin)->post('/admin/shifts', $payload)->assertSessionHasNoErrors();
+        $this->assertDatabaseCount('weekly_schedule_activations', 1);
+        $this->post('/admin/shifts', [...$payload, 'weekdays' => []])->assertSessionHasErrors('weekdays');
+        $this->post('/admin/shifts', [...$payload, 'weekdays' => [8]])->assertSessionHasErrors('weekdays.0');
+        $this->post('/admin/shifts', [...$payload, 'weekdays' => [1, 1]])->assertSessionHasErrors('weekdays.0');
+        $this->assertDatabaseCount('shifts', 1);
+    }
+
+    public function test_scoped_admin_cannot_activate_a_company_wide_pattern(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin_sdm', 'all_offices' => false]);
+        $this->actingAs($admin)->post('/admin/shifts', ['name' => 'Test', 'start_time' => '08:00', 'end_time' => '16:00', 'grace_minutes' => 0, 'activate_all' => true])->assertForbidden();
+        $this->assertDatabaseCount('shifts', 0);
+    }
+
+    public function test_attendance_uses_recurring_schedule_without_daily_assignments(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-11-30 08:00', 'Asia/Jakarta'));
+        $this->activate();
+        $snapshot = app(AttendanceService::class)->schedule(Employee::factory()->create(), 'check-in');
+        $this->assertSame('2026-11-30', $snapshot['work_date']);
+        $this->assertSame(5, $snapshot['grace_minutes']);
+    }
+
+    public function test_mobile_api_and_leave_count_use_the_same_weekly_schedule(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-11-30 08:00', 'Asia/Jakarta'));
+        $this->activate([1, 2, 3, 4, 5, 6]);
+        $employee = Employee::factory()->create();
+        DB::table('holidays')->insert(['date' => '2026-12-01', 'name' => 'Libur']);
+        Sanctum::actingAs(User::findOrFail($employee->user_id), ['mobile']);
+        $this->getJson('/api/v1/me/schedule?from=2026-11-30&to=2026-12-06')->assertOk()->assertJsonCount(5, 'data');
+        $request = app(RequestService::class)->submit($employee, ['type' => 'cuti', 'start_date' => '2026-11-30', 'end_date' => '2026-12-06', 'reason' => 'Keluarga']);
+        $this->assertEquals(5, $request->duration);
+        $this->getJson('/api/v1/me/schedule?from=2026-01-01&to=2028-01-01')->assertUnprocessable();
+    }
+}

@@ -1,0 +1,176 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\AttendanceEvent;
+use App\Models\AttendanceSession;
+use App\Models\Employee;
+use App\Models\EmployeeRequest;
+use Carbon\CarbonImmutable as Carbon;
+use Illuminate\Support\Facades\DB;
+
+class AttendanceService
+{
+    public function __construct(private FaceVerificationProvider $faces, private FacePhotoMatcher $photoMatcher, private FaceEnrollmentService $enrollments, private AttendancePhotoStore $photos) {}
+
+    public function schedule(Employee $employee, string $action): array
+    {
+        $now = Carbon::now('Asia/Jakarta');
+        $today = $now->toDateString();
+        $yesterday = $now->subDay()->toDateString();
+        $sessions = AttendanceSession::where('employee_id', $employee->id)
+            ->whereBetween('work_date', [$yesterday, $today])->get()->keyBy('work_date');
+        if ($currentSnapshot = $sessions->get($today)?->schedule_snapshot) {
+            return $currentSnapshot;
+        }
+        if ($action === 'check-out') {
+            $previousSnapshot = $sessions->get($yesterday)?->schedule_snapshot;
+            if (isset($previousSnapshot['end'])) {
+                $end = Carbon::parse($previousSnapshot['end']);
+                if ($end->gte($now->startOfDay()) && $now->lte($end->addHours(4))) {
+                    return $previousSnapshot;
+                }
+            }
+        }
+        $calendar = app(WorkCalendarService::class);
+        $schedules = collect($calendar->range($employee, $yesterday, $today))->keyBy('work_date');
+        $current = $schedules->has($today) ? $calendar->snapshot($schedules[$today]) : null;
+        if ($current && $now->gte(Carbon::parse($current['start']))) {
+            return $current;
+        }
+        if ($schedules->has($yesterday)) {
+            $previous = $calendar->snapshot($schedules[$yesterday]);
+            if ($now->lte(Carbon::parse($previous['end']))) {
+                return $previous;
+            }
+        }
+        if ($current) {
+            return $current;
+        }
+        ApiError::fail('SCHEDULE_NOT_FOUND', 'Jadwal kerja belum tersedia untuk tanggal ini.');
+    }
+
+    public static function distance(float $lat, float $lon, float $targetLat, float $targetLon): float
+    {
+        $a = sin(deg2rad($targetLat - $lat) / 2) ** 2 + cos(deg2rad($lat)) * cos(deg2rad($targetLat)) * sin(deg2rad($targetLon - $lon) / 2) ** 2;
+
+        return 6371000 * 2 * asin(sqrt(min(1, $a)));
+    }
+
+    public function summary(Employee $employee, string $from, string $to): array
+    {
+        $counts = ['absent' => 0, 'late_clock_in' => 0, 'early_clock_out' => 0, 'no_clock_in' => 0, 'no_clock_out' => 0];
+        $now = Carbon::now('Asia/Jakarta');
+        $today = $now->toDateString();
+        if ($from > $today) {
+            return $counts;
+        }
+
+        $to = min($to, $today);
+        $calendar = app(WorkCalendarService::class);
+        $schedules = collect($calendar->range($employee, $from, $to))->keyBy('work_date');
+        $sessions = AttendanceSession::where('employee_id', $employee->id)->whereBetween('work_date', [$from, $to])->get()->keyBy('work_date');
+        $excused = EmployeeRequest::where('employee_id', $employee->id)->where('status', 'approved')
+            ->whereIn('type', ['cuti', 'sakit', 'izin'])->where('start_date', '<=', $to)->where('end_date', '>=', $from)
+            ->get(['start_date', 'end_date']);
+
+        foreach ($sessions as $date => $session) {
+            $counts['late_clock_in'] += (int) ($session->status === 'terlambat' || $session->late_minutes > 0);
+            $counts['early_clock_out'] += (int) ($session->check_out_at !== null && $session->early_minutes > 0);
+            $end = $session->schedule_snapshot['end'] ?? ($schedules->has($date) ? $calendar->snapshot($schedules[$date])['end'] : null);
+            $finished = $end === null ? $date < $today : $now->gte(Carbon::parse($end));
+            $counts['no_clock_out'] += (int) ($finished && $session->check_in_at !== null && $session->check_out_at === null);
+        }
+
+        foreach ($schedules as $date => $schedule) {
+            $session = $sessions->get($date);
+            if ($session?->check_in_at !== null || $excused->contains(fn (EmployeeRequest $request) => $request->getRawOriginal('start_date') <= $date && $request->getRawOriginal('end_date') >= $date)) {
+                continue;
+            }
+            $snapshot = $calendar->snapshot($schedule);
+            if ($date < $today && $now->gte(Carbon::parse($snapshot['end']))) {
+                $counts['absent']++;
+            } elseif ($now->gte(Carbon::parse($snapshot['start']))) {
+                $counts['no_clock_in']++;
+            }
+        }
+
+        return $counts;
+    }
+
+    public function matchLocation(Employee $employee, array $data, string $action): array
+    {
+        if ($data['accuracy_m'] > config('hadir.gps_max_accuracy')) {
+            ApiError::fail('GPS_INACCURATE', 'Akurasi GPS harus 50 meter atau lebih baik.');
+        }
+        $age = Carbon::parse($data['captured_at'])->diffInSeconds(Carbon::now(), false);
+        if ($age > config('hadir.gps_max_age') || $age < -10) {
+            ApiError::fail('LOCATION_EXPIRED', 'Data GPS kedaluwarsa atau waktu perangkat tidak valid.');
+        }
+        $profile = app(EmployeeLocationService::class)->forEmployee($employee);
+        $permission = $action === 'check-in' ? 'allow_check_in' : 'allow_check_out';
+        $locations = collect($profile['locations'])->filter(fn ($entry) => $entry['permissions'][$permission])->map(fn ($entry) => $entry['location']);
+        if ($locations->isEmpty()) {
+            ApiError::fail('LOCATION_NOT_ALLOWED', 'Belum ada titik kantor atau lokasi tambahan yang aktif dan disetujui untuk absensi ini.');
+        }
+        $matches = [];
+        foreach ($locations as $location) {
+            $distance = self::distance($data['latitude'], $data['longitude'], $location->latitude, $location->longitude);
+            if ($distance <= $location->radius_m) {
+                $matches[] = ['location' => $location, 'distance' => $distance];
+            }
+        }
+        if (! $matches) {
+            ApiError::fail('OUTSIDE_RADIUS', 'Anda berada di luar radius seluruh lokasi yang diizinkan.');
+        }
+        usort($matches, fn ($a, $b) => $a['distance'] <=> $b['distance']);
+
+        return $matches[0];
+    }
+
+    public function record(Employee $employee, array $data, string $action, int $tokenId): array
+    {
+        return DB::transaction(function () use ($employee, $data, $action, $tokenId) {
+            DB::table('employees')->where('id', $employee->id)->lockForUpdate()->first();
+            $challenge = DB::table('attendance_challenges')->where('id', $data['challenge_id'])->lockForUpdate()->first();
+            if (! $challenge || $challenge->employee_id !== $employee->id || $challenge->token_id != $tokenId || $challenge->device_id !== $data['device_id'] || $challenge->action !== $action || $challenge->used_at || Carbon::parse($challenge->expires_at)->isPast()) {
+                ApiError::fail('CHALLENGE_EXPIRED', 'Challenge tidak berlaku, telah dipakai, atau tidak cocok.');
+            }
+            $device = DB::table('employee_devices')->where('employee_id', $employee->id)->where('device_id', $data['device_id'])->where('active', true)->first();
+            if (! $device) {
+                ApiError::fail('DEVICE_NOT_ALLOWED', 'Perangkat tidak terdaftar atau dicabut.');
+            }
+            $match = $this->matchLocation($employee, $data, $action);
+            $schedule = $this->schedule($employee, $action);
+            $session = AttendanceSession::where('employee_id', $employee->id)->where('work_date', $schedule['work_date'])->first();
+            if ($action === 'check-out' && $session?->check_in_at === null) {
+                ApiError::fail('NO_OPEN_SESSION', 'Clock In harus tercatat sebelum Clock Out.', 409);
+            }
+            if ($action === 'check-out' && config('hadir.same_checkout_location')) {
+                $entry = AttendanceEvent::where('attendance_session_id', $session->id)->where('action', 'check-in')->orderBy('id')->first();
+                if (! $entry || $entry->attendance_location_id !== $match['location']->id) {
+                    ApiError::fail('LOCATION_NOT_ALLOWED', 'Clock Out memerlukan lokasi Clock In yang tercatat dan sama.');
+                }
+            }
+            $usesPhoto = $this->enrollments->usesPhotoMatching($employee);
+            $face = $usesPhoto
+                ? $this->photoMatcher->verify($this->enrollments->registeredPhoto($employee), $data['face_capture'])
+                : $this->faces->verify($employee, $challenge, $data['face_capture']);
+            $now = Carbon::now('UTC');
+            if ($session === null) {
+                $late = max(0, (int) ceil(Carbon::parse($schedule['start'])->addMinutes($schedule['grace_minutes'])->diffInMinutes($now, false)));
+                $session = AttendanceSession::create(['employee_id' => $employee->id, 'work_date' => $schedule['work_date'], 'status' => $late ? 'terlambat' : 'hadir', 'check_in_at' => $now, 'late_minutes' => $late, 'schedule_snapshot' => $schedule, 'employee_snapshot' => ['name' => $employee->name, 'nip' => $employee->nip, 'office_id' => $employee->office_id, 'office_name' => DB::table('offices')->where('id', $employee->office_id)->value('name')]]);
+            } elseif ($action === 'check-out') {
+                $session->update(['check_out_at' => $now, 'early_minutes' => max(0, (int) ceil($now->diffInMinutes(Carbon::parse($schedule['end']), false)))]);
+            }
+            $event = AttendanceEvent::create(['attendance_session_id' => $session->id, 'attendance_location_id' => $match['location']->id, 'action' => $action, 'server_time' => $now, 'location_snapshot' => $match['location']->only(['id', 'name', 'office_id', 'latitude', 'longitude', 'radius_m']), 'latitude' => $data['latitude'], 'longitude' => $data['longitude'], 'accuracy_m' => $data['accuracy_m'], 'distance_m' => round($match['distance'], 2), 'face_result' => $face, 'device_id' => $data['device_id']]);
+            if ($usesPhoto) {
+                $this->photos->store($event->id, $data['face_capture']);
+            }
+            DB::table('attendance_challenges')->where('id', $challenge->id)->update(['used_at' => $now]);
+            DB::table('face_verification_attempts')->insert(['employee_id' => $employee->id, 'challenge_id' => $challenge->id, 'outcome' => 'passed', 'created_at' => $now, 'updated_at' => $now]);
+
+            return ['transaction_id' => $event->id, 'status' => $session->status, 'server_time' => $now->toIso8601String(), 'matched_location' => $event->location_snapshot, 'distance_m' => (float) $event->distance_m, 'attendance_session' => $session->toArray()];
+        }, 3);
+    }
+}

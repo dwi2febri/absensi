@@ -1,0 +1,3234 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Siabsen BKK Jateng Mobile API",
+    "version": "1.0.0",
+    "description": "REST backend untuk iOS/Android. Header Accept: application/json dan Authorization: Bearer <token>. Koordinat WGS84, meter, timestamp ISO 8601 UTC, UI Asia/Jakarta. Data pegawai berasal SIMPEG. Domain errors: LOCATION_NOT_ALLOWED, OUTSIDE_RADIUS, GPS_INACCURATE, LOCATION_EXPIRED, FACE_MISMATCH, LIVENESS_FAILED, CHALLENGE_EXPIRED, ALREADY_CHECKED_IN, SCHEDULE_NOT_FOUND, FACE_PROVIDER_UNAVAILABLE, IDEMPOTENCY_CONFLICT, REQUEST_ALREADY_DECIDED, LEAVE_BALANCE_INSUFFICIENT. Semua endpoint autentikasi maksimal 120 permintaan/menit selain login 5/menit. Status 200 digunakan untuk POST yang menghasilkan data, 204 untuk logout/delete/read. Login dan GET /me mengembalikan onboarding; jika requires_enrollment=true tampilkan pendaftaran wajah sebelum layar absensi. Absensi ditolak dengan 403 FACE_ENROLLMENT_REQUIRED jika wajah belum terdaftar."
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:8766/api/v1",
+      "description": "Lokal (iOS simulator memakai alamat host yang dapat dijangkau)"
+    },
+    {
+      "url": "https://{host}/api/v1",
+      "variables": {
+        "host": {
+          "default": "hadir.example.com"
+        }
+      },
+      "description": "Ganti domain produksi"
+    }
+  ],
+  "paths": {
+    "/auth/login": {
+      "post": {
+        "summary": "Login pegawai",
+        "description": "Login menggunakan ID pegawai melalui field login. Kata sandi awal sama dengan ID pegawai untuk akun baru, disimpan sebagai hash dan tidak direset pada sinkronisasi. Email akun tetap didukung. Maksimal 5 percobaan/menit.",
+        "operationId": "post_auth_login",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Berhasil",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Token"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token tidak valid atau kedaluwarsa"
+          },
+          "403": {
+            "description": "Akun nonaktif atau tidak berwenang"
+          },
+          "404": {
+            "description": "Tidak ditemukan / milik pegawai lain"
+          },
+          "422": {
+            "description": "Validasi atau aturan bisnis gagal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ValidationError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Terlalu banyak permintaan"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Login"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/logout": {
+      "post": {
+        "summary": "Cabut token saat ini",
+        "description": "",
+        "operationId": "post_auth_logout",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Berhasil"
+          },
+          "401": {
+            "description": "Token tidak valid atau kedaluwarsa"
+          },
+          "403": {
+            "description": "Akun nonaktif atau tidak berwenang"
+          },
+          "404": {
+            "description": "Tidak ditemukan / milik pegawai lain"
+          },
+          "422": {
+            "description": "Validasi atau aturan bisnis gagal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ValidationError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Terlalu banyak permintaan"
+          }
+        }
+      }
+    },
+    "/me": {
+      "get": {
+        "summary": "Profil pegawai yang login",
+        "description": "",
+        "operationId": "get_me",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Berhasil",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Employee"
+                    },
+                    "server_time": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token tidak valid atau kedaluwarsa"
+          },
+          "403": {
+            "description": "Akun nonaktif atau tidak berwenang"
+          },
+          "404": {
+            "description": "Tidak ditemukan / milik pegawai lain"
+          },
+          "422": {
+            "description": "Validasi atau aturan bisnis gagal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ValidationError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Terlalu banyak permintaan"
+          }
+        }
+      }
+    },
+    "/me/attendance-locations": {
+      "get": {
+        "summary": "Lokasi kantor default dan lokasi tambahan yang diizinkan",
+        "description": "Lokasi aktif dan sudah ditinjau pada kantor penempatan otomatis diizinkan. Tidak mewarisi lokasi cabang induk atau kantor lain. Penugasan tambahan harus masih berlaku; izin masuk/pulang pada penugasan aktif tetap diperiksa. Lokasi nonaktif, kantor nonaktif, atau requires_review=true tidak dikembalikan. Gunakan permissions pada setiap lokasi. assignment bernilai null untuk default kantor tanpa penugasan manual.",
+        "operationId": "get_me_attendance_locations",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Berhasil",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "assignment": {
+                            "type": [
+                              "object",
+                              "null"
+                            ]
+                          },
+                          "location": {
+                            "$ref": "#/components/schemas/Location"
+                          },
+                          "source": {
+                            "type": "string",
+                            "enum": [
+                              "office_default",
+                              "manual"
+                            ]
+                          },
+                          "permissions": {
+                            "type": "object",
+                            "properties": {
+                              "allow_check_in": {
+                                "type": "boolean"
+                              },
+                              "allow_check_out": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "allow_check_in",
+                              "allow_check_out"
+                            ]
+                          }
+                        }
+                      }
+                    },
+                    "default_office": {
+                      "type": "object",
+                      "properties": {
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "ready",
+                            "missing",
+                            "review",
+                            "inactive",
+                            "unassigned",
+                            "restricted"
+                          ]
+                        },
+                        "office_id": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        "office_code": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "office_name": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "default_count": {
+                          "type": "integer"
+                        },
+                        "additional_count": {
+                          "type": "integer"
+                        },
+                        "allowed_count": {
+                          "type": "integer"
+                        },
+                        "review_count": {
+                          "type": "integer"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token tidak valid atau kedaluwarsa"
+          },
+          "403": {
+            "description": "Akun nonaktif atau tidak berwenang"
+          },
+          "404": {
+            "description": "Tidak ditemukan / milik pegawai lain"
+          },
+          "422": {
+            "description": "Validasi atau aturan bisnis gagal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ValidationError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Terlalu banyak permintaan"
+          }
+        }
+      }
+    },
+    "/me/schedule": {
+      "get": {
+        "summary": "Jadwal pegawai",
+        "description": "Jam shift ditampilkan dalam WIB. Jika jam pulang <= masuk maka pulang di hari berikutnya. Default hari ini sampai satu bulan.",
+        "operationId": "get_me_schedule",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Berhasil",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "integer"
+                          },
+                          "work_date": {
+                            "type": "string",
+                            "format": "date"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "start_time": {
+                            "type": "string"
+                          },
+                          "end_time": {
+                            "type": "string"
+                          },
+                          "grace_minutes": {
+                            "type": "integer"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token tidak valid atau kedaluwarsa"
+          },
+          "403": {
+            "description": "Akun nonaktif atau tidak berwenang"
+          },
+          "404": {
+            "description": "Tidak ditemukan / milik pegawai lain"
+          },
+          "422": {
+            "description": "Validasi atau aturan bisnis gagal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ValidationError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Terlalu banyak permintaan"
+          }
+        },
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          }
+        ]
+      }
+    },
+    "/face/enrollments": {
+      "get": {
+        "summary": "Status pendaftaran wajah akun sendiri",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Status pendaftaran wajah",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/FaceEnrollmentStatus"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token tidak valid"
+          }
+        }
+      },
+      "post": {
+        "summary": "Pendaftaran wajah mandiri pada login pertama Android/iOS",
+        "description": "Akun pegawai aktif hanya dapat mendaftarkan wajah sendiri sekali. Daftarkan perangkat dan minta challenge terlebih dahulu. Capture wajib berasal dari SDK penyedia wajah dan bukti liveness terikat nonce. employee_id dilarang. Challenge terikat akun, token, perangkat dan berlaku dua menit; pada hasil gagal minta challenge baru.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "challenge_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "device_id": {
+                    "type": "string",
+                    "maxLength": 100
+                  },
+                  "capture": {
+                    "type": "string",
+                    "maxLength": 5000000
+                  },
+                  "consent": {
+                    "type": "boolean",
+                    "const": true
+                  }
+                },
+                "required": [
+                  "challenge_id",
+                  "device_id",
+                  "capture",
+                  "consent"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Status pendaftaran wajah",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/FaceEnrollmentStatus"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token tidak valid"
+          },
+          "403": {
+            "description": "Akun/perangkat tidak diizinkan"
+          },
+          "409": {
+            "description": "Sudah terdaftar atau challenge sudah dipakai/kedaluwarsa"
+          },
+          "422": {
+            "description": "Data tidak valid, kualitas tidak cukup, atau liveness gagal"
+          },
+          "503": {
+            "description": "Layanan wajah belum dikonfigurasi/tidak tersedia"
+          }
+        }
+      }
+    },
+    "/devices": {
+      "get": {
+        "summary": "Daftar perangkat sendiri",
+        "description": "",
+        "operationId": "get_devices",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Berhasil",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Device"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token tidak valid atau kedaluwarsa"
+          },
+          "403": {
+            "description": "Akun nonaktif atau tidak berwenang"
+          },
+          "404": {
+            "description": "Tidak ditemukan / milik pegawai lain"
+          },
+          "422": {
+            "description": "Validasi atau aturan bisnis gagal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ValidationError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Terlalu banyak permintaan"
+          }
+        }
+      },
+      "post": {
+        "summary": "Daftarkan perangkat",
+        "description": "device_id stabil milik instalasi aplikasi. Identitas ini bukan bukti device attestation. Perangkat dicabut tidak dapat diaktifkan ulang oleh pegawai.",
+        "operationId": "post_devices",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Berhasil",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Device"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token tidak valid atau kedaluwarsa"
+          },
+          "403": {
+            "description": "Akun nonaktif atau tidak berwenang"
+          },
+          "404": {
+            "description": "Tidak ditemukan / milik pegawai lain"
+          },
+          "422": {
+            "description": "Validasi atau aturan bisnis gagal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ValidationError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Terlalu banyak permintaan"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Device"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/devices/{device}": {
+      "delete": {
+        "summary": "Cabut perangkat sendiri",
+        "description": "",
+        "operationId": "delete_devices_device",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Berhasil"
+          },
+          "401": {
+            "description": "Token tidak valid atau kedaluwarsa"
+          },
+          "403": {
+            "description": "Akun nonaktif atau tidak berwenang"
+          },
+          "404": {
+            "description": "Tidak ditemukan / milik pegawai lain"
+          },
+          "422": {
+            "description": "Validasi atau aturan bisnis gagal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ValidationError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Terlalu banyak permintaan"
+          }
+        },
+        "parameters": [
+          {
+            "name": "device",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ]
+      }
+    },
+    "/attendance/challenges": {
+      "post": {
+        "summary": "Buat challenge sekali pakai",
+        "description": "Berlaku 120 detik; terikat pegawai, token, device_id, dan aksi. Teruskan nonce ke SDK provider. Challenge sukses atau biometrik gagal tidak dapat dipakai lagi.",
+        "operationId": "post_attendance_challenges",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Berhasil",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Challenge"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token tidak valid atau kedaluwarsa"
+          },
+          "403": {
+            "description": "Akun nonaktif atau tidak berwenang"
+          },
+          "404": {
+            "description": "Tidak ditemukan / milik pegawai lain"
+          },
+          "422": {
+            "description": "Validasi atau aturan bisnis gagal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ValidationError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Terlalu banyak permintaan"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChallengeInput"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/attendance/check-in": {
+      "post": {
+        "summary": "Absen masuk",
+        "description": "WGS84; meter; waktu transaksi dari server UTC. GPS maksimal usia 120 detik dan akurasi 50 m. Memilih lokasi terdekat di antara seluruh lokasi yang diizinkan dan cocok radius. Wajah/liveness wajib. Pulang dapat berbeda lokasi sesuai izin kecuali kebijakan ATTENDANCE_SAME_LOCATION=true.",
+        "operationId": "post_attendance_check_in",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Berhasil",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttendanceResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token tidak valid atau kedaluwarsa"
+          },
+          "403": {
+            "description": "Akun nonaktif atau tidak berwenang"
+          },
+          "404": {
+            "description": "Tidak ditemukan / milik pegawai lain"
+          },
+          "422": {
+            "description": "Validasi atau aturan bisnis gagal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ValidationError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Terlalu banyak permintaan"
+          },
+          "409": {
+            "description": "Konflik idempotensi atau status transaksi",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Provider wajah belum diatur/tidak tersedia. Tidak ada absensi yang dicatat.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            },
+            "description": "UUID unik per operasi. Ulangi kunci dan payload identik saat retry. Payload berbeda mengembalikan 409."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AttendanceInput"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/attendance/check-out": {
+      "post": {
+        "summary": "Absen pulang",
+        "description": "WGS84; meter; waktu transaksi dari server UTC. GPS maksimal usia 120 detik dan akurasi 50 m. Memilih lokasi terdekat di antara seluruh lokasi yang diizinkan dan cocok radius. Wajah/liveness wajib. Pulang dapat berbeda lokasi sesuai izin kecuali kebijakan ATTENDANCE_SAME_LOCATION=true.",
+        "operationId": "post_attendance_check_out",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Berhasil",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttendanceResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token tidak valid atau kedaluwarsa"
+          },
+          "403": {
+            "description": "Akun nonaktif atau tidak berwenang"
+          },
+          "404": {
+            "description": "Tidak ditemukan / milik pegawai lain"
+          },
+          "422": {
+            "description": "Validasi atau aturan bisnis gagal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ValidationError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Terlalu banyak permintaan"
+          },
+          "409": {
+            "description": "Konflik idempotensi atau status transaksi",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Provider wajah belum diatur/tidak tersedia. Tidak ada absensi yang dicatat.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            },
+            "description": "UUID unik per operasi. Ulangi kunci dan payload identik saat retry. Payload berbeda mengembalikan 409."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AttendanceInput"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/attendance/history": {
+      "get": {
+        "summary": "Riwayat sesi sendiri",
+        "description": "",
+        "operationId": "get_attendance_history",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Berhasil",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "current_page": {
+                      "type": "integer"
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Session"
+                      }
+                    },
+                    "per_page": {
+                      "type": "integer",
+                      "const": 20
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "last_page": {
+                      "type": "integer"
+                    },
+                    "next_page_url": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token tidak valid atau kedaluwarsa"
+          },
+          "403": {
+            "description": "Akun nonaktif atau tidak berwenang"
+          },
+          "404": {
+            "description": "Tidak ditemukan / milik pegawai lain"
+          },
+          "422": {
+            "description": "Validasi atau aturan bisnis gagal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ValidationError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Terlalu banyak permintaan"
+          }
+        },
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ]
+      }
+    },
+    "/attendance/transactions/{event}": {
+      "get": {
+        "summary": "Detail transaksi sendiri",
+        "description": "",
+        "operationId": "get_attendance_transactions_event",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Berhasil",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "integer"
+                        },
+                        "attendance_session_id": {
+                          "type": "integer"
+                        },
+                        "action": {
+                          "type": "string"
+                        },
+                        "server_time": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "location_snapshot": {
+                          "$ref": "#/components/schemas/Location"
+                        },
+                        "latitude": {
+                          "type": "number"
+                        },
+                        "longitude": {
+                          "type": "number"
+                        },
+                        "accuracy_m": {
+                          "type": "string"
+                        },
+                        "distance_m": {
+                          "type": "string"
+                        },
+                        "face_result": {
+                          "type": "object"
+                        },
+                        "device_id": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token tidak valid atau kedaluwarsa"
+          },
+          "403": {
+            "description": "Akun nonaktif atau tidak berwenang"
+          },
+          "404": {
+            "description": "Tidak ditemukan / milik pegawai lain"
+          },
+          "422": {
+            "description": "Validasi atau aturan bisnis gagal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ValidationError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Terlalu banyak permintaan"
+          }
+        },
+        "parameters": [
+          {
+            "name": "event",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ]
+      }
+    },
+    "/requests": {
+      "get": {
+        "summary": "Daftar pengajuan sendiri",
+        "description": "",
+        "operationId": "get_requests",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Berhasil",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "current_page": {
+                      "type": "integer"
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Request"
+                      }
+                    },
+                    "per_page": {
+                      "type": "integer",
+                      "const": 20
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "last_page": {
+                      "type": "integer"
+                    },
+                    "next_page_url": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token tidak valid atau kedaluwarsa"
+          },
+          "403": {
+            "description": "Akun nonaktif atau tidak berwenang"
+          },
+          "404": {
+            "description": "Tidak ditemukan / milik pegawai lain"
+          },
+          "422": {
+            "description": "Validasi atau aturan bisnis gagal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ValidationError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Terlalu banyak permintaan"
+          }
+        },
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ]
+      },
+      "post": {
+        "summary": "Kirim pengajuan",
+        "description": "Approver dipilih server. Pada /reimbursements, type otomatis klaim. Klaim membutuhkan amount; lembur membutuhkan duration menit. Cuti dihitung dari jadwal setelah dikurangi hari libur. Koreksi membutuhkan details.session_id dan proposed_check_in. Identitas pegawai tidak diterima dari klien.",
+        "operationId": "post_requests",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Berhasil",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Request"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token tidak valid atau kedaluwarsa"
+          },
+          "403": {
+            "description": "Akun nonaktif atau tidak berwenang"
+          },
+          "404": {
+            "description": "Tidak ditemukan / milik pegawai lain"
+          },
+          "422": {
+            "description": "Validasi atau aturan bisnis gagal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ValidationError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Terlalu banyak permintaan"
+          },
+          "409": {
+            "description": "Konflik idempotensi atau status transaksi",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            },
+            "description": "UUID unik per operasi. Ulangi kunci dan payload identik saat retry. Payload berbeda mengembalikan 409."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RequestInput"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/reimbursements": {
+      "get": {
+        "summary": "Daftar klaim sendiri",
+        "description": "",
+        "operationId": "get_reimbursements",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Berhasil",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "current_page": {
+                      "type": "integer"
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Request"
+                      }
+                    },
+                    "per_page": {
+                      "type": "integer",
+                      "const": 20
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "last_page": {
+                      "type": "integer"
+                    },
+                    "next_page_url": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token tidak valid atau kedaluwarsa"
+          },
+          "403": {
+            "description": "Akun nonaktif atau tidak berwenang"
+          },
+          "404": {
+            "description": "Tidak ditemukan / milik pegawai lain"
+          },
+          "422": {
+            "description": "Validasi atau aturan bisnis gagal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ValidationError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Terlalu banyak permintaan"
+          }
+        },
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ]
+      },
+      "post": {
+        "summary": "Kirim klaim",
+        "description": "Approver dipilih server. Pada /reimbursements, type otomatis klaim. Klaim membutuhkan amount; lembur membutuhkan duration menit. Cuti dihitung dari jadwal setelah dikurangi hari libur. Koreksi membutuhkan details.session_id dan proposed_check_in. Identitas pegawai tidak diterima dari klien.",
+        "operationId": "post_reimbursements",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Berhasil",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Request"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token tidak valid atau kedaluwarsa"
+          },
+          "403": {
+            "description": "Akun nonaktif atau tidak berwenang"
+          },
+          "404": {
+            "description": "Tidak ditemukan / milik pegawai lain"
+          },
+          "422": {
+            "description": "Validasi atau aturan bisnis gagal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ValidationError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Terlalu banyak permintaan"
+          },
+          "409": {
+            "description": "Konflik idempotensi atau status transaksi",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            },
+            "description": "UUID unik per operasi. Ulangi kunci dan payload identik saat retry. Payload berbeda mengembalikan 409."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReimbursementInput"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/requests/{request}/cancel": {
+      "post": {
+        "summary": "Batalkan pengajuan menunggu",
+        "description": "Hanya pemilik. Transisi submitted ? cancelled; pengajuan approved/rejected tidak dapat dibatalkan.",
+        "operationId": "post_requests_request_cancel",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Berhasil",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Request"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token tidak valid atau kedaluwarsa"
+          },
+          "403": {
+            "description": "Akun nonaktif atau tidak berwenang"
+          },
+          "404": {
+            "description": "Tidak ditemukan / milik pegawai lain"
+          },
+          "422": {
+            "description": "Validasi atau aturan bisnis gagal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ValidationError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Terlalu banyak permintaan"
+          }
+        },
+        "parameters": [
+          {
+            "name": "request",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ]
+      }
+    },
+    "/calendar": {
+      "get": {
+        "summary": "Daftar hari libur",
+        "description": "",
+        "operationId": "get_calendar",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Berhasil",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "integer"
+                          },
+                          "date": {
+                            "type": "string",
+                            "format": "date"
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token tidak valid atau kedaluwarsa"
+          },
+          "403": {
+            "description": "Akun nonaktif atau tidak berwenang"
+          },
+          "404": {
+            "description": "Tidak ditemukan / milik pegawai lain"
+          },
+          "422": {
+            "description": "Validasi atau aturan bisnis gagal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ValidationError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Terlalu banyak permintaan"
+          }
+        }
+      }
+    },
+    "/documents": {
+      "get": {
+        "summary": "Dokumen dalam cakupan penempatan",
+        "description": "",
+        "operationId": "get_documents",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Berhasil",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "current_page": {
+                      "type": "integer"
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Document"
+                      }
+                    },
+                    "per_page": {
+                      "type": "integer",
+                      "const": 20
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "last_page": {
+                      "type": "integer"
+                    },
+                    "next_page_url": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token tidak valid atau kedaluwarsa"
+          },
+          "403": {
+            "description": "Akun nonaktif atau tidak berwenang"
+          },
+          "404": {
+            "description": "Tidak ditemukan / milik pegawai lain"
+          },
+          "422": {
+            "description": "Validasi atau aturan bisnis gagal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ValidationError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Terlalu banyak permintaan"
+          }
+        },
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ]
+      }
+    },
+    "/documents/{document}/download": {
+      "get": {
+        "summary": "Unduh dokumen privat",
+        "description": "Pemilik cakupan kantor atau dokumen untuk seluruh kantor. Respons binary dengan Content-Disposition attachment.",
+        "operationId": "get_documents_document_download",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Berkas privat",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token tidak valid atau kedaluwarsa"
+          },
+          "403": {
+            "description": "Akun nonaktif atau tidak berwenang"
+          },
+          "404": {
+            "description": "Tidak ditemukan / milik pegawai lain"
+          },
+          "422": {
+            "description": "Validasi atau aturan bisnis gagal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ValidationError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Terlalu banyak permintaan"
+          }
+        },
+        "parameters": [
+          {
+            "name": "document",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ]
+      }
+    },
+    "/announcements": {
+      "get": {
+        "summary": "Pengumuman sesuai kantor",
+        "description": "",
+        "operationId": "get_announcements",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Berhasil",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "current_page": {
+                      "type": "integer"
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Announcement"
+                      }
+                    },
+                    "per_page": {
+                      "type": "integer",
+                      "const": 20
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "last_page": {
+                      "type": "integer"
+                    },
+                    "next_page_url": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token tidak valid atau kedaluwarsa"
+          },
+          "403": {
+            "description": "Akun nonaktif atau tidak berwenang"
+          },
+          "404": {
+            "description": "Tidak ditemukan / milik pegawai lain"
+          },
+          "422": {
+            "description": "Validasi atau aturan bisnis gagal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ValidationError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Terlalu banyak permintaan"
+          }
+        },
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ]
+      }
+    },
+    "/notifications": {
+      "get": {
+        "summary": "Notifikasi sendiri",
+        "description": "",
+        "operationId": "get_notifications",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Berhasil",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "current_page": {
+                      "type": "integer"
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Notification"
+                      }
+                    },
+                    "per_page": {
+                      "type": "integer",
+                      "const": 20
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "last_page": {
+                      "type": "integer"
+                    },
+                    "next_page_url": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token tidak valid atau kedaluwarsa"
+          },
+          "403": {
+            "description": "Akun nonaktif atau tidak berwenang"
+          },
+          "404": {
+            "description": "Tidak ditemukan / milik pegawai lain"
+          },
+          "422": {
+            "description": "Validasi atau aturan bisnis gagal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ValidationError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Terlalu banyak permintaan"
+          }
+        },
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ]
+      }
+    },
+    "/notifications/{id}/read": {
+      "post": {
+        "summary": "Tandai notifikasi dibaca",
+        "description": "",
+        "operationId": "post_notifications_id_read",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Berhasil"
+          },
+          "401": {
+            "description": "Token tidak valid atau kedaluwarsa"
+          },
+          "403": {
+            "description": "Akun nonaktif atau tidak berwenang"
+          },
+          "404": {
+            "description": "Tidak ditemukan / milik pegawai lain"
+          },
+          "422": {
+            "description": "Validasi atau aturan bisnis gagal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ValidationError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Terlalu banyak permintaan"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ]
+      }
+    },
+    "/me/leave-balance": {
+      "get": {
+        "summary": "Sisa cuti tahunan pegawai yang login",
+        "description": "Jatah default 10 hari per tahun, tanpa akumulasi antartahun. Digunakan dihitung dari cuti disetujui. Pengajuan menunggu tidak mengurangi saldo. Identitas pegawai berasal dari token.",
+        "operationId": "get_me_leave_balance",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "year",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 2020,
+              "maximum": 2100
+            },
+            "description": "Default tahun Asia/Jakarta saat ini."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ringkasan saldo cuti",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/LeaveBalance"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token tidak valid"
+          },
+          "403": {
+            "description": "Pegawai tidak aktif"
+          },
+          "422": {
+            "description": "Tahun tidak valid"
+          }
+        }
+      }
+    },
+    "/face/enrollment-challenges": {
+      "post": {
+        "summary": "Minta challenge pendaftaran wajah",
+        "description": "Perangkat harus terdaftar dan aktif. Maksimal lima permintaan/menit per akun. Capture dari SDK harus mengikat nonce ini.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "device_id": {
+                    "type": "string",
+                    "maxLength": 100
+                  }
+                },
+                "required": [
+                  "device_id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Challenge pendaftaran, berlaku dua menit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "challenge_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "nonce": {
+                      "type": "string"
+                    },
+                    "expires_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  },
+                  "required": [
+                    "challenge_id",
+                    "nonce",
+                    "expires_at"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun/perangkat tidak diizinkan"
+          },
+          "409": {
+            "description": "Sudah terdaftar atau challenge sudah dipakai/kedaluwarsa"
+          },
+          "429": {
+            "description": "Terlalu banyak percobaan"
+          },
+          "503": {
+            "description": "Layanan wajah belum dikonfigurasi/tidak tersedia"
+          }
+        }
+      }
+    },
+    "/requests/options": {
+      "get": {
+        "summary": "Rekan kerja aktif satu kantor dan approver",
+        "responses": {
+          "200": {
+            "description": "Berhasil"
+          },
+          "401": {
+            "description": "Token tidak valid"
+          },
+          "403": {
+            "description": "Akses ditolak"
+          },
+          "404": {
+            "description": "Data milik pegawai lain atau tidak tersedia"
+          },
+          "422": {
+            "description": "Validasi gagal"
+          }
+        }
+      }
+    },
+    "/requests/{request}/attachment": {
+      "get": {
+        "summary": "Unduh lampiran pengajuan milik sendiri",
+        "responses": {
+          "200": {
+            "description": "Berhasil"
+          },
+          "401": {
+            "description": "Token tidak valid"
+          },
+          "403": {
+            "description": "Akses ditolak"
+          },
+          "404": {
+            "description": "Data milik pegawai lain atau tidak tersedia"
+          },
+          "422": {
+            "description": "Validasi gagal"
+          }
+        },
+        "parameters": [
+          {
+            "name": "request",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ]
+      }
+    },
+    "/payslips": {
+      "get": {
+        "summary": "Slip gaji sendiri yang telah diterbitkan",
+        "responses": {
+          "200": {
+            "description": "Berhasil"
+          },
+          "401": {
+            "description": "Token tidak valid"
+          },
+          "403": {
+            "description": "Akses ditolak"
+          },
+          "404": {
+            "description": "Data milik pegawai lain atau tidak tersedia"
+          },
+          "422": {
+            "description": "Validasi gagal"
+          }
+        }
+      }
+    },
+    "/payslips/{id}/download": {
+      "get": {
+        "summary": "Unduh PDF slip gaji sendiri",
+        "responses": {
+          "200": {
+            "description": "Berhasil"
+          },
+          "401": {
+            "description": "Token tidak valid"
+          },
+          "403": {
+            "description": "Akses ditolak"
+          },
+          "404": {
+            "description": "Data milik pegawai lain atau tidak tersedia"
+          },
+          "422": {
+            "description": "Validasi gagal"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ]
+      }
+    },
+    "/me/password": {
+      "put": {
+        "summary": "Ganti kata sandi dan cabut sesi lain",
+        "responses": {
+          "200": {
+            "description": "Berhasil"
+          },
+          "401": {
+            "description": "Token tidak valid"
+          },
+          "403": {
+            "description": "Akses ditolak"
+          },
+          "404": {
+            "description": "Data milik pegawai lain atau tidak tersedia"
+          },
+          "422": {
+            "description": "Validasi gagal"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "current_password",
+                  "password",
+                  "password_confirmation"
+                ],
+                "properties": {
+                  "current_password": {
+                    "type": "string"
+                  },
+                  "password": {
+                    "type": "string",
+                    "minLength": 12
+                  },
+                  "password_confirmation": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/face/registration-challenges": {
+      "post": {
+        "summary": "Challenge pendaftaran foto wajah dari aplikasi Android/iOS",
+        "description": "Tersedia saat login pertama tanpa konfigurasi provider. Perangkat aktif milik akun diperlukan. Challenge berlaku dua menit dan hanya dapat digunakan sekali.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "device_id": {
+                    "type": "string",
+                    "maxLength": 100
+                  }
+                },
+                "required": [
+                  "device_id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Challenge pendaftaran, berlaku dua menit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "challenge_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "nonce": {
+                      "type": "string"
+                    },
+                    "expires_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  },
+                  "required": [
+                    "challenge_id",
+                    "nonce",
+                    "expires_at"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun/perangkat tidak diizinkan"
+          },
+          "409": {
+            "description": "Sudah terdaftar atau challenge sudah dipakai/kedaluwarsa"
+          },
+          "429": {
+            "description": "Terlalu banyak percobaan"
+          }
+        }
+      }
+    },
+    "/face/registration-photos": {
+      "post": {
+        "summary": "Simpan foto wajah dari kamera aplikasi saat login pertama",
+        "description": "Hanya untuk pegawai pemilik token dan perangkat Android/iOS aktif. JPEG maksimal 3 MB, dimensi 240 sampai 4096 piksel. Foto disimpan terenkripsi secara privat. registration_complete=true dan status=photo_registered menyelesaikan pendaftaran foto, bukan bukti pencocokan atau liveness; enrolled tetap false sampai provider memverifikasi.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "device_id",
+                  "challenge_id",
+                  "consent",
+                  "attachment"
+                ],
+                "properties": {
+                  "device_id": {
+                    "type": "string",
+                    "maxLength": 100
+                  },
+                  "challenge_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "consent": {
+                    "type": "string",
+                    "enum": [
+                      "1"
+                    ]
+                  },
+                  "attachment": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Foto terdaftar; data memuat status onboarding tanpa foto atau lokasi penyimpanan"
+          },
+          "401": {
+            "description": "Token diperlukan"
+          },
+          "403": {
+            "description": "Perangkat atau challenge bukan milik akun"
+          },
+          "409": {
+            "description": "Sudah terdaftar atau challenge terpakai/kedaluwarsa"
+          },
+          "422": {
+            "description": "Consent/foto tidak valid"
+          },
+          "429": {
+            "description": "Batas percobaan tercapai"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ]
+          }
+        },
+        "required": [
+          "error"
+        ]
+      },
+      "ValidationError": {
+        "type": "object",
+        "properties": {
+          "message": {
+            "type": "string"
+          },
+          "errors": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "Login": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email"
+          },
+          "password": {
+            "type": "string"
+          },
+          "device_name": {
+            "type": "string"
+          },
+          "login": {
+            "type": "string",
+            "description": "ID pegawai SIMPEG; pertahankan nol di depan dan tanda hubung."
+          }
+        },
+        "required": [
+          "password"
+        ],
+        "anyOf": [
+          {
+            "required": [
+              "login"
+            ]
+          },
+          {
+            "required": [
+              "email"
+            ]
+          }
+        ]
+      },
+      "Token": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string"
+          },
+          "token_type": {
+            "const": "Bearer"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "user": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              },
+              "email": {
+                "type": "string"
+              }
+            }
+          },
+          "onboarding": {
+            "$ref": "#/components/schemas/FaceEnrollmentStatus"
+          }
+        },
+        "required": [
+          "token",
+          "expires_at"
+        ]
+      },
+      "Employee": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "user_id": {
+            "type": "integer"
+          },
+          "simpeg_id": {
+            "type": "string"
+          },
+          "nip": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "position": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "office_id": {
+            "type": "integer"
+          },
+          "active": {
+            "type": "boolean"
+          },
+          "synced_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "work_unit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "job_level": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "job_group": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "Location": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "office_id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "latitude": {
+            "type": "number"
+          },
+          "longitude": {
+            "type": "number"
+          },
+          "radius_m": {
+            "type": "integer"
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "active": {
+            "type": "boolean"
+          }
+        }
+      },
+      "Device": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "device_id": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "name": {
+            "type": "string"
+          },
+          "platform": {
+            "enum": [
+              "ios",
+              "android"
+            ]
+          },
+          "active": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "device_id",
+          "name",
+          "platform"
+        ]
+      },
+      "ChallengeInput": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string"
+          },
+          "action": {
+            "enum": [
+              "check-in",
+              "check-out"
+            ]
+          }
+        },
+        "required": [
+          "device_id",
+          "action"
+        ]
+      },
+      "Challenge": {
+        "type": "object",
+        "properties": {
+          "challenge_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "nonce": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "challenge_id",
+          "nonce",
+          "expires_at"
+        ]
+      },
+      "AttendanceInput": {
+        "type": "object",
+        "properties": {
+          "latitude": {
+            "type": "number",
+            "minimum": -90,
+            "maximum": 90
+          },
+          "longitude": {
+            "type": "number",
+            "minimum": -180,
+            "maximum": 180
+          },
+          "accuracy_m": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 50
+          },
+          "captured_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "device_id": {
+            "type": "string"
+          },
+          "challenge_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "face_capture": {
+            "type": "string",
+            "maxLength": 5000000,
+            "description": "Capture opaque dari SDK/provider liveness. Tidak boleh berupa boolean/score dari klien."
+          }
+        },
+        "required": [
+          "latitude",
+          "longitude",
+          "accuracy_m",
+          "captured_at",
+          "device_id",
+          "challenge_id",
+          "face_capture"
+        ]
+      },
+      "Session": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "employee_id": {
+            "type": "integer"
+          },
+          "work_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "status": {
+            "enum": [
+              "hadir",
+              "terlambat"
+            ]
+          },
+          "check_in_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "check_out_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "late_minutes": {
+            "type": "integer"
+          },
+          "early_minutes": {
+            "type": "integer"
+          },
+          "schedule_snapshot": {
+            "type": "object",
+            "properties": {
+              "shift_id": {
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              },
+              "start": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "end": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "work_date": {
+                "type": "string",
+                "format": "date"
+              },
+              "grace_minutes": {
+                "type": "integer"
+              }
+            }
+          },
+          "employee_snapshot": {
+            "type": "object",
+            "properties": {
+              "nip": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "office_id": {
+                "type": "integer"
+              },
+              "office_name": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "AttendanceResult": {
+        "type": "object",
+        "properties": {
+          "transaction_id": {
+            "type": "integer"
+          },
+          "status": {
+            "type": "string"
+          },
+          "server_time": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "matched_location": {
+            "$ref": "#/components/schemas/Location"
+          },
+          "distance_m": {
+            "type": "number"
+          },
+          "attendance_session": {
+            "$ref": "#/components/schemas/Session"
+          }
+        },
+        "required": [
+          "transaction_id",
+          "status",
+          "server_time",
+          "matched_location",
+          "distance_m",
+          "attendance_session"
+        ]
+      },
+      "RequestInput": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "enum": [
+              "cuti",
+              "sakit",
+              "izin",
+              "lembur",
+              "klaim",
+              "koreksi"
+            ]
+          },
+          "start_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "end_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "duration": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1440,
+            "description": "Wajib untuk lembur, dalam menit. Durasi cuti dihitung server dari jadwal dan hari libur."
+          },
+          "amount": {
+            "type": "number",
+            "minimum": 1,
+            "description": "Wajib untuk klaim, Rupiah."
+          },
+          "details": {
+            "type": "object",
+            "properties": {
+              "session_id": {
+                "type": "integer"
+              },
+              "proposed_check_in": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "proposed_check_out": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          }
+        },
+        "required": [
+          "type",
+          "start_date",
+          "end_date",
+          "reason"
+        ]
+      },
+      "Request": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "employee_id": {
+            "type": "integer"
+          },
+          "office_id": {
+            "type": "integer"
+          },
+          "approver_id": {
+            "type": "integer"
+          },
+          "type": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "submitted",
+              "approved",
+              "rejected",
+              "cancelled"
+            ]
+          },
+          "start_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "end_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "duration": {
+            "type": "integer"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "amount": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "details": {
+            "type": [
+              "object",
+              "array",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "EnrollmentInput": {
+        "type": "object",
+        "properties": {
+          "employee_id": {
+            "type": "integer"
+          },
+          "capture": {
+            "type": "string",
+            "maxLength": 5000000
+          }
+        },
+        "required": [
+          "employee_id",
+          "capture"
+        ]
+      },
+      "Document": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          },
+          "original_name": {
+            "type": "string"
+          },
+          "office_id": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "Announcement": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "office_id": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "Notification": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "read_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ReimbursementInput": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "const": "klaim"
+          },
+          "start_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "end_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "duration": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1440,
+            "description": "Wajib untuk lembur, dalam menit. Durasi cuti dihitung server dari jadwal dan hari libur."
+          },
+          "amount": {
+            "type": "number",
+            "minimum": 1,
+            "description": "Wajib untuk klaim, Rupiah."
+          },
+          "details": {
+            "type": "object",
+            "properties": {
+              "session_id": {
+                "type": "integer"
+              },
+              "proposed_check_in": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "proposed_check_out": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          }
+        },
+        "required": [
+          "start_date",
+          "end_date",
+          "reason",
+          "amount"
+        ]
+      },
+      "LeaveBalance": {
+        "type": "object",
+        "properties": {
+          "year": {
+            "type": "integer"
+          },
+          "granted_days": {
+            "type": "integer"
+          },
+          "used_days": {
+            "type": "integer"
+          },
+          "remaining_days": {
+            "type": "integer"
+          },
+          "pending_days": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "year",
+          "granted_days",
+          "used_days",
+          "remaining_days",
+          "pending_days"
+        ]
+      },
+      "FaceEnrollmentStatus": {
+        "type": "object",
+        "properties": {
+          "enrolled": {
+            "type": "boolean"
+          },
+          "requires_enrollment": {
+            "type": "boolean"
+          },
+          "provider_available": {
+            "type": "boolean"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "enrolled",
+              "not_enrolled"
+            ]
+          },
+          "registered_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Waktu pendaftaran di server; null jika belum terdaftar."
+          },
+          "next_step": {
+            "type": "string",
+            "enum": [
+              "face_enrollment",
+              "ready"
+            ]
+          }
+        },
+        "required": [
+          "enrolled",
+          "requires_enrollment",
+          "provider_available",
+          "status",
+          "next_step"
+        ]
+      }
+    }
+  }
+}

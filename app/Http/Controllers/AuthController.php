@@ -1,0 +1,92 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\Employee;
+use App\Models\EmployeeDevice;
+use App\Models\User;
+use App\Services\Access;
+use App\Services\ApiError;
+use App\Services\FaceEnrollmentService;
+use App\Services\MobileProfile;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Hash;
+use Inertia\Inertia;
+use Inertia\Response;
+
+class AuthController extends Controller
+{
+    public function show(): Response
+    {
+        return Inertia::render('Login');
+    }
+
+    public function login(Request $r, MobileProfile $profiles, FaceEnrollmentService $faces): array|RedirectResponse
+    {
+        $mobile = $r->is('api/*');
+        $data = $r->validate($mobile ? [
+            'login' => 'required_without:email|string|max:255', 'email' => 'nullable|email', 'password' => 'required|string|max:128', 'device_name' => 'sometimes|string|max:100',
+            'device' => 'sometimes|required|array:device_id,name,platform',
+            'device.device_id' => 'required_with:device|string|max:100',
+            'device.name' => 'required_with:device|string|max:100',
+            'device.platform' => 'required_with:device|in:ios,android',
+        ] : ['username' => 'required_without:email|string|max:255', 'email' => 'nullable|email', 'password' => 'required|string|max:128']);
+        if ($mobile && ! empty($data['login']) && ! filter_var($data['login'], FILTER_VALIDATE_EMAIL)) {
+            $employee = Employee::where('nip', trim($data['login']))->first();
+            $user = $employee?->user_id ? User::find($employee->user_id) : null;
+        } elseif (! $mobile) {
+            $identifier = trim($data['username'] ?? $data['email'] ?? '');
+            $user = User::where(filter_var($identifier, FILTER_VALIDATE_EMAIL) ? 'email' : 'username', $identifier)->first();
+        } else {
+            $user = User::where('email', trim($data['email'] ?? $data['login'] ?? ''))->first();
+        }
+        if (! $user || ! Hash::check($data['password'], $user->password) || ! $user->active) {
+            if ($r->is('api/*')) {
+                ApiError::fail('INVALID_CREDENTIALS', 'ID pegawai atau kata sandi tidak sesuai.', 401);
+            }
+
+            return back()->withErrors([$r->has('username') ? 'username' : 'email' => 'Username atau kata sandi tidak sesuai.']);
+        }
+        if ($r->is('api/*')) {
+            $employee = $user->employee;
+            abort_unless($employee?->active, 403, 'Akun belum terhubung ke pegawai aktif.');
+            $profile = null;
+            if (isset($data['device'])) {
+                EmployeeDevice::register($employee, $data['device']);
+                $profile = $profiles->forEmployee($employee, $user);
+            }
+            $expires = now()->addDays(config('hadir.token_days'));
+
+            return [
+                'token' => $user->createToken($data['device_name'] ?? 'iOS', ['mobile'], $expires)->plainTextToken,
+                'token_type' => 'Bearer', 'expires_at' => $expires->toIso8601String(), 'user' => $user->only('id', 'name', 'email'),
+                'onboarding' => $profile['onboarding'] ?? $faces->status($employee),
+                'initial_password' => (bool) $user->initial_password,
+                ...($profile !== null ? ['profile' => $profile] : []),
+            ];
+        }
+        abort_if($user->role === 'pegawai', 403, 'Gunakan aplikasi mobile untuk akun pegawai.');
+        Auth::login($user);
+        Access::audit($user, 'auth.login', (string) $user->id);
+        $r->session()->regenerate();
+
+        return redirect()->intended('/');
+    }
+
+    public function logout(Request $r): \Symfony\Component\HttpFoundation\Response
+    {
+        if ($r->is('api/*')) {
+            $r->user()->currentAccessToken()->delete();
+
+            return response()->noContent();
+        }
+        Access::audit($r->user(), 'auth.logout', (string) $r->user()->id);
+        Auth::logout();
+        $r->session()->invalidate();
+        $r->session()->regenerateToken();
+
+        return redirect('/login');
+    }
+}

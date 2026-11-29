@@ -1,0 +1,79 @@
+{
+  "2027": {
+    "url": "https://kemenkopmk.go.id/pemerintah-tetapkan-18-hari-libur-nasional-dan-8-cuti-bersama-tahun-2027",
+    "holidays": [
+      {
+        "date": "2027-01-01",
+        "description": "Tahun Baru 2027 Masehi"
+      },
+      {
+        "date": "2027-01-05",
+        "description": "Isra Mikraj Nabi Muhammad SAW 1448 Hijriah"
+      },
+      {
+        "date": "2027-02-06",
+        "description": "Tahun Baru Imlek 2578 Kongzili"
+      },
+      {
+        "date": "2027-03-08",
+        "description": "Hari Suci Nyepi (Tahun Baru Saka 1949)"
+      },
+      {
+        "date": "2027-03-10",
+        "description": "Idul Fitri 1448 Hijriah"
+      },
+      {
+        "date": "2027-03-11",
+        "description": "Idul Fitri 1448 Hijriah"
+      },
+      {
+        "date": "2027-03-26",
+        "description": "Wafat Yesus Kristus"
+      },
+      {
+        "date": "2027-03-28",
+        "description": "Kebangkitan Yesus Kristus (Paskah)"
+      },
+      {
+        "date": "2027-05-01",
+        "description": "Hari Buruh Internasional"
+      },
+      {
+        "date": "2027-05-06",
+        "description": "Kenaikan Yesus Kristus"
+      },
+      {
+        "date": "2027-05-17",
+        "description": "Idul Adha 1448 Hijriah"
+      },
+      {
+        "date": "2027-05-20",
+        "description": "Hari Raya Waisak 2571 BE"
+      },
+      {
+        "date": "2027-06-01",
+        "description": "Hari Lahir Pancasila"
+      },
+      {
+        "date": "2027-06-06",
+        "description": "1 Muharam Tahun Baru Islam 1449 Hijriah"
+      },
+      {
+        "date": "2027-08-15",
+        "description": "Maulid Nabi Muhammad SAW"
+      },
+      {
+        "date": "2027-08-17",
+        "description": "Proklamasi Kemerdekaan"
+      },
+      {
+        "date": "2027-12-25",
+        "description": "Kelahiran Yesus Kristus"
+      },
+      {
+        "date": "2027-12-26",
+        "description": "Isra Mikraj Nabi Muhammad SAW 1449 Hijriah"
+      }
+    ]
+  }
+}

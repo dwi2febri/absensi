@@ -1,0 +1,47 @@
+<?php
+
+use App\Http\Controllers\AuthController;
+use App\Http\Controllers\MobileController;
+use Illuminate\Support\Facades\Route;
+
+Route::prefix('v1')->group(function () {
+    Route::post('auth/login', [AuthController::class, 'login'])->middleware('throttle:5,1');
+    Route::middleware(['auth:sanctum', 'active', 'throttle:120,1'])->group(function () {
+        Route::post('auth/logout', [AuthController::class, 'logout']);
+        Route::match(['get', 'post'], 'face/enrollments', [MobileController::class, 'enrollment']);
+        Route::post('face/enrollment-challenges', [MobileController::class, 'enrollmentChallenge'])->middleware('throttle:5,1,face-enrollment:');
+        Route::post('face/registration-challenges', [MobileController::class, 'registrationChallenge'])->middleware('throttle:5,1,face-photo-challenge:');
+        Route::post('face/registration-photos', [MobileController::class, 'registrationPhoto'])->middleware('throttle:5,1,face-photo:');
+        Route::get('me/photo/{employee}', [MobileController::class, 'photo']);
+        Route::get('me', [MobileController::class, 'me']);
+        Route::get('directory/employees', [MobileController::class, 'employeeDirectory']);
+        Route::get('directory/filters', [MobileController::class, 'employeeDirectoryFilters']);
+        Route::get('directory/employees/{employee}/photo', [MobileController::class, 'employeeDirectoryPhoto']);
+        Route::put('me/password', [MobileController::class, 'password'])->middleware('throttle:5,1,password:');
+        Route::get('requests/options', [MobileController::class, 'requestOptions']);
+        Route::get('requests/{request}/attachment/{index?}', [MobileController::class, 'requestAttachment'])->whereNumber('index');
+        Route::get('payslips', [MobileController::class, 'payslips']);
+        Route::get('payslips/{id}/download', [MobileController::class, 'payslipDownload']);
+        Route::get('me/attendance-locations', [MobileController::class, 'locations']);
+        Route::get('me/leave-balance', [MobileController::class, 'leaveBalance']);
+        Route::get('me/schedule', [MobileController::class, 'schedule']);
+        Route::match(['get', 'post'], 'devices', [MobileController::class, 'devices']);
+        Route::delete('devices/{device}', [MobileController::class, 'revokeDevice']);
+        Route::post('attendance/challenges', [MobileController::class, 'challenge']);
+        Route::post('attendance/{action}', [MobileController::class, 'attendance'])->whereIn('action', ['check-in', 'check-out']);
+        Route::get('attendance/history', [MobileController::class, 'history']);
+        Route::get('attendance/summary', [MobileController::class, 'attendanceSummary']);
+        Route::get('attendance/history/{session}/evidence', [MobileController::class, 'attendanceEvidence']);
+        Route::get('attendance/transactions/{event}', [MobileController::class, 'transaction']);
+        Route::get('attendance/transactions/{event}/photo', [MobileController::class, 'attendancePhoto']);
+        Route::match(['get', 'post'], 'requests', [MobileController::class, 'requests']);
+        Route::match(['get', 'post'], 'reimbursements', [MobileController::class, 'requests']);
+        Route::post('requests/{request}/cancel', [MobileController::class, 'cancel']);
+        Route::get('calendar', [MobileController::class, 'calendar']);
+        Route::get('documents', [MobileController::class, 'documents']);
+        Route::get('documents/{document}/download', [MobileController::class, 'download']);
+        Route::get('announcements', [MobileController::class, 'announcements']);
+        Route::get('notifications', [MobileController::class, 'notifications']);
+        Route::post('notifications/{id}/read', [MobileController::class, 'readNotification']);
+    });
+});

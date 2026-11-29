@@ -1,0 +1,30 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\Employee;
+use App\Models\User;
+use Illuminate\Support\Facades\DB;
+
+class MobileProfile
+{
+    public function __construct(
+        private EmployeePhotos $photos,
+        private RequestService $requests,
+        private FaceEnrollmentService $faces,
+    ) {}
+
+    public function forEmployee(Employee $employee, User $user): array
+    {
+        $version = $this->photos->version($employee);
+
+        return [
+            'data' => [...$employee->toArray(), 'photo_path' => $version === null ? null : "me/photo/{$employee->id}?v={$version}"],
+            'office' => DB::table('offices')->find($employee->office_id),
+            'approver' => $this->requests->approver($employee)?->only(['id', 'name']),
+            'initial_password' => (bool) $user->initial_password,
+            'onboarding' => $this->faces->status($employee),
+            'server_time' => now()->toIso8601String(),
+        ];
+    }
+}

@@ -1,0 +1,143 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Document;
+use App\Models\Employee;
+use App\Models\User;
+use App\Services\EmployeeAccountService;
+use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Storage;
+use Tests\TestCase;
+
+class MobileEmployeeAppTest extends TestCase
+{
+    use LazilyRefreshDatabase;
+
+    public function test_employee_id_credentials_are_hashed_and_existing_password_is_preserved(): void
+    {
+        $employee = Employee::factory()->create(['nip' => '001-042', 'user_id' => null]);
+        $service = app(EmployeeAccountService::class);
+        $this->assertTrue($service->provision($employee));
+        $user = User::findOrFail($employee->fresh()->user_id);
+        $this->assertNotSame('001-042', $user->password);
+        $this->assertTrue(Hash::check('001-042', $user->password));
+        $this->postJson('/api/v1/auth/login', ['login' => '001-042', 'password' => '001-042'])->assertOk()->assertJsonPath('initial_password', true)->assertJsonStructure(['token', 'onboarding']);
+        $user->update(['password' => 'Changed-secret-123']);
+        $this->assertFalse($service->provision($employee->fresh()));
+        $this->assertTrue(Hash::check('Changed-secret-123', $user->fresh()->password));
+    }
+
+    public function test_wrong_password_and_inactive_employee_cannot_login(): void
+    {
+        $employee = Employee::factory()->create(['nip' => '123-004', 'user_id' => null]);
+        app(EmployeeAccountService::class)->provision($employee);
+        $this->postJson('/api/v1/auth/login', ['login' => '123-004', 'password' => 'wrong'])->assertUnauthorized();
+        $employee->update(['active' => false]);
+        $this->postJson('/api/v1/auth/login', ['login' => '123-004', 'password' => '123-004'])->assertForbidden();
+    }
+
+    public function test_mobile_login_registers_the_device_and_returns_the_profile_in_one_response(): void
+    {
+        $employee = Employee::factory()->create(['nip' => '001-042', 'user_id' => null]);
+        app(EmployeeAccountService::class)->provision($employee);
+        $payload = ['login' => '001-042', 'password' => '001-042',
+            'device' => ['device_id' => 'phone-one', 'name' => 'Android', 'platform' => 'android']];
+        $response = $this->postJson('/api/v1/auth/login', $payload)->assertOk()
+            ->assertJsonPath('profile.data.id', $employee->id)
+            ->assertJsonPath('profile.office.id', $employee->office_id)
+            ->assertJsonPath('profile.onboarding.requires_registration', true)
+            ->assertJsonMissingPath('profile.data.password')
+            ->assertJsonStructure(['token', 'onboarding', 'profile' => ['server_time']]);
+        $this->assertDatabaseHas('employee_devices', ['employee_id' => $employee->id, 'device_id' => 'phone-one', 'active' => true]);
+        $this->withToken($response->json('token'))->getJson('/api/v1/me')->assertOk()->assertJsonPath('data.id', $employee->id);
+
+        DB::table('employee_devices')->where('employee_id', $employee->id)->where('device_id', 'phone-one')->update(['active' => false]);
+        $this->postJson('/api/v1/auth/login', $payload)->assertForbidden()->assertJsonMissingPath('token');
+        $this->assertDatabaseCount('personal_access_tokens', 1);
+        $this->assertDatabaseCount('employee_devices', 1);
+    }
+
+    public function test_password_change_checks_current_password_and_revokes_other_sessions(): void
+    {
+        $employee = Employee::factory()->create();
+        $user = User::findOrFail($employee->user_id);
+        $user->update(['password' => 'Old-password-123']);
+        $token = $user->createToken('current')->plainTextToken;
+        $user->createToken('other');
+        $this->withToken($token)->putJson('/api/v1/me/password', ['current_password' => 'wrong', 'password' => 'New-password-123', 'password_confirmation' => 'New-password-123'])->assertUnprocessable();
+        $this->withToken($token)->putJson('/api/v1/me/password', ['current_password' => 'Old-password-123', 'password' => 'New-password-123', 'password_confirmation' => 'New-password-123'])->assertNoContent();
+        $this->assertTrue(Hash::check('New-password-123', $user->fresh()->password));
+        $this->assertDatabaseCount('personal_access_tokens', 1);
+        $this->assertFalse($user->fresh()->initial_password);
+    }
+
+    public function test_private_documents_and_payslips_are_isolated_by_employee(): void
+    {
+        Storage::fake('local');
+        $employee = Employee::factory()->create();
+        $other = Employee::factory()->create(['office_id' => $employee->office_id]);
+        Storage::disk('local')->put('private.pdf', 'secret');
+        $document = Document::create(['title' => 'Personal', 'path' => 'private.pdf', 'original_name' => 'private.pdf', 'office_id' => null, 'employee_id' => $other->id, 'uploaded_by' => $other->user_id]);
+        $id = DB::table('payslips')->insertGetId(['employee_id' => $other->id, 'period' => '2026-11', 'earnings' => '[]', 'deductions' => '[]', 'gross_pay' => 10, 'deduction_total' => 0, 'net_pay' => 10, 'published_at' => now()]);
+        $token = User::findOrFail($employee->user_id)->createToken('mobile')->plainTextToken;
+        $this->withToken($token)->getJson('/api/v1/documents')->assertOk()->assertJsonCount(0, 'data');
+        $this->withToken($token)->get('/api/v1/documents/'.$document->id.'/download')->assertNotFound();
+        $this->withToken($token)->getJson('/api/v1/payslips')->assertOk()->assertJsonCount(0, 'data');
+        $this->withToken($token)->get('/api/v1/payslips/'.$id.'/download')->assertNotFound();
+    }
+
+    public function test_mobile_profile_exposes_office_and_coworkers_only_from_current_office(): void
+    {
+        $employee = Employee::factory()->create();
+        $coworker = Employee::factory()->create(['office_id' => $employee->office_id]);
+        Employee::factory()->create();
+        $token = User::findOrFail($employee->user_id)->createToken('mobile')->plainTextToken;
+        $this->withToken($token)->getJson('/api/v1/me')->assertOk()->assertJsonPath('office.id', $employee->office_id)->assertJsonMissingPath('data.password');
+        $this->withToken($token)->getJson('/api/v1/requests/options')->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $coworker->id);
+    }
+
+    public function test_hourly_permission_is_calculated_by_server_and_attachment_stays_private(): void
+    {
+        Storage::fake('local');
+        User::factory()->create(['role' => 'super_admin']);
+        $employee = Employee::factory()->create();
+        $token = User::findOrFail($employee->user_id)->createToken('mobile')->plainTextToken;
+        $payload = ['type' => 'izin', 'start_date' => today()->toDateString(), 'end_date' => today()->toDateString(), 'reason' => 'Keperluan keluarga', 'details' => ['duration_mode' => 'hours', 'start_time' => '10:00', 'end_time' => '12:00', 'duration_minutes' => 9999], 'attachment' => UploadedFile::fake()->create('surat.pdf', 20, 'application/pdf')];
+        $response = $this->withToken($token)->withHeader('Idempotency-Key', 'hourly-permission')->postJson('/api/v1/requests', $payload)->assertOk()->assertJsonPath('data.details.duration_minutes', 120)->assertJsonPath('data.attachment_name', 'surat.pdf')->assertJsonMissingPath('data.attachment_path');
+        $id = $response->json('data.id');
+        $this->withToken($token)->get('/api/v1/requests/'.$id.'/attachment')->assertOk();
+        $other = Employee::factory()->create();
+        $otherToken = User::findOrFail($other->user_id)->createToken('other')->plainTextToken;
+        $this->app['auth']->forgetGuards();
+        $this->withToken($otherToken)->get('/api/v1/requests/'.$id.'/attachment')->assertNotFound();
+        $this->app['auth']->forgetGuards();
+        $this->withToken($token)->withHeader('Idempotency-Key', 'hourly-permission')->postJson('/api/v1/requests', [...$payload, 'attachment' => UploadedFile::fake()->createWithContent('surat.pdf', "%PDF-1.4\nDifferent attachment content")])->assertConflict();
+    }
+
+    public function test_scoped_admin_can_send_private_documents_only_to_employees_in_scope(): void
+    {
+        Storage::fake('local');
+        $employee = Employee::factory()->create();
+        $other = Employee::factory()->create();
+        $admin = User::factory()->create(['role' => 'admin_sdm', 'all_offices' => false]);
+        DB::table('user_offices')->insert(['user_id' => $admin->id, 'office_id' => $employee->office_id]);
+        $this->actingAs($admin)->post('/admin/documents', ['title' => 'Surat penugasan', 'employee_id' => $employee->id, 'file' => UploadedFile::fake()->create('surat.pdf', 20, 'application/pdf')])->assertRedirect();
+        $this->assertDatabaseHas('documents', ['employee_id' => $employee->id, 'office_id' => $employee->office_id]);
+        $this->actingAs($admin)->post('/admin/documents', ['title' => 'Dilarang', 'employee_id' => $other->id, 'file' => UploadedFile::fake()->create('surat.pdf', 20, 'application/pdf')])->assertNotFound();
+        $this->assertDatabaseCount('documents', 1);
+    }
+
+    public function test_sick_leave_and_claims_require_supporting_attachments(): void
+    {
+        $employee = Employee::factory()->create();
+        $token = User::findOrFail($employee->user_id)->createToken('mobile')->plainTextToken;
+        foreach (['sakit', 'klaim'] as $type) {
+            $this->withToken($token)->withHeader('Idempotency-Key', 'missing-'.$type)->postJson('/api/v1/requests', ['type' => $type, 'start_date' => today()->toDateString(), 'end_date' => today()->toDateString(), 'reason' => 'Keterangan', 'amount' => 150000])->assertUnprocessable()->assertJsonValidationErrors('attachment');
+        }
+        $this->assertDatabaseCount('employee_requests', 0);
+    }
+}

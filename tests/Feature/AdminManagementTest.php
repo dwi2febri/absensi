@@ -1,0 +1,78 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Employee;
+use App\Models\Office;
+use App\Models\User;
+use App\Services\Access;
+use App\Services\EmployeeDirectory;
+use App\Services\ReportService;
+use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Inertia\Testing\AssertableInertia as Assert;
+use Tests\TestCase;
+
+class AdminManagementTest extends TestCase
+{
+    use LazilyRefreshDatabase;
+
+    public function test_admin_creates_only_read_only_admin_accounts_and_audits_without_password(): void
+    {
+        $this->withoutVite();
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $payload = ['name' => 'Admin pemantau', 'username' => 'monitor', 'email' => 'monitor@example.test', 'password' => 'monitor-password-123', 'password_confirmation' => 'monitor-password-123'];
+        $this->actingAs($admin)->post('/admin/users', [...$payload, 'role' => 'super_admin'])->assertForbidden();
+        $this->post('/admin/users', [...$payload, 'role' => 'admin', 'all_offices' => false])->assertRedirect();
+        $monitor = User::where('username', 'monitor')->firstOrFail();
+        $this->assertSame('admin', $monitor->role);
+        $this->assertTrue($monitor->all_offices);
+        $this->assertTrue(Hash::check($payload['password'], $monitor->password));
+        $audit = DB::table('audit_logs')->where('action', 'user.create')->first();
+        $this->assertNotNull($audit);
+        $this->assertStringNotContainsString('password', $audit->changes);
+        $this->get('/admin/users')->assertInertia(fn (Assert $page) => $page->component('Admin')->where('data.rows.total', 2));
+        $this->get('/admin/audit-logs')->assertInertia(fn (Assert $page) => $page->component('Admin')->where('data.rows.total', 1)->where('data.rows.data.0.action', 'user.create'));
+        $this->actingAs($monitor)->get('/')->assertOk();
+        $this->get('/admin/users')->assertForbidden();
+        $this->post('/admin/users', $payload)->assertForbidden();
+        $this->post('/admin/offices', [])->assertForbidden();
+        $this->post('/admin/leave-types', [])->assertForbidden();
+        $this->actingAs($admin)->patch('/admin/users/'.$monitor->id.'/active')->assertRedirect();
+        $this->actingAs($monitor->fresh())->get('/')->assertForbidden();
+    }
+
+    public function test_scoped_admin_cannot_grant_more_offices_or_manage_another_admins_accounts(): void
+    {
+        $this->withoutVite();
+        $office = Office::factory()->create();
+        $admin = User::factory()->create(['role' => 'admin_sdm', 'all_offices' => false]);
+        DB::table('user_offices')->insert(['user_id' => $admin->id, 'office_id' => $office->id]);
+        $other = User::factory()->create(['role' => 'admin', 'all_offices' => true]);
+        $this->actingAs($admin)->post('/admin/users', ['name' => 'Pemantau lokal', 'username' => 'local-monitor', 'email' => 'local@example.test', 'password' => 'monitor-password-123', 'password_confirmation' => 'monitor-password-123', 'all_offices' => true])->assertRedirect();
+        $monitor = User::where('username', 'local-monitor')->firstOrFail();
+        $this->assertFalse($monitor->all_offices);
+        $this->assertSame([$office->id], Access::officeIds($monitor));
+        $this->patch('/admin/users/'.$other->id.'/active')->assertForbidden();
+        $this->patch('/admin/users/'.$admin->id.'/active')->assertForbidden();
+        $this->get('/admin/users')->assertInertia(fn (Assert $page) => $page->where('data.rows.total', 2));
+    }
+
+    public function test_head_and_regional_offices_are_filterable_independently_of_branches(): void
+    {
+        $this->withoutVite();
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $head = Office::factory()->create(['code' => '000000', 'name' => 'Kantor Pusat', 'type' => 'KP', 'branch_id' => null]);
+        $region = Office::factory()->create(['code' => '000002', 'name' => 'Kantor Wilayah Solo Raya', 'type' => 'KW', 'branch_id' => null]);
+        $employee = Employee::factory()->create(['office_id' => $head->id]);
+        Employee::factory()->create(['office_id' => $region->id]);
+        $filters = ['branch_id' => -$head->id, 'from' => '2026-11-30', 'to' => '2026-11-30'];
+        $this->assertSame([$head->id], app(ReportService::class)->offices($admin, $filters));
+        $directory = app(EmployeeDirectory::class)->data($admin, $filters);
+        $this->assertSame([$employee->id], $directory['rows']->pluck('id')->all());
+        $this->actingAs($admin)->get('/admin/requests?branch_id=-'.$head->id)->assertInertia(fn (Assert $page) => $page->has('branches', 2)->where('branches.0.id', -$head->id)->where('branches.1.id', -$region->id));
+        $scoped = User::factory()->create(['role' => 'admin_sdm', 'all_offices' => false]);
+        $this->assertSame([], app(ReportService::class)->offices($scoped, $filters));
+    }
+}

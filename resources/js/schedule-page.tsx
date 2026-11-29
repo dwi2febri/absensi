@@ -1,0 +1,73 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { router, useForm } from '@inertiajs/react';
+import { CalendarDays, Check, ChevronLeft, ChevronRight, Clock3, Info, Plus, RefreshCw, Users } from 'lucide-react';
+import { NumberControl, SelectControl, TimeControl } from './controls';
+import { DataTable, Pagination, dateTime } from './components';
+import '../css/schedules.css';
+
+const days = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Minggu'];
+const months = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+const decode = (value: any) => typeof value === 'string' ? JSON.parse(value) : value;
+
+function PatternForm({shift, canActivate, employeeCount}:any) {
+    const form = useForm({name:shift.name, start_time:shift.start_time.slice(0,5), end_time:shift.end_time.slice(0,5), grace_minutes:shift.grace_minutes, weekdays:shift.weekdays ?? [1,2,3,4,5], activate_all:canActivate});
+    const selected: number[] = form.data.weekdays;
+    return <form className="weekly-pattern-form" onSubmit={event=>{event.preventDefault();form.put(`/admin/shifts/${shift.id}`,{preserveScroll:true});}}>
+        <label>Nama pola<input required maxLength={100} value={form.data.name} onChange={event=>form.setData('name',event.target.value)}/></label>
+        <div className="weekly-days-heading"><span>Hari kerja</span><div><button type="button" onClick={()=>form.setData('weekdays',[1,2,3,4,5])}>Senin-Jumat</button><button type="button" onClick={()=>form.setData('weekdays',[1,2,3,4,5,6])}>Senin-Sabtu</button></div></div>
+        <div className="weekly-days" role="group" aria-label="Pilih hari kerja">{days.map((day,index)=><label key={day} className={selected.includes(index+1)?'checked':''}><input type="checkbox" checked={selected.includes(index+1)} onChange={event=>form.setData('weekdays',event.target.checked?[...selected,index+1].sort((a,b)=>a-b):selected.filter(item=>item!==index+1))}/><span>{day.slice(0,3)}</span></label>)}</div>
+        <div className="weekly-time-fields"><label>Jam masuk (WIB)<TimeControl label="Jam masuk (WIB)" required value={form.data.start_time} onChange={value=>form.setData('start_time',value)}/></label><label>Jam pulang (WIB)<TimeControl label="Jam pulang (WIB)" required value={form.data.end_time} onChange={value=>form.setData('end_time',value)}/></label><label>Toleransi (menit)<NumberControl label="Toleransi keterlambatan" min={0} max={120} required value={form.data.grace_minutes} onChange={value=>form.setData('grace_minutes',Number(value))}/></label></div>
+        {form.data.end_time<form.data.start_time&&<small className="muted">Jam pulang berada pada hari berikutnya.</small>}
+        {canActivate&&<label className="weekly-apply-all"><input type="checkbox" checked={form.data.activate_all} onChange={event=>form.setData('activate_all',event.target.checked)}/><span><strong>Terapkan untuk seluruh pegawai</strong><small>{employeeCount.toLocaleString('id-ID')} pegawai aktif, termasuk pegawai baru dari SIMPEG. Berlaku mulai hari ini.</small></span></label>}
+        <p className="weekly-policy-hint"><Info size={15}/><span>Hari libur nasional otomatis dilewati. Cuti bersama mengikuti kebijakan internal dan dapat ditambahkan sebagai hari libur manual.</span></p>
+        {Object.values(form.errors).length>0&&<div className="error" role="alert">{Object.values(form.errors).map((error,index)=><div key={index}>{error}</div>)}</div>}
+        <div className="weekly-form-footer"><small>{form.data.activate_all?'Jadwal khusus per pegawai tetap diprioritaskan.':'Pola disimpan tanpa mengganti jadwal aktif seluruh pegawai.'}</small><button className="primary" disabled={form.processing||!selected.length}><Check size={17}/>{form.processing?'Menyimpan...':form.data.activate_all?'Simpan & aktifkan':'Simpan pola'}</button></div>
+    </form>;
+}
+
+function HolidayCalendar({data,isAdmin,serverDate,filters,open}:any) {
+    const [month,setMonth]=useState(Number(serverDate.slice(5,7))-1);
+    const [selected,setSelected]=useState(serverDate);
+    const [syncing,setSyncing]=useState(false);
+    const attempted=useRef<number[]>([]);
+    const year:number=data.calendarYear;
+    const state=data.holidaySync;
+    const sync=(force:boolean)=>router.post('/admin/holidays/sync',{year,force},{preserveScroll:true,preserveState:true,onStart:()=>setSyncing(true),onFinish:()=>setSyncing(false)});
+    useEffect(()=>{
+        const stale=!state?.last_success_at||Date.now()-Date.parse(state.last_success_at+'Z')>86400000;
+        if(isAdmin&&data.canActivateAll&&stale&&!attempted.current.includes(year)) {attempted.current.push(year);sync(false);}
+    },[year]);
+    const changeYear=(value:number)=>router.get('/admin/schedules',{...filters,calendar_year:value},{preserveScroll:true,preserveState:true});
+    const move=(direction:number)=>{const next=month+direction;if(next<0){setMonth(11);changeYear(year-1);}else if(next>11){setMonth(0);changeYear(year+1);}else setMonth(next);};
+    const first=(new Date(year,month,1).getDay()+6)%7;
+    const count=new Date(year,month+1,0).getDate();
+    const holidays:any[]=data.holidays;
+    const monthHolidays=holidays.filter(item=>Number(item.date.slice(5,7))===month+1);
+    const selectedHoliday=holidays.find(item=>item.date===selected);
+    const key=(day:number)=>`${year}-${String(month+1).padStart(2,'0')}-${String(day).padStart(2,'0')}`;
+    return <section className="panel holiday-calendar"><div className="panel-heading"><div><h2>Kalender hari libur</h2><p>Libur nasional Indonesia</p></div><CalendarDays size={22}/></div>
+        <div className="holiday-calendar-body"><div className="holiday-month-controls"><button className="icon-button" type="button" aria-label="Bulan sebelumnya" disabled={year===2020&&month===0} onClick={()=>move(-1)}><ChevronLeft size={18}/></button><SelectControl label="Bulan kalender" value={month} options={months.map((label,value)=>({value,label}))} onChange={value=>setMonth(Number(value))}/><SelectControl label="Tahun kalender" value={year} options={Array.from({length:81},(_,index)=>({value:2020+index,label:String(2020+index)}))} onChange={value=>changeYear(Number(value))}/><button className="icon-button" type="button" aria-label="Bulan berikutnya" disabled={year===2100&&month===11} onClick={()=>move(1)}><ChevronRight size={18}/></button></div>
+            <div className="holiday-grid" role="group" aria-label={`${months[month]} ${year}`}>{days.map(day=><span className="holiday-weekday" key={day}>{day.slice(0,3)}</span>)}{Array.from({length:first},(_,index)=><span key={`blank-${index}`} />)}{Array.from({length:count},(_,index)=>{const date=key(index+1);const holiday=holidays.find(item=>item.date===date);return <button type="button" key={date} onClick={()=>setSelected(date)} aria-label={`${index+1} ${months[month]} ${year}${holiday?': '+holiday.name:''}`} aria-pressed={selected===date} className={`${holiday?'is-holiday':''} ${selected===date?'is-selected':''} ${serverDate===date?'is-today':''}`}><span>{index+1}</span>{holiday&&<i/>}</button>;})}</div>
+            <div className="holiday-legend"><span><i/>Hari libur</span><span><i/>Hari ini</span></div>
+            {selectedHoliday&&<div className="selected-holiday"><strong>{new Date(selected+'T12:00:00').toLocaleDateString('id-ID',{day:'numeric',month:'long'})}</strong><span>{selectedHoliday.name}</span></div>}
+            <div className="holiday-month-list"><h3>{monthHolidays.length?`Hari libur ${months[month]}`:'Tidak ada hari libur bulan ini'}</h3>{monthHolidays.map(holiday=><button type="button" key={holiday.id} onClick={()=>setSelected(holiday.date)}><span>{Number(holiday.date.slice(8,10))}<small>{months[month].slice(0,3)}</small></span><div>{holiday.name}<small>{holiday.source?'Libur nasional':'Ditambahkan admin'}</small></div></button>)}</div>
+            <div className="holiday-sync-state" role="status"><span className={`holiday-sync-dot ${state?.status==='failed'?'failed':''}`}/><div><strong>{syncing?'Memperbarui hari libur...':state?.status==='success'?'Data tersinkron':state?.last_success_at?'Memakai data tersimpan':'Data belum tersedia'}</strong><small>{state?.last_success_at?`Terakhir berhasil: ${dateTime(state.last_success_at)} WIB`:'Menunggu data dari API hari libur.'}</small>{state?.status==='failed'&&<small className="holiday-sync-warning">{state.error}</small>}<small>{state?.provider||'API Hari Libur'} | Pembaruan otomatis harian</small></div></div>
+            {isAdmin&&<div className="holiday-calendar-actions">{data.canActivateAll&&<button type="button" className="secondary" disabled={syncing} onClick={()=>sync(true)}><RefreshCw size={15}/>{syncing?'Memperbarui...':'Perbarui API'}</button>}<button type="button" className="text-button" onClick={()=>open({title:'Tambah hari libur internal',url:'/admin/holidays',fields:[{name:'date',label:'Tanggal',type:'date',required:true},{name:'name',label:'Nama hari libur',required:true}]})}><Plus size={15}/>Libur internal</button></div>}
+        </div>
+    </section>;
+}
+
+export default function SchedulePage({data,isAdmin,serverDate,filters,open}:any) {
+    const active=data.activePattern;
+    const snapshot=active?decode(active.shift_snapshot):null;
+    const [selectedId,setSelectedId]=useState<number|undefined>(active?.shift_id??data.shifts[0]?.id);
+    const selected=data.shifts.find((shift:any)=>shift.id===selectedId)??data.shifts[0];
+    return <><div className="weekly-page-summary"><span><Clock3 size={17}/>{data.shifts.length} pola jadwal</span><span><Users size={17}/>{data.employeeCount.toLocaleString('id-ID')} pegawai aktif</span></div>
+        <div className="weekly-page-grid"><section className="panel weekly-settings"><div className="panel-heading"><div><h2>Pola kerja mingguan</h2><p>Pilih pola dan tentukan hari kerja pegawai.</p></div>{isAdmin&&<button type="button" className="text-button" onClick={()=>open({title:'Tambah pola kerja',url:'/admin/shifts',initial:{grace_minutes:0},fields:[{name:'name',label:'Nama pola',required:true},{name:'start_time',label:'Jam masuk (WIB)',type:'time',required:true},{name:'end_time',label:'Jam pulang (WIB)',type:'time',required:true},{name:'grace_minutes',label:'Toleransi keterlambatan (menit)',type:'number',min:0,max:120,required:true}]})}><Plus size={16}/>Tambah pola</button>}</div>
+            <div className="weekly-settings-body">{active?<div className="weekly-active-note"><span><Check size={16}/></span><div><strong>{snapshot.name} aktif untuk seluruh pegawai</strong><small>{decode(active.weekdays).map((day:number)=>days[day-1].slice(0,3)).join(', ')} | {snapshot.start_time.slice(0,5)}-{snapshot.end_time.slice(0,5)} WIB ? sejak {active.effective_from}</small></div></div>:<div className="info-line"><Info size={17}/>Belum ada pola mingguan yang diaktifkan untuk seluruh pegawai.</div>}
+            <div className="weekly-pattern-options">{data.shifts.map((shift:any)=><label key={shift.id} className={selected?.id===shift.id?'is-selected':''}><input type="checkbox" checked={selected?.id===shift.id} onChange={()=>setSelectedId(shift.id)} aria-label={`Pilih pola ${shift.name}`}/><div><strong>{shift.name}</strong><small>{shift.start_time.slice(0,5)}-{shift.end_time.slice(0,5)} WIB</small></div>{active?.shift_id===shift.id&&<span className="weekly-active-badge">Aktif</span>}</label>)}</div>
+            {selected?(isAdmin?<PatternForm key={selected.id+':'+selected.updated_at} shift={selected} canActivate={data.canActivateAll} employeeCount={data.employeeCount}/>:<p className="muted">{(selected.weekdays??[1,2,3,4,5]).map((day:number)=>days[day-1]).join(', ')}</p>):<p className="muted">Tambahkan pola kerja untuk memulai.</p>}
+            </div></section><HolidayCalendar {...{data,isAdmin,serverDate,filters,open}}/></div>
+        <section className="panel weekly-manual"><div className="panel-heading"><div><h2>Penugasan jadwal khusus</h2><p>Opsional untuk pegawai dengan jadwal berbeda dari pola mingguan.</p></div>{isAdmin&&<button className="secondary" onClick={()=>open({title:'Penugasan jadwal khusus',url:'/admin/schedules',initial:{employee_ids:[],from:serverDate,to:serverDate,weekdays_only:true},fields:[{name:'employee_ids',label:'Pegawai',type:'multiselect',required:true,options:data.employees.map((employee:any)=>({value:employee.id,label:employee.name}))},{name:'shift_id',label:'Pola jadwal',type:'select',required:true,options:data.shifts.map((shift:any)=>({value:shift.id,label:shift.name}))},{name:'from',label:'Dari tanggal',type:'date',required:true},{name:'to',label:'Sampai tanggal',type:'date',required:true},{name:'weekdays_only',label:'Senin-Jumat saja',type:'checkbox',required:true}]})}><Plus size={16}/>Penugasan khusus</button>}</div><DataTable headers={['Tanggal','Pegawai','Pola jadwal']} empty={!data.rows.data.length} emptyTitle="Belum ada penugasan khusus" emptyDescription="Pegawai mengikuti pola mingguan yang aktif. Penugasan khusus hanya diperlukan untuk pengecualian.">{data.rows.data.map((row:any)=><tr key={row.id}><td>{row.work_date}</td><td>{data.employees.find((employee:any)=>employee.id===row.employee_id)?.name}</td><td>{data.shifts.find((shift:any)=>shift.id===row.shift_id)?.name}</td></tr>)}</DataTable><Pagination rows={data.rows}/></section>
+    </>;
+}

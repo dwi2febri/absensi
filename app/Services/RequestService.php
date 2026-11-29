@@ -1,0 +1,140 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\Employee;
+use App\Models\EmployeeRequest;
+use App\Models\User;
+use Carbon\CarbonImmutable;
+use Carbon\CarbonPeriod;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
+
+class RequestService
+{
+    public function approver(Employee $employee): ?User
+    {
+        if (! $employee->office_id) {
+            return null;
+        }
+        $officeId = $employee->office_id;
+        $approver = User::where('active', true)->where('id', '!=', $employee->user_id)->whereIn('role', ['kepala_cabang', 'approver'])->whereIn('id', DB::table('user_offices')->where('office_id', $officeId)->select('user_id'))->orderBy('id')->first();
+        $approver ??= User::where('active', true)->where('id', '!=', $employee->user_id)->where(fn ($q) => $q->where('role', 'super_admin')->orWhere(fn ($q) => $q->where('role', 'admin_sdm')->where(fn ($q) => $q->where('all_offices', true)->orWhereIn('id', DB::table('user_offices')->where('office_id', $officeId)->select('user_id')))))->orderBy('id')->first();
+
+        return $approver;
+    }
+
+    public function submit(Employee $employee, array $data): EmployeeRequest
+    {
+        if (! $employee->office_id) {
+            ApiError::fail('OFFICE_REQUIRED', 'Pegawai belum memiliki penempatan.');
+        }
+        $officeId = $employee->office_id;
+        $approver = $this->approver($employee);
+        if (! $approver) {
+            ApiError::fail('APPROVER_NOT_CONFIGURED', 'Approver belum dikonfigurasi.');
+        }
+        unset($data['details']['duration_minutes']);
+        $duration = 0;
+        if ($data['type'] === 'koreksi' && $data['start_date'] !== $data['end_date']) {
+            ApiError::fail('CORRECTION_DATE_REQUIRED', 'Pengajuan absensi hanya dapat diajukan untuk satu tanggal presensi.');
+        }
+        if ($data['type'] === 'cuti') {
+            if (substr($data['start_date'], 0, 4) !== substr($data['end_date'], 0, 4)) {
+                ApiError::fail('LEAVE_YEAR_BOUNDARY', 'Pisahkan pengajuan cuti per tahun.');
+            }
+            $duration = count(app(WorkCalendarService::class)->range($employee, $data['start_date'], $data['end_date']));
+            if (! $duration) {
+                ApiError::fail('NO_WORK_DAYS', 'Tidak ada jadwal kerja pada periode cuti.');
+            }
+        } elseif ($data['type'] === 'izin' && ($data['details']['duration_mode'] ?? null) === 'hours') {
+            if ($data['start_date'] !== $data['end_date']) {
+                ApiError::fail('INVALID_HOURLY_PERIOD', 'Izin beberapa jam harus pada tanggal yang sama.');
+            }
+            $from = CarbonImmutable::parse($data['start_date'].' '.$data['details']['start_time'], 'Asia/Jakarta');
+            $to = CarbonImmutable::parse($data['end_date'].' '.$data['details']['end_time'], 'Asia/Jakarta');
+            $minutes = (int) $from->diffInMinutes($to, false);
+            if ($minutes < 1) {
+                ApiError::fail('INVALID_HOURLY_PERIOD', 'Jam selesai harus setelah jam mulai.');
+            }
+            $data['details']['duration_minutes'] = $minutes;
+            $duration = 1;
+        } elseif ($data['type'] === 'lembur') {
+            $duration = $data['duration'] ?? 0;
+            if (! $duration) {
+                ApiError::fail('DURATION_REQUIRED', 'Durasi lembur dalam menit diperlukan.');
+            }
+        } else {
+            $duration = iterator_count(CarbonPeriod::create($data['start_date'], $data['end_date']));
+        }
+        if ($data['type'] === 'klaim' && empty($data['amount'])) {
+            ApiError::fail('AMOUNT_REQUIRED', 'Nominal klaim diperlukan.');
+        }
+        if (! empty($data['details']['replacement_employee_id'])) {
+            abort_unless(Employee::where('id', $data['details']['replacement_employee_id'])->where('office_id', $officeId)->where('active', true)->where('id', '!=', $employee->id)->exists(), 422, 'Pengganti tugas harus pegawai aktif di kantor yang sama.');
+        }
+
+        return DB::transaction(function () use ($employee, $data, $duration, $approver, $officeId) {
+            DB::table('employees')->where('id', $employee->id)->lockForUpdate()->first();
+            if ($data['type'] === 'koreksi') {
+                if (EmployeeRequest::where('employee_id', $employee->id)->where('type', 'koreksi')->where('status', 'submitted')->where('start_date', $data['start_date'])->exists()) {
+                    ApiError::fail('CORRECTION_PENDING', 'Sudah ada pengajuan absensi yang menunggu untuk tanggal ini.', 409);
+                }
+                $data['details'] = app(AttendanceCorrection::class)->prepare($employee, $data['start_date'], $data['details'] ?? []);
+            }
+            unset($data['details']['leave_type_name']);
+            if ($data['type'] === 'cuti') {
+                $leaveType = DB::table('leave_types')->where('id', $data['details']['leave_type_id'] ?? 1)
+                    ->where('active', true)->lockForUpdate()->first();
+                if (! $leaveType) {
+                    ApiError::fail('LEAVE_TYPE_UNAVAILABLE', 'Jenis cuti tidak tersedia. Pilih jenis cuti yang aktif.');
+                }
+                $data['details']['leave_type_id'] = $leaveType->id;
+                $data['details']['leave_type_name'] = $leaveType->name;
+            } else {
+                unset($data['details']['leave_type_id']);
+            }
+            if (in_array($data['type'], ['cuti', 'sakit', 'izin'])) {
+                $overlap = EmployeeRequest::where('employee_id', $employee->id)->whereIn('type', ['cuti', 'sakit', 'izin'])->whereIn('status', ['submitted', 'approved'])->where('start_date', '<=', $data['end_date'])->where('end_date', '>=', $data['start_date'])->exists();
+                if ($overlap) {
+                    ApiError::fail('REQUEST_OVERLAP', 'Periode bertumpang tindih dengan pengajuan aktif.', 409);
+                }
+            }
+            $request = EmployeeRequest::create(['employee_id' => $employee->id, 'office_id' => $officeId, 'approver_id' => $approver->id, 'type' => $data['type'], 'status' => 'submitted', 'start_date' => $data['start_date'], 'end_date' => $data['end_date'], 'reason' => $data['reason'], 'duration' => $duration, 'amount' => $data['amount'] ?? null, 'details' => $data['details'] ?? []]);
+            DB::table('notifications')->insert(['user_id' => $approver->id, 'title' => 'Pengajuan baru', 'body' => $employee->name.' mengajukan '.$data['type'].'.', 'created_at' => now(), 'updated_at' => now()]);
+
+            return $request;
+        });
+    }
+
+    public function decide(User $actor, EmployeeRequest $request, string $decision, ?string $note): EmployeeRequest
+    {
+        return DB::transaction(function () use ($actor, $request, $decision, $note) {
+            $request = EmployeeRequest::lockForUpdate()->findOrFail($request->id);
+            Gate::forUser($actor)->authorize('decide', $request);
+            if ($request->status !== 'submitted') {
+                ApiError::fail('REQUEST_ALREADY_DECIDED', 'Pengajuan sudah diputuskan atau dibatalkan.', 409);
+            }
+            if ($decision === 'approved' && $request->type === 'cuti') {
+                $balance = app(AnnualLeaveService::class)->lockedBalance($request->employee_id, (int) substr($request->start_date, 0, 4));
+                if (! $balance || $balance->days < $request->duration) {
+                    ApiError::fail('LEAVE_BALANCE_INSUFFICIENT', 'Saldo cuti tidak mencukupi.');
+                }
+                DB::table('leave_balances')->where('id', $balance->id)->decrement('days', $request->duration);
+                DB::table('leave_ledger')->insert(['leave_balance_id' => $balance->id, 'employee_request_id' => $request->id, 'change' => -$request->duration, 'created_at' => now(), 'updated_at' => now()]);
+            }
+            if ($decision === 'approved' && $request->type === 'koreksi') {
+                app(AttendanceCorrection::class)->approve($actor, $request);
+            }
+            $request->update(['status' => $decision]);
+            DB::table('approval_actions')->insert(['employee_request_id' => $request->id, 'user_id' => $actor->id, 'decision' => $decision, 'note' => $note, 'created_at' => now(), 'updated_at' => now()]);
+            $userId = Employee::find($request->employee_id)->user_id;
+            if ($userId) {
+                DB::table('notifications')->insert(['user_id' => $userId, 'title' => 'Keputusan pengajuan', 'body' => 'Pengajuan #'.$request->id.' '.$decision.'.', 'created_at' => now(), 'updated_at' => now()]);
+            }
+            Access::audit($actor, 'request.'.$decision, (string) $request->id, ['note' => $note]);
+
+            return $request;
+        }, 3);
+    }
+}

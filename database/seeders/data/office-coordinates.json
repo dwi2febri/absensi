@@ -1,0 +1,1208 @@
+[
+  {
+    "code": "001000",
+    "name": "Kc. Utama",
+    "latitude": -6.975163,
+    "longitude": 110.415805,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Cabang terdaftar di File 2 & 4)"
+  },
+  {
+    "code": "002000",
+    "name": "Kc. Rembang",
+    "latitude": -6.703619,
+    "longitude": 111.245085,
+    "requires_review": true,
+    "operational": true,
+    "source_note": "Koordinat di File 2 & 4 (-6.703619, 111.245085) merujuk ke Jl. Raya Kaliori Km 01 (sama dengan Kankas Kaliori), sedangkan di File 1 alamat KC Rembang adalah Jl. Pemuda No. 48 Leteh."
+  },
+  {
+    "code": "002003",
+    "name": "KanKas TPI",
+    "latitude": -6.704077,
+    "longitude": 111.33902,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "002002",
+    "name": "KanKas Sumber",
+    "latitude": -6.797637,
+    "longitude": 111.2569,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "002004",
+    "name": "KanKas Kaliori",
+    "latitude": -6.703619,
+    "longitude": 111.245085,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Koordinat diambil dari File 2 & 4 (di mana alamat Jl. Raya Kaliori Km 01 tercatat sebagai lokasi Cabang Rembang)."
+  },
+  {
+    "code": "002001",
+    "name": "KanKas Bulu (off)",
+    "latitude": -6.8594981,
+    "longitude": 111.4063511,
+    "requires_review": false,
+    "operational": false,
+    "source_note": "Di File 1 tertulis 'Bekas Kantor Kas Bulu (Gedung Tidak Terpakai)', di File 2 & 3 terdaftar sebagai 'Kantor Kas Bulu'."
+  },
+  {
+    "code": "003000",
+    "name": "Kc. Pati",
+    "latitude": -6.5404553,
+    "longitude": 111.0520842,
+    "requires_review": true,
+    "operational": true,
+    "source_note": "Koordinat di File 2 & 4 (-6.5404553, 111.0520842) merujuk ke Jl. Yos Sudarso Komplek Pasar Tayu (sama dengan Kankas Tayu), sedangkan di File 1 alamat KC Pati adalah Jl. Panglima Sudirman No. 217."
+  },
+  {
+    "code": "003001",
+    "name": "Kankas Tayu",
+    "latitude": -6.5404553,
+    "longitude": 111.0520842,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Koordinat diambil dari File 2 & 4 (di mana alamat Pasar Tayu tercatat sebagai lokasi Cabang Pati)."
+  },
+  {
+    "code": "004000",
+    "name": "Kc. Demak",
+    "latitude": -6.90039,
+    "longitude": 110.6285,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Cabang terdaftar di File 2 & 4)"
+  },
+  {
+    "code": "004001",
+    "name": "KanKas Dempet",
+    "latitude": -6.95311,
+    "longitude": 110.6954,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "004002",
+    "name": "KanKas Bonang",
+    "latitude": -6.843,
+    "longitude": 110.5736,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "004003",
+    "name": "KanKas Guntur",
+    "latitude": -6.9775,
+    "longitude": 110.6152,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "004004",
+    "name": "KanKas Karanganyar",
+    "latitude": -6.85628,
+    "longitude": 110.7917,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "004005",
+    "name": "KanKas Kebonagung",
+    "latitude": -7.018738,
+    "longitude": 110.695554,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "005000",
+    "name": "Kc. Kendal",
+    "latitude": -6.922765,
+    "longitude": 110.176231,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Cabang terdaftar di File 2 & 4)"
+  },
+  {
+    "code": "005001",
+    "name": "KanKas Weleri",
+    "latitude": -6.972066,
+    "longitude": 110.067667,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "006000",
+    "name": "Kc. Salatiga",
+    "latitude": -7.321986,
+    "longitude": 110.49565,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Cabang terdaftar di File 2 & 4)"
+  },
+  {
+    "code": "007000",
+    "name": "Kc. Semarang",
+    "latitude": -7.4072562,
+    "longitude": 110.5155544,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Cabang terdaftar di File 2 & 4)"
+  },
+  {
+    "code": "007005",
+    "name": "KanKas Pabelan",
+    "latitude": -7.296466,
+    "longitude": 110.5098453,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "007004",
+    "name": "KanKas Getasan",
+    "latitude": -7.3751942,
+    "longitude": 110.4330877,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "007006",
+    "name": "KanKas Tengaran",
+    "latitude": -7.4200498,
+    "longitude": 110.5217101,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "007002",
+    "name": "KanKas Sidoharjo",
+    "latitude": -7.408704,
+    "longitude": 110.5909614,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "007001",
+    "name": "KanKas Suruh",
+    "latitude": -7.3680575,
+    "longitude": 110.5656604,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "007003",
+    "name": "KanKas Kaliwungu",
+    "latitude": -7.46171,
+    "longitude": 110.616565,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "008000",
+    "name": "Kc. Wonogiri",
+    "latitude": -7.812341,
+    "longitude": 110.93701,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Cabang terdaftar di File 2 & 4)"
+  },
+  {
+    "code": "008001",
+    "name": "KanKas Eromoko",
+    "latitude": -7.967018,
+    "longitude": 110.843791,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "008002",
+    "name": "KanKas Pracimantoro",
+    "latitude": -8.049344,
+    "longitude": 110.81106,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "008003",
+    "name": "KanKas Wuryantoro",
+    "latitude": -7.915333,
+    "longitude": 110.853441,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "008004",
+    "name": "KanKas Manyaran",
+    "latitude": -7.827816,
+    "longitude": 110.799844,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "008005",
+    "name": "KanKas Selogiri",
+    "latitude": -7.779822,
+    "longitude": 110.891818,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "008006",
+    "name": "KanKas Sidoharjo",
+    "latitude": -7.821884,
+    "longitude": 111.06675,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "008007",
+    "name": "KanKas Jatisrono",
+    "latitude": -7.826699,
+    "longitude": 111.128991,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "008008",
+    "name": "KanKas Kismantoro",
+    "latitude": -7.89074,
+    "longitude": 111.255479,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "008009",
+    "name": "KanKas Bulukerto",
+    "latitude": -7.789377,
+    "longitude": 111.242041,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Koordinat di File 2 & 3 tertulis '-7.789377,111,242041' (koma sbg pemisah desimal bujur), dinormalkan menjadi -7.7893770, 111.2420410."
+  },
+  {
+    "code": "008010",
+    "name": "KanKas Nguntoronadi",
+    "latitude": -7.921748,
+    "longitude": 110.951483,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "009000",
+    "name": "Kc. Kota Surakarta",
+    "latitude": -7.568825,
+    "longitude": 110.830323,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Cabang terdaftar di File 2 & 4)"
+  },
+  {
+    "code": "010000",
+    "name": "Kc. Karanganyar",
+    "latitude": -7.599938,
+    "longitude": 110.960981,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Cabang terdaftar di File 2 & 4)"
+  },
+  {
+    "code": "010002",
+    "name": "KanKas Kebakkramat",
+    "latitude": -7.530447,
+    "longitude": 110.899928,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "010006",
+    "name": "KanKas Jatipuro",
+    "latitude": -7.751932,
+    "longitude": 111.017763,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "010004",
+    "name": "KanKas Mojogedang",
+    "latitude": -7.573227,
+    "longitude": 111.021255,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "010001",
+    "name": "KanKas Karanganyar",
+    "latitude": -7.596009,
+    "longitude": 110.944335,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "010003",
+    "name": "KanKas Gondangrejo",
+    "latitude": -7.467296,
+    "longitude": 110.80743,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "010005",
+    "name": "KanKas Kerjo",
+    "latitude": -7.536782,
+    "longitude": 111.059642,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "011000",
+    "name": "Kc. Sukoharjo",
+    "latitude": -7.646182,
+    "longitude": 110.833855,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Cabang terdaftar di File 2 & 4)"
+  },
+  {
+    "code": "011001",
+    "name": "KanKas Gatak",
+    "latitude": -7.589686,
+    "longitude": 110.745088,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "011002",
+    "name": "KanKas Nguter",
+    "latitude": -7.731339,
+    "longitude": 110.870873,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "011004",
+    "name": "KanKas Tawangsari",
+    "latitude": -7.735682,
+    "longitude": 110.796171,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "011005",
+    "name": "KanKas Weru",
+    "latitude": -7.757963,
+    "longitude": 110.759687,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "011003",
+    "name": "KanKas Bulu",
+    "latitude": -7.764036,
+    "longitude": 110.832996,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "012000",
+    "name": "Kc. Sragen",
+    "latitude": -7.400099,
+    "longitude": 110.9239024,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Cabang terdaftar di File 2 & 4)"
+  },
+  {
+    "code": "012001",
+    "name": "KanKas Gesi",
+    "latitude": -7.335113,
+    "longitude": 111.0066758,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "012002",
+    "name": "KanKas Ngrampal",
+    "latitude": -7.404885,
+    "longitude": 111.0557142,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "012003",
+    "name": "KanKas Mondokan",
+    "latitude": -7.3182891,
+    "longitude": 110.9407919,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "012004",
+    "name": "KanKas Sumberlawang",
+    "latitude": -7.3347229,
+    "longitude": 110.8555799,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "012005",
+    "name": "KanKas Sambungmacan",
+    "latitude": -7.364035,
+    "longitude": 111.1330444,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "013000",
+    "name": "Kc. Boyolali",
+    "latitude": -7.537091,
+    "longitude": 110.63681,
+    "requires_review": true,
+    "operational": true,
+    "source_note": "Di File 4 alamat Ruko Jl. Kates No. 17 sesuai dengan File 1; di File 2 alamat tertulis Jl. Raya Boyolali-Solo KM 5 (Mojosongo) dengan koordinat yang sama (-7.5370910, 110.6368100)."
+  },
+  {
+    "code": "013001",
+    "name": "Kankas Mojosongo",
+    "latitude": -7.537091,
+    "longitude": 110.63681,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Koordinat diambil dari File 2 (di mana alamat Mojosongo tercatat pada Cabang Boyolali)."
+  },
+  {
+    "code": "014000",
+    "name": "Kc. Magelang",
+    "latitude": -7.507084,
+    "longitude": 110.2176904,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Cabang terdaftar di File 2 & 4)"
+  },
+  {
+    "code": "014001",
+    "name": "KanKas Tempuran",
+    "latitude": -7.5493603,
+    "longitude": 110.1611062,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "014002",
+    "name": "KanKas Bandongan",
+    "latitude": -7.4654358,
+    "longitude": 110.1876183,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "014003",
+    "name": "KanKas Secang",
+    "latitude": -7.4044891,
+    "longitude": 110.2396855,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "014004",
+    "name": "KanKas Ngablak",
+    "latitude": -7.4025432,
+    "longitude": 110.3991128,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "015000",
+    "name": "Kc. Wonosobo",
+    "latitude": -7.387447,
+    "longitude": 109.966405,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Cabang terdaftar di File 2 & 4)"
+  },
+  {
+    "code": "015002",
+    "name": "KanKas Mojotengah",
+    "latitude": -7.327185,
+    "longitude": 109.903019,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "015001",
+    "name": "KanKas Kalikajar",
+    "latitude": -7.415261,
+    "longitude": 109.971495,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Nama di File 1 tertulis 'Kalakajar', di File 2 & 3 terdaftar sebagai 'Kantor Kas Kalikajar'."
+  },
+  {
+    "code": "015003",
+    "name": "KanKas Kepil",
+    "latitude": -7.523778,
+    "longitude": 110.004181,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "016000",
+    "name": "Kc. Purworejo",
+    "latitude": -7.72377,
+    "longitude": 109.869122,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Cabang terdaftar di File 2 & 4)"
+  },
+  {
+    "code": "017000",
+    "name": "Kc. Kebumen",
+    "latitude": -7.6614429,
+    "longitude": 109.6085299,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Cabang terdaftar di File 2 & 4)"
+  },
+  {
+    "code": "017001",
+    "name": "KanKas Buluspesantren",
+    "latitude": -7.766125,
+    "longitude": 109.668769,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Format koordinat di File 2 tertulis '-7766125,109.668769' (titik hilang), dikoreksi menggunakan File 3 menjadi '-7.766125, 109.668769'."
+  },
+  {
+    "code": "018000",
+    "name": "Kc. Banjarnegara",
+    "latitude": -7.397092,
+    "longitude": 109.696577,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Cabang terdaftar di File 2 & 4)"
+  },
+  {
+    "code": "018001",
+    "name": "KanKas Pasar Wage",
+    "latitude": -7.399501,
+    "longitude": 109.684475,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "018002",
+    "name": "KanKas Bawang",
+    "latitude": -7.399529,
+    "longitude": 109.627038,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "018003",
+    "name": "KanKas Sigaluh",
+    "latitude": -7.396595,
+    "longitude": 109.76747,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "018004",
+    "name": "KanKas Batur",
+    "latitude": -7.206732,
+    "longitude": 109.827436,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "019000",
+    "name": "Kc. Purbalingga",
+    "latitude": -7.3222693,
+    "longitude": 109.4672638,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Cabang terdaftar di File 2 & 4)"
+  },
+  {
+    "code": "020000",
+    "name": "Kc. Banyumas",
+    "latitude": -7.44854,
+    "longitude": 109.24717,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Cabang terdaftar di File 2 & 4)"
+  },
+  {
+    "code": "020002",
+    "name": "KanKas Sumbang",
+    "latitude": -7.38894,
+    "longitude": 109.27942,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "020001",
+    "name": "KanKas Patikraja",
+    "latitude": -7.48735,
+    "longitude": 109.21404,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "021000",
+    "name": "Kc. Cilacap",
+    "latitude": -7.566685,
+    "longitude": 109.189946,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Cabang terdaftar di File 2 & 4)"
+  },
+  {
+    "code": "021001",
+    "name": "KanKas Cilacap Selatan",
+    "latitude": -7.721089,
+    "longitude": 109.015833,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "021002",
+    "name": "KanKas Sentolokawat",
+    "latitude": -7.721762,
+    "longitude": 109.022285,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "021003",
+    "name": "KanKas Kawunganten",
+    "latitude": -7.590667,
+    "longitude": 108.916463,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "021004",
+    "name": "KanKas Kesugihan",
+    "latitude": -7.659231,
+    "longitude": 109.113281,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "022000",
+    "name": "Kc. Tegal",
+    "latitude": -6.9761821,
+    "longitude": 109.1274386,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Cabang terdaftar di File 2 & 4)"
+  },
+  {
+    "code": "022001",
+    "name": "KanKas Slawi",
+    "latitude": -6.9816867,
+    "longitude": 109.1418083,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "022002",
+    "name": "KanKas Kedungbanteng",
+    "latitude": -6.9703898,
+    "longitude": 109.1815063,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "022008",
+    "name": "KanKas Warureja",
+    "latitude": -6.9222183,
+    "longitude": 109.3240533,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Nama di File 1 tertulis 'Kankas Warureja', di File 2 tertulis 'Kantor Kas Warurejo'."
+  },
+  {
+    "code": "022012",
+    "name": "KanKas Pagerbarang",
+    "latitude": -7.0033089,
+    "longitude": 109.0561071,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Koordinat di File 2 berformat DMS tersamar (' -7\u00b00,1985364\\'S 109\u00b03\\'21,98556\"E '), berhasil dikonversi ke desimal (-7.0033089, 109.0561071)."
+  },
+  {
+    "code": "022011",
+    "name": "KanKas Margasari",
+    "latitude": -7.099685,
+    "longitude": 109.0075747,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "022003",
+    "name": "KanKas Balapulang",
+    "latitude": -7.0554253,
+    "longitude": 109.0985561,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "022009",
+    "name": "KanKas Bumijawa",
+    "latitude": -7.1678581,
+    "longitude": 109.1299419,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "022007",
+    "name": "KanKas Jatinegara",
+    "latitude": -7.0615267,
+    "longitude": 109.2451517,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "022005",
+    "name": "KanKas Pangkah",
+    "latitude": -6.9715817,
+    "longitude": 109.1736422,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "022006",
+    "name": "KanKas Tarub",
+    "latitude": -6.9266517,
+    "longitude": 109.1861,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "022010",
+    "name": "KanKas Suradadi",
+    "latitude": -6.8748383,
+    "longitude": 109.2782176,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "022004",
+    "name": "KanKas Lebaksiu",
+    "latitude": -7.0459808,
+    "longitude": 109.135642,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "023000",
+    "name": "Kc. Brebes",
+    "latitude": -6.874164,
+    "longitude": 109.044853,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Cabang terdaftar di File 2 & 4)"
+  },
+  {
+    "code": "023001",
+    "name": "KanKas Losari",
+    "latitude": -6.850453,
+    "longitude": 108.815939,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "023003",
+    "name": "KanKas jatibarang",
+    "latitude": -6.955652,
+    "longitude": 109.050113,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "023004",
+    "name": "KanKas Wanasari",
+    "latitude": -6.864913,
+    "longitude": 108.999668,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "023005",
+    "name": "KanKas Salem",
+    "latitude": -7.182617,
+    "longitude": 108.803243,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "023006",
+    "name": "KanKas Tonjong",
+    "latitude": -7.183602,
+    "longitude": 109.014586,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "023007",
+    "name": "KanKas Ketanggungan",
+    "latitude": -6.940185,
+    "longitude": 108.888325,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "023008",
+    "name": "KanKas Kersana",
+    "latitude": -6.929535,
+    "longitude": 108.868619,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "023009",
+    "name": "KanKas Paguyangan",
+    "latitude": -7.300459,
+    "longitude": 109.037786,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "023010",
+    "name": "KanKas Larangan",
+    "latitude": -7.000785,
+    "longitude": 108.948008,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "023011",
+    "name": "KanKas Bantarkawung",
+    "latitude": -7.212314,
+    "longitude": 108.914844,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "023012",
+    "name": "KanKas Songgom",
+    "latitude": -6.99258,
+    "longitude": 109.024516,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "023002",
+    "name": "KanKas Tanjung",
+    "latitude": -6.874135,
+    "longitude": 108.885462,
+    "requires_review": false,
+    "operational": false,
+    "source_note": "Di File 1 tertulis 'Gedung Bekas Kkas Tanjung' (Jl. Lombok No. 23), di File 2 & 3 terdaftar sebagai lokasi 'Kantor Kas Tanjung'."
+  },
+  {
+    "code": "024000",
+    "name": "Kc. Kota Tegal",
+    "latitude": -6.8581813,
+    "longitude": 109.130137,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Cabang terdaftar di File 2 & 4)"
+  },
+  {
+    "code": "024001",
+    "name": "KanKas Tegal Timur",
+    "latitude": -6.8800443,
+    "longitude": 109.1420266,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "024002",
+    "name": "KanKas Tegal Selatan",
+    "latitude": -6.8836923,
+    "longitude": 109.1288441,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "025000",
+    "name": "Kc. Pemalang",
+    "latitude": -6.889881,
+    "longitude": 109.378724,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Koordinat di File 2 berformat DMS (S 6\u00b053'23.5716\" E 109\u00b0 22'43.4064\"), berhasil dikonversi ke desimal (-6.8898810, 109.3787240)."
+  },
+  {
+    "code": "025001",
+    "name": "KanKas Comal",
+    "latitude": -6.904743,
+    "longitude": 109.532326,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "025002",
+    "name": "KanKas Ampelgading",
+    "latitude": -6.923296,
+    "longitude": 109.510313,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "025003",
+    "name": "KanKas Bodeh",
+    "latitude": -6.955547,
+    "longitude": 109.507694,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "025004",
+    "name": "KanKas Randudongkal",
+    "latitude": -7.104436,
+    "longitude": 109.327598,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "025005",
+    "name": "KanKas Belik",
+    "latitude": -7.183924,
+    "longitude": 109.329471,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "025006",
+    "name": "KanKas Pulosari",
+    "latitude": -7.169945,
+    "longitude": 109.264797,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "026000",
+    "name": "Kc. Kota Pekalongan",
+    "latitude": -6.866334,
+    "longitude": 109.679149,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Cabang terdaftar di File 2 & 4)"
+  },
+  {
+    "code": "026001",
+    "name": "KanKas Pekalongan Selatan",
+    "latitude": -6.927433,
+    "longitude": 109.679895,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "026002",
+    "name": "KanKas Pekalongan timur",
+    "latitude": -6.894463,
+    "longitude": 109.681936,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "027000",
+    "name": "Kc. Pekalongan",
+    "latitude": -7.0366667,
+    "longitude": 109.5759444,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Koordinat di File 2 berformat DMS (7\u00b002'12.0\"S 109\u00b034''33.4\"E), berhasil dikonversi ke desimal (-7.0366667, 109.5759444)."
+  },
+  {
+    "code": "027001",
+    "name": "KanKas Kandangserang",
+    "latitude": -7.1193611,
+    "longitude": 109.5190556,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "027002",
+    "name": "KanKas Talun",
+    "latitude": -7.0071944,
+    "longitude": 109.7212778,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "027003",
+    "name": "KanKas Buaran",
+    "latitude": -6.9336111,
+    "longitude": 109.6543056,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "027004",
+    "name": "KanKas Petungkriyono",
+    "latitude": -7.1495833,
+    "longitude": 109.73975,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "027005",
+    "name": "KanKas Paninggaran",
+    "latitude": -7.1675278,
+    "longitude": 109.5804167,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "028000",
+    "name": "Kc. Batang",
+    "latitude": -7.032271,
+    "longitude": 109.7985695,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Cabang terdaftar di File 2 & 4)"
+  },
+  {
+    "code": "028001",
+    "name": "KanKas Warungasem",
+    "latitude": -6.942822,
+    "longitude": 109.683933,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "028002",
+    "name": "KanKas Blado",
+    "latitude": -7.0684289,
+    "longitude": 109.8339097,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "028003",
+    "name": "KanKas Tersono",
+    "latitude": -7.0242877,
+    "longitude": 109.9646423,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "028004",
+    "name": "KanKas Subah",
+    "latitude": -6.9712208,
+    "longitude": 109.8730553,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Lengkap (Kantor Kas terdaftar di File 2 & 3)"
+  },
+  {
+    "code": "024003",
+    "name": "KanKas TPI",
+    "latitude": -6.8521615,
+    "longitude": 109.1269954,
+    "requires_review": false,
+    "operational": true,
+    "source_note": "Kantor Kas ini terdapat di File 2 row 111 dengan koordinat lengkap, namun tidak tercantum pada daftar aset File 1."
+  }
+]

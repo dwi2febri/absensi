@@ -1,0 +1,48 @@
+<?php
+
+use App\Http\Controllers\AdminController;
+use App\Http\Controllers\AuthController;
+use App\Http\Controllers\ReportController;
+use Illuminate\Support\Facades\Route;
+
+Route::middleware('guest')->group(function () {
+    Route::get('/login', [AuthController::class, 'show'])->name('login');
+    Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:5,1');
+});
+Route::middleware(['auth', 'active'])->group(function () {
+    Route::post('/logout', [AuthController::class, 'logout']);
+    Route::get('/', [AdminController::class, 'index']);
+    Route::get('/admin/attendance/{attendance}/detail', [AdminController::class, 'attendanceDetail'])->name('attendance.detail');
+    Route::get('/admin/attendance-events/{event}/photo', [AdminController::class, 'attendancePhoto'])->name('attendance.photo');
+    Route::get('/admin/{page}', [AdminController::class, 'index'])->name('admin.page');
+    Route::get('/admin/offices/{office}/locations', [AdminController::class, 'officeLocations'])->name('offices.locations');
+    Route::post('/admin/offices', [AdminController::class, 'office']);
+    Route::post('/admin/leave-types', [AdminController::class, 'leaveType']);
+    Route::put('/admin/leave-types/{id}', [AdminController::class, 'leaveType'])->whereNumber('id');
+    Route::put('/admin/offices/{office}', [AdminController::class, 'office']);
+    Route::post('/admin/locations', [AdminController::class, 'location']);
+    Route::put('/admin/locations/{location}', [AdminController::class, 'location']);
+    Route::post('/admin/location-assignments', [AdminController::class, 'assign']);
+    Route::delete('/admin/location-assignments/{assignment}', [AdminController::class, 'revokeAssignment']);
+    Route::post('/admin/requests/{request}/decision', [AdminController::class, 'decide']);
+    Route::get('/admin/requests/{request}/attachment/{index?}', [AdminController::class, 'requestAttachment'])->whereNumber('index');
+    Route::post('/admin/shifts', [AdminController::class, 'shift']);
+    Route::put('/admin/shifts/{shift}', [AdminController::class, 'shift']);
+    Route::post('/admin/holidays/sync', [AdminController::class, 'syncHolidays'])->middleware('throttle:10,1');
+    Route::post('/admin/schedules', [AdminController::class, 'schedule']);
+    Route::post('/admin/holidays', [AdminController::class, 'holiday']);
+    Route::get('/admin/employees/{employee}/photo', [AdminController::class, 'employeePhoto'])->name('employees.photo');
+    Route::get('/admin/employees/{employee}/leave-balance', [AdminController::class, 'leaveBalance']);
+    Route::put('/admin/employees/{employee}/leave-balance', [AdminController::class, 'balance']);
+    Route::get('/admin/employees/{employee}/face-enrollment', [AdminController::class, 'faceEnrollment']);
+    Route::get('/admin/employees/{employee}/face-enrollment/photo', [AdminController::class, 'faceEnrollmentPhoto'])->name('employees.face-photo');
+    Route::post('/admin/documents', [AdminController::class, 'document']);
+    Route::get('/admin/documents/{document}/download', [AdminController::class, 'download']);
+    Route::post('/admin/announcements', [AdminController::class, 'announcement']);
+    Route::post('/admin/users', [AdminController::class, 'user']);
+    Route::patch('/admin/users/{user}/active', [AdminController::class, 'toggleUser']);
+    Route::post('/admin/simpeg/sync', [AdminController::class, 'sync'])->middleware('throttle:2,1');
+    Route::get('/reports/export', [ReportController::class, 'export']);
+    Route::get('/reports/exports/{id}/download', [ReportController::class, 'download'])->middleware('signed')->name('reports.download');
+    Route::get('/docs/openapi', fn () => response()->file(base_path('docs/openapi.json')));
+});
