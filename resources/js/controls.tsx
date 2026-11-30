@@ -1,7 +1,7 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { CalendarDays, Clock3, Minus, Plus, Check, ChevronDown, ChevronLeft, ChevronRight, Search } from 'lucide-react';
 
-type Option = { value: string | number; label: string };
+type Option = { value: string | number; label: string; disabled?: boolean };
 type Anchor = React.RefObject<HTMLButtonElement | null>;
 
 function ControlPopover({ anchor, children, className = '', width = 280 }: {
@@ -98,6 +98,7 @@ export function SelectControl({ value, onChange, options, label, placeholder = '
         setOpen(!open);
     };
     const pick = (option: Option) => {
+        if (option.disabled) return;
         const key = String(option.value);
         onChange(multiple ? (selected.includes(key) ? selected.filter(item => item !== key) : [...selected.filter(Boolean), key]) : key);
         setInvalid(false);
@@ -144,7 +145,7 @@ export function SelectControl({ value, onChange, options, label, placeholder = '
                 aria-activedescendant={filtered[active] ? `${id}-${active}` : undefined}>
                 {filtered.length ? filtered.map((option, index) => {
                     const checked = selected.includes(String(option.value));
-                    return <button key={option.value} id={`${id}-${index}`} type="button" role="option" aria-selected={checked} tabIndex={-1}
+                    return <button key={option.value} id={`${id}-${index}`} type="button" role="option" aria-selected={checked} aria-disabled={option.disabled || undefined} disabled={option.disabled} tabIndex={-1}
                         data-option-index={index} className={`control-option ${checked ? 'is-selected' : ''} ${active === index ? 'is-active' : ''}`}
                         onMouseEnter={() => setActive(index)} onMouseDown={event => event.preventDefault()} onClick={() => pick(option)}>
                         {multiple && <span className={`control-check ${checked ? 'checked' : ''}`}>{checked && <Check size={12}/>}</span>}

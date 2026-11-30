@@ -26,7 +26,8 @@ class EmployeeLocationEditTest extends TestCase
         $assignment = LocationAssignment::create(['employee_id' => $employee->id, 'attendance_location_id' => $old->id, 'valid_from' => '2026-11-01', 'valid_until' => null, 'allow_check_in' => false, 'allow_check_out' => true, 'assigned_by' => $admin->id, 'assignment_reason' => 'Penugasan awal']);
         $this->actingAs($admin)->get('/admin/employees')->assertInertia(fn (Assert $page) => $page
             ->where('data.assignments.0.attendance_location_id', $old->id)->where('data.assignments.0.allow_check_in', false)
-            ->where('data.assignments.0.assignment_reason', 'Penugasan awal'));
+            ->where('data.assignments.0.assignment_reason', 'Penugasan awal')
+            ->where('data.locationAccess.'.$employee->id.'.default_locations', [['id' => $old->id, 'name' => $old->name], ['id' => $added->id, 'name' => $added->name]]));
         $url = '/admin/employees/'.$employee->id.'/location-assignments';
         $data = ['assignment_ids' => [$assignment->id], 'location_ids' => [$old->id, $added->id], 'valid_from' => '2026-11-01', 'valid_until' => '2026-12-31', 'allow_check_in' => true, 'allow_check_out' => false, 'assignment_reason' => 'Pengaturan baru'];
         $this->put($url, $data)->assertRedirect()->assertSessionHasNoErrors();

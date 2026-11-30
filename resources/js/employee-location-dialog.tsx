@@ -7,7 +7,8 @@ type Assignment = {id: number; employee_id: number; attendance_location_id: numb
 type Location = {id: number; name: string};
 type Employee = {id: number; name: string; nip: string};
 
-export default function EmployeeLocationDialog({employee, assignments, locations, today, onClose}: {employee: Employee; assignments: Assignment[]; locations: Location[]; today: string; onClose: () => void}) {
+export default function EmployeeLocationDialog({employee, assignments, locations, defaultLocations = [], today, onClose}: {employee: Employee; assignments: Assignment[]; locations: Location[]; defaultLocations?: Location[]; today: string; onClose: () => void}) {
+    const defaultIds = defaultLocations.map(location => String(location.id));
     const groups = new Map<string, Assignment[]>();
     for (const assignment of assignments.filter(item => item.employee_id === employee.id && (!item.valid_until || item.valid_until >= today))) {
         const key = JSON.stringify([assignment.valid_from, assignment.valid_until, assignment.allow_check_in, assignment.allow_check_out, assignment.assignment_reason]);
@@ -39,7 +40,7 @@ export default function EmployeeLocationDialog({employee, assignments, locations
         if (event.shiftKey && document.activeElement === first) {event.preventDefault(); last?.focus();}
         else if (!event.shiftKey && document.activeElement === last) {event.preventDefault(); first?.focus();}
     }}>
-        <header><div><h2 id="employee-location-title">Edit lokasi pegawai</h2><p className="muted">{employee.name} ({employee.nip})</p><p className="muted">Lokasi tambahan yang telah disimpan ditampilkan untuk diperbarui. Lokasi kantor penempatan mengikuti pengaturan kantor.</p></div><button type="button" className="icon-button" disabled={form.processing} aria-label="Tutup edit lokasi" onClick={onClose}><X size={20}/></button></header>
+        <header><div><h2 id="employee-location-title">Edit lokasi pegawai</h2><p className="muted">{employee.name} ({employee.nip})</p><p className="muted">Lokasi default kantor otomatis tercentang dan mengikuti pengaturan kantor. Lokasi tambahan dapat diperbarui di sini.</p></div><button type="button" className="icon-button" disabled={form.processing} aria-label="Tutup edit lokasi" onClick={onClose}><X size={20}/></button></header>
         <form onSubmit={event => {
             event.preventDefault();
             const options = {preserveScroll: true, onSuccess: onClose};
@@ -48,7 +49,7 @@ export default function EmployeeLocationDialog({employee, assignments, locations
         }}>
             <fieldset className="form-fields" disabled={form.processing} style={{border: 0, margin: 0, minWidth: 0}}>
                 {choices.length > 1 && <label>Penugasan tersimpan<SelectControl label="Pilih penugasan tersimpan" value={String(selected)} options={choices.map((group, index) => ({value: String(index), label: `${group.map(item => locations.find(location => location.id === item.attendance_location_id)?.name || `Lokasi #${item.attendance_location_id}`).join(', ')} (${group[0].valid_from})`}))} onChange={value => {const index = Number(value); setSelected(index); form.setData(initial(choices[index] || [])); form.clearErrors();}}/></label>}
-                <label>Lokasi yang diizinkan <span className="required">*</span><SelectControl label="Lokasi yang diizinkan" multiple required value={form.data.location_ids} options={locations.map(location => ({value: String(location.id), label: location.name}))} onChange={value => form.setData('location_ids', value)}/></label>
+                <label>Lokasi yang diizinkan <span className="required">*</span><SelectControl label="Lokasi yang diizinkan" multiple required value={Array.from(new Set([...defaultIds, ...form.data.location_ids]))} options={[...defaultLocations.map(location => ({value: String(location.id), label: `${location.name} (Default kantor)`, disabled: true})), ...locations.filter(location => !defaultIds.includes(String(location.id))).map(location => ({value: String(location.id), label: location.name}))]} onChange={(value: string[]) => form.setData('location_ids', value.filter(id => !defaultIds.includes(id) || form.data.location_ids.includes(id)))}/></label>
                 <label>Berlaku mulai <span className="required">*</span><DateControl label="Berlaku mulai" required value={form.data.valid_from} onChange={value => form.setData('valid_from', value)}/></label>
                 <label>Berlaku sampai (opsional)<DateControl label="Berlaku sampai" value={form.data.valid_until} min={form.data.valid_from} onChange={value => form.setData('valid_until', value)}/></label>
                 <label className="checkbox-field"><input type="checkbox" checked={form.data.allow_check_in} onChange={event => form.setData('allow_check_in', event.target.checked)}/>Izinkan Clock In</label>

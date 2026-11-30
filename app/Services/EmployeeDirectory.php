@@ -82,7 +82,9 @@ class EmployeeDirectory
             'locationAccess' => collect($locations->profiles($rows->getCollection()))->map(function (array $profile): array {
                 $access = $profile['default_office'];
 
-                return [...$access, 'status' => $access['allowed_count'] > 0 ? 'ready' : $access['status']];
+                return [...$access, 'status' => $access['allowed_count'] > 0 ? 'ready' : $access['status'],
+                    'default_locations' => collect($profile['locations'])->where('source', 'office_default')
+                        ->map(fn (array $entry): array => ['id' => $entry['location']->id, 'name' => $entry['location']->name])->values()->all()];
             }),
             'mapConfig' => ['apiKey' => config('hadir.google_maps_browser_key'), 'mapId' => config('hadir.google_maps_map_id')],
             'locations' => AttendanceLocation::whereIn('office_id', $officeIds)->get(),
