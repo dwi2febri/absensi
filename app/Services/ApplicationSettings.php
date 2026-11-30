@@ -1,0 +1,65 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\User;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Laravel\Sanctum\NewAccessToken;
+
+class ApplicationSettings
+{
+    public const DEFAULTS = [
+        'token_days' => 60,
+        'theme_colors' => ['#087D81'],
+        'login_colors' => ['#DFEDF7', '#E4F2ED', '#F3F3DF'],
+    ];
+
+    public function values(): array
+    {
+        $value = DB::table('application_settings')->where('key', 'application')->value('value');
+
+        return array_replace(self::DEFAULTS, $value ? json_decode($value, true, 512, JSON_THROW_ON_ERROR) : []);
+    }
+
+    public function appearance(): array
+    {
+        return array_intersect_key($this->values(), array_flip(['theme_colors', 'login_colors']));
+    }
+
+    public function issueMobileToken(User $user, string $name): NewAccessToken
+    {
+        return DB::transaction(function () use ($user, $name): NewAccessToken {
+            DB::table('application_settings')->where('key', 'application')->lockForUpdate()->first();
+
+            return $user->createToken($name, ['mobile'], now()->addDays($this->values()['token_days']));
+        });
+    }
+
+    /** @param array{token_days: int, theme_colors: array<int, string>, login_colors: array<int, string>} $values */
+    public function save(User $actor, array $values): void
+    {
+        DB::transaction(function () use ($actor, $values): void {
+            DB::table('application_settings')->where('key', 'application')->lockForUpdate()->first();
+            $previous = $this->values();
+            DB::table('application_settings')->where('key', 'application')->update(['value' => json_encode($values, JSON_THROW_ON_ERROR), 'updated_at' => now()]);
+            if ($previous['token_days'] !== $values['token_days']) {
+                $this->updateActiveTokenExpirations($values['token_days']);
+            }
+            Access::audit($actor, 'settings.update', 'application', $values);
+        });
+    }
+
+    public function updateActiveTokenExpirations(int $days): void
+    {
+        DB::table('personal_access_tokens')->where('tokenable_type', (new User)->getMorphClass())
+            ->whereJsonContains('abilities', 'mobile')
+            ->where(fn ($query) => $query->whereNull('expires_at')->orWhere('expires_at', '>', now()))
+            ->orderBy('id')->chunkById(200, function ($tokens) use ($days): void {
+                foreach ($tokens as $token) {
+                    DB::table('personal_access_tokens')->where('id', $token->id)
+                        ->update(['expires_at' => Carbon::parse($token->created_at)->addDays($days)]);
+                }
+            });
+    }
+}

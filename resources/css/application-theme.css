@@ -1,0 +1,37 @@
+.primary{background:var(--app-fill,var(--teal));color:var(--app-on-fill,#fff)}
+.nav-item.active{background:var(--soft);color:var(--teal)}
+.avatar,.nav-count{background:var(--app-fill,var(--teal));color:var(--app-on-fill,#fff)}
+html .login-with-illustration .login-story{background:var(--login-fill,linear-gradient(145deg,#dfedf7,#e4f2ed,#f3f3df));color:var(--login-ink,#10213b)}
+html .login-with-illustration .login-story h1,html .login-with-illustration .login-typed-line,html .login-with-illustration .login-story .eyebrow,html .login-with-illustration .login-story-copy p,html .login-with-illustration .login-story>small{color:var(--login-ink,#10213b)}
+html .login-with-illustration .login-type-cursor{background:var(--login-ink,#10213b)}
+html .login-with-illustration .login-access-icon{color:var(--teal);background:var(--soft)}
+.application-settings{display:grid;gap:22px;margin-bottom:24px}
+.application-settings h2{display:flex;align-items:center;gap:10px}
+.application-settings .settings-content{display:grid;gap:20px}
+.application-settings .session-setting{grid-template-columns:230px 1fr;align-items:center}
+.settings-label{display:grid;gap:8px;font-size:14px;color:var(--navy)}
+.settings-label input,.settings-label select{width:100%;min-height:44px;border:1px solid var(--border);border-radius:8px;padding:10px 12px;background:white;color:var(--navy)}
+.settings-label input:focus,.settings-label select:focus{outline:2px solid var(--teal);outline-offset:2px}
+.settings-colors{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:14px}
+.settings-color-input{display:flex;border:1px solid var(--border);border-radius:8px;overflow:hidden;align-items:center;background:#fff}
+.settings-color-input input[type=color]{width:46px;min-width:46px;border:0;padding:6px;cursor:pointer}
+.settings-color-input input:not([type=color]){border:0;padding-left:4px;font-size:13px}
+.settings-theme-preview{min-height:126px;border-radius:10px;padding:20px;display:flex;flex-direction:column;gap:7px;border:1px solid #0000000d}
+.settings-theme-preview span{font-size:11px;text-transform:uppercase;letter-spacing:1px}
+.settings-theme-preview strong{font-size:22px;line-height:1.35}
+.settings-theme-preview small{color:inherit;opacity:.85}
+.settings-save{display:flex;align-items:center;justify-content:flex-end;gap:16px}
+@media(max-width:700px){.application-settings .session-setting{grid-template-columns:1fr}.settings-save{align-items:stretch;flex-direction:column}}
+
+html .login-with-illustration .login-form .login-submit,html .login-with-illustration .login-submit:hover:not(:disabled){background:var(--app-fill,var(--teal));color:var(--app-on-fill,#fff)}
+.login-support button,.login-input-wrap .icon-button:hover{color:var(--teal)}
+
+html .primary:hover{background:var(--app-fill,var(--teal));filter:brightness(.96)}
+html .nav-item.active svg,html .square-icon,html .tabs button.active,html .segmented button.selected,html .review-panel .secondary,html .control-option>svg,html .control-popover-footer button,html .calendar-footer button,html .employee-action:hover,html .number-control>button:hover:not(:disabled),html .desktop-sidebar-toggle:hover,html .face-dialog-heading>span,html .leave-heading-icon{color:var(--teal)}
+html .tabs button.active{border-color:var(--teal)}
+html .square-icon,html .face-dialog-heading>span,html .leave-heading-icon,html .time-options>button[aria-pressed=true]{background:var(--soft);color:var(--teal)}
+html .page-link.active,html .control-check.checked,html .calendar-days .is-chosen,html .calendar-days .is-chosen:hover:not(:disabled),html .time-picker-footer>button+button{background:var(--app-fill,var(--teal));color:var(--app-on-fill,#fff);border-color:var(--teal)}
+html .app-shell input[type=checkbox],html .app-shell input[type=radio]{accent-color:var(--teal)}
+html .control-trigger:focus-visible,html .control-trigger[aria-expanded=true],html .app-shell input:not(.control-validation):focus,html .app-shell textarea:focus,html .number-control:focus-within{border-color:var(--teal);box-shadow:0 0 0 3px var(--soft)}
+html .calendar-days .is-today,html .calendar-period-grid .is-current-period{color:var(--teal);border-color:var(--teal)}
+html .calendar-period-grid .is-current-period{background:var(--soft)}

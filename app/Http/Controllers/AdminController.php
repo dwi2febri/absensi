@@ -19,6 +19,7 @@ use App\Models\User;
 use App\Models\WorkSchedule;
 use App\Services\Access;
 use App\Services\AnnualLeaveService;
+use App\Services\ApplicationSettings;
 use App\Services\AttendancePhotoStore;
 use App\Services\EmployeeDirectory;
 use App\Services\EmployeePhotos;
@@ -72,12 +73,12 @@ class AdminController extends Controller
         $base['canViewAudit'] = Access::admin($user) || $user->role === 'admin';
         $data = match ($page) {
             'dashboard' => $reports->dashboard($user, $filters),
-            'offices' => ['mapConfig' => ['apiKey' => config('hadir.google_maps_browser_key'), 'mapId' => config('hadir.google_maps_map_id')], 'locations' => AttendanceLocation::whereIn('office_id', $ids)->get(), 'assignments' => LocationAssignment::whereIn('attendance_location_id', AttendanceLocation::whereIn('office_id', $ids)->select('id'))->get()],
+            'offices' => ['mapConfig' => ['apiKey' => config('hadir.google_maps_browser_key'), 'mapId' => config('hadir.google_maps_map_id')], 'locations' => AttendanceLocation::whereIn('office_id', $ids)->where('assignment_only', false)->get(), 'assignments' => LocationAssignment::whereIn('attendance_location_id', AttendanceLocation::whereIn('office_id', $ids)->select('id'))->get()],
             'employees' => app(EmployeeDirectory::class)->data($user, $filters),
             'attendance' => ['rows' => $reports->paginateAttendance($user, $filters), 'exports' => DB::table('report_exports')->where('user_id', $user->id)->where('expires_at', '>', now())->orderByDesc('id')->limit(10)->get()->map(fn ($export) => [...(array) $export, 'download_url' => $export->status === 'ready' ? URL::temporarySignedRoute('reports.download', Carbon::parse($export->expires_at), ['id' => $export->id]) : null])],
             'leave-types' => ['rows' => DB::table('leave_types')->orderByDesc('active')->orderBy('name')->paginate(20)],
             'requests', 'claims' => ['rows' => EmployeeRequest::whereIn('office_id', $ids)->when($r->filled('selected_request'), fn ($q) => $q->whereKey($r->integer('selected_request')))->when($page === 'claims', fn ($q) => $q->where('type', 'klaim'))->when($page === 'requests' && ! empty($filters['request_type']), fn ($q) => $q->where('type', $filters['request_type']))->when($r->status, fn ($q) => $q->where('status', $r->status))->orderByDesc('id')->paginate(15)->withQueryString(), 'employees' => Employee::whereIn('office_id', $ids)->get(['id', 'name', 'nip']), 'actions' => DB::table('approval_actions')->whereIn('employee_request_id', EmployeeRequest::whereIn('office_id', $ids)->select('id'))->get()],
-            'schedules' => ['shifts' => Shift::all(), 'rows' => WorkSchedule::whereIn('employee_id', Employee::whereIn('office_id', $ids)->select('id'))->orderByDesc('work_date')->paginate(20)->withQueryString(), 'employees' => Employee::whereIn('office_id', $ids)->get(['id', 'name', 'nip']), 'holidays' => DB::table('holidays')->whereYear('date', $filters['calendar_year'] ?? today('Asia/Jakarta')->year)->orderBy('date')->get(), 'calendarYear' => (int) ($filters['calendar_year'] ?? today('Asia/Jakarta')->year), 'holidaySync' => DB::table('holiday_syncs')->where('year', $filters['calendar_year'] ?? today('Asia/Jakarta')->year)->first(), 'activePattern' => DB::table('weekly_schedule_activations')->where('effective_from', '<=', today('Asia/Jakarta')->toDateString())->orderByDesc('effective_from')->first(), 'canActivateAll' => Access::global($user), 'employeeCount' => Employee::where('active', true)->whereIn('office_id', $ids)->count()],
+            'schedules' => ['shifts' => Shift::orderBy('id')->get(), 'shiftNames' => Shift::withTrashed()->pluck('name', 'id'), 'rows' => WorkSchedule::whereIn('employee_id', Employee::whereIn('office_id', $ids)->select('id'))->orderByDesc('work_date')->paginate(20)->withQueryString(), 'employees' => Employee::whereIn('office_id', $ids)->get(['id', 'name', 'nip']), 'holidays' => DB::table('holidays')->whereYear('date', $filters['calendar_year'] ?? today('Asia/Jakarta')->year)->orderBy('date')->get(), 'calendarYear' => (int) ($filters['calendar_year'] ?? today('Asia/Jakarta')->year), 'holidaySync' => DB::table('holiday_syncs')->where('year', $filters['calendar_year'] ?? today('Asia/Jakarta')->year)->first(), 'activePattern' => DB::table('weekly_schedule_activations')->where('effective_from', '<=', today('Asia/Jakarta')->toDateString())->orderByDesc('effective_from')->first(), 'canActivateAll' => Access::global($user), 'employeeCount' => Employee::where('active', true)->whereIn('office_id', $ids)->count()],
             'documents' => ['rows' => Document::where(fn ($q) => $q->where(fn ($q) => $q->whereNull('employee_id')->where(fn ($q) => $q->whereNull('office_id')->orWhereIn('office_id', $ids)))->orWhereIn('employee_id', Employee::whereIn('office_id', $ids)->select('id')))->orderByDesc('id')->paginate(15), 'employees' => Employee::whereIn('office_id', $ids)->where('active', true)->orderBy('name')->get(['id', 'name']), 'announcements' => Announcement::where(fn ($q) => $q->whereNull('office_id')->orWhereIn('office_id', $ids))->orderByDesc('id')->get()],
             'users' => ['rows' => User::whereIn('role', ['super_admin', 'admin_sdm', 'admin'])->when(! Access::global($user), fn ($q) => $q->where(fn ($q) => $q->whereIn('id', DB::table('audit_logs')->where('user_id', $user->id)->where('action', 'user.create')->select('subject'))->orWhere('id', $user->id)))->when(! empty($filters['q']), fn ($q) => $q->where(fn ($q) => $q->where('name', 'like', '%'.$filters['q'].'%')->orWhere('username', 'like', '%'.$filters['q'].'%')->orWhere('email', 'like', '%'.$filters['q'].'%')))->orderBy('name')->paginate(20)->withQueryString()],
             'audit-logs' => ['rows' => DB::table('audit_logs')->leftJoin('users', 'users.id', '=', 'audit_logs.user_id')->when(! Access::global($user), fn ($q) => $q->where('audit_logs.user_id', $user->id))->when(! empty($filters['q']), fn ($q) => $q->where(fn ($q) => $q->where('users.name', 'like', '%'.$filters['q'].'%')->orWhere('audit_logs.subject', 'like', '%'.$filters['q'].'%')))->when(! empty($filters['audit_action']), fn ($q) => $q->where('audit_logs.action', $filters['audit_action']))->whereBetween('audit_logs.created_at', [Carbon::parse($filters['from'], 'Asia/Jakarta')->startOfDay()->setTimezone(config('app.timezone')), Carbon::parse($filters['to'], 'Asia/Jakarta')->endOfDay()->setTimezone(config('app.timezone'))])->orderByDesc('audit_logs.id')->select('audit_logs.id', 'audit_logs.action', 'audit_logs.subject', 'audit_logs.created_at', 'users.name as user_name')->paginate(25)->withQueryString(), 'actions' => AuditLog::when(! Access::global($user), fn ($q) => $q->where('user_id', $user->id))->distinct()->orderBy('action')->pluck('action')],
@@ -91,7 +92,7 @@ class AdminController extends Controller
     public function attendanceDetail(Request $r, AttendanceSession $attendance): JsonResponse
     {
         abort_if($r->user()->role === 'pegawai', 403);
-        abort_unless(Access::scope(Office::query(), $r->user(), 'id')->whereKey($attendance->employee_snapshot['office_id'] ?? 0)->exists(), 404);
+        abort_unless(Access::scope(Office::withTrashed(), $r->user(), 'id')->whereKey($attendance->employee_snapshot['office_id'] ?? 0)->exists(), 404);
         $events = AttendanceEvent::where('attendance_session_id', $attendance->id)->orderBy('id')->get();
         $photoIds = DB::table('attendance_event_photos')->whereIn('attendance_event_id', $events->modelKeys())->pluck('attendance_event_id')->flip();
         $effectiveIds = collect(['check-in', 'check-out'])->map(fn ($action) => $attendance->effectiveEvent($events, $action)?->id)->filter();
@@ -114,7 +115,7 @@ class AdminController extends Controller
     {
         $attendance = AttendanceSession::findOrFail($event->attendance_session_id);
         abort_if($r->user()->role === 'pegawai', 403);
-        abort_unless(Access::scope(Office::query(), $r->user(), 'id')->whereKey($attendance->employee_snapshot['office_id'] ?? 0)->exists(), 404);
+        abort_unless(Access::scope(Office::withTrashed(), $r->user(), 'id')->whereKey($attendance->employee_snapshot['office_id'] ?? 0)->exists(), 404);
         $photo = $photos->read($event->id);
         abort_if($photo === null, 404);
 
@@ -155,7 +156,26 @@ class AdminController extends Controller
     {
         Access::manage($r->user());
 
-        return ['users' => User::query()->when($r->user()->role !== 'super_admin', fn ($q) => $q->where('id', $r->user()->id))->get(['id', 'name', 'email', 'role', 'active', 'all_offices']), 'userOffices' => DB::table('user_offices')->when($r->user()->role !== 'super_admin', fn ($q) => $q->where('user_id', $r->user()->id))->get(), 'employees' => Access::scope(Employee::query(), $r->user())->get(['id', 'name', 'nip', 'user_id']), 'devices' => EmployeeDevice::whereIn('employee_id', Access::scope(Employee::query(), $r->user())->select('id'))->get(), 'audit' => AuditLog::when(! Access::global($r->user()), fn ($q) => $q->where('user_id', $r->user()->id))->orderByDesc('id')->limit(100)->get(), 'simpeg_configured' => (config('hadir.simpeg_driver') === 'mysql' ? (bool) config('hadir.simpeg_db.database') : (bool) config('hadir.simpeg_url')), 'face_configured' => (bool) config('hadir.face_url')];
+        return ['applicationSettings' => app(ApplicationSettings::class)->values(), 'canConfigureApplication' => Access::global($r->user()), 'users' => User::query()->when($r->user()->role !== 'super_admin', fn ($q) => $q->where('id', $r->user()->id))->get(['id', 'name', 'email', 'role', 'active', 'all_offices']), 'userOffices' => DB::table('user_offices')->when($r->user()->role !== 'super_admin', fn ($q) => $q->where('user_id', $r->user()->id))->get(), 'employees' => Access::scope(Employee::query(), $r->user())->get(['id', 'name', 'nip', 'user_id']), 'devices' => EmployeeDevice::whereIn('employee_id', Access::scope(Employee::query(), $r->user())->select('id'))->get(), 'audit' => AuditLog::when(! Access::global($r->user()), fn ($q) => $q->where('user_id', $r->user()->id))->orderByDesc('id')->limit(100)->get(), 'simpeg_configured' => (config('hadir.simpeg_driver') === 'mysql' ? (bool) config('hadir.simpeg_db.database') : (bool) config('hadir.simpeg_url')), 'face_configured' => (bool) config('hadir.face_url')];
+    }
+
+    public function updateApplicationSettings(Request $request, ApplicationSettings $settings): RedirectResponse
+    {
+        Access::manage($request->user());
+        abort_unless(Access::global($request->user()), 403);
+        $values = $request->validate([
+            'token_days' => 'required|integer|between:1,3650',
+            'theme_colors' => 'required|array|list|min:1|max:3',
+            'theme_colors.*' => ['required', 'string', 'regex:/^#[0-9a-fA-F]{6}$/'],
+            'login_colors' => 'required|array|list|min:1|max:3',
+            'login_colors.*' => ['required', 'string', 'regex:/^#[0-9a-fA-F]{6}$/'],
+        ]);
+        $values['token_days'] = (int) $values['token_days'];
+        $values['theme_colors'] = array_map('strtoupper', $values['theme_colors']);
+        $values['login_colors'] = array_map('strtoupper', $values['login_colors']);
+        $settings->save($request->user(), $values);
+
+        return redirect()->route('admin.page', ['page' => 'settings'])->with('success', 'Pengaturan aplikasi berhasil disimpan.');
     }
 
     public function office(Request $r, ?Office $office = null): RedirectResponse
@@ -178,6 +198,27 @@ class AdminController extends Controller
         return back()->with('success', 'Data kantor disimpan.');
     }
 
+    public function deleteOffice(Request $r, Office $office): RedirectResponse
+    {
+        Access::manage($r->user());
+        Access::office($r->user(), $office->id);
+        DB::transaction(function () use ($r, $office): void {
+            $locked = Office::whereKey($office->id)->lockForUpdate()->firstOrFail();
+            if (Employee::where('office_id', $locked->id)->exists()) {
+                throw ValidationException::withMessages(['office' => 'Kantor masih menjadi penempatan pegawai. Pindahkan pegawai sebelum menghapus kantor.']);
+            }
+            if ($locked->type === 'KC' && $locked->branch_id !== null && Office::where('type', 'KK')->where('branch_id', $locked->branch_id)->exists()) {
+                throw ValidationException::withMessages(['office' => 'Cabang masih memiliki kantor kas. Pindahkan kantor kas sebelum menghapus cabang.']);
+            }
+            AttendanceLocation::where('office_id', $locked->id)->update(['active' => false]);
+            $locked->update(['active' => false]);
+            $locked->delete();
+            Access::audit($r->user(), 'office.delete', (string) $locked->id, $locked->only(['code', 'name', 'type']));
+        });
+
+        return to_route('admin.page', ['page' => 'offices'])->with('success', 'Kantor dihapus dari daftar. Riwayat transaksi tetap tersimpan.');
+    }
+
     public function location(Request $r, ?AttendanceLocation $location = null): RedirectResponse
     {
         Access::manage($r->user());
@@ -198,29 +239,151 @@ class AdminController extends Controller
         return to_route('admin.page', ['page' => 'offices'])->with('success', 'Titik absensi disimpan.')->with('saved_location_id', $location->id);
     }
 
+    public function locationAssignmentOptions(Request $request): JsonResponse
+    {
+        Access::manage($request->user());
+        $data = $request->validate(['office_ids' => 'required|array|list|min:1|max:500', 'office_ids.*' => 'required|integer|distinct|exists:offices,id']);
+        foreach ($data['office_ids'] as $officeId) {
+            Access::office($request->user(), $officeId);
+        }
+
+        return response()->json(['employees' => Employee::whereIn('office_id', $data['office_ids'])->where('active', true)
+            ->orderBy('name')->orderBy('id')->get(['id', 'name', 'nip', 'office_id', 'position'])]);
+    }
+
     public function assign(Request $r): RedirectResponse
     {
         Access::manage($r->user());
-        $data = $r->validate(['employee_ids' => 'required|array|min:1|max:500', 'employee_ids.*' => 'required|exists:employees,id|distinct', 'location_ids' => 'required|array|min:1', 'location_ids.*' => 'required|exists:attendance_locations,id|distinct', 'valid_from' => 'required|date_format:Y-m-d', 'valid_until' => 'nullable|date_format:Y-m-d|after_or_equal:valid_from', 'allow_check_in' => 'required|boolean', 'allow_check_out' => 'required|boolean', 'assignment_reason' => 'required|string|max:1000']);
-        DB::transaction(function () use ($data, $r) {
-            foreach ($data['location_ids'] as $id) {
-                Access::office($r->user(), AttendanceLocation::findOrFail($id)->office_id);
+        $bulk = $r->routeIs('locations.bulk');
+        $map = $bulk && $r->input('location_mode') === 'map';
+        $data = $r->validate([
+            'employee_ids' => 'required|array|list|min:1|max:5000', 'employee_ids.*' => 'required|integer|exists:employees,id|distinct',
+            'location_mode' => $bulk ? 'required|in:existing,map' : 'exclude',
+            'location_ids' => $map ? 'exclude' : 'required|array|list|min:1|max:100',
+            'location_ids.*' => $map ? 'exclude' : 'required|integer|exists:attendance_locations,id|distinct',
+            'map_location' => $map ? 'required|array:name,latitude,longitude,radius_m' : 'exclude',
+            'map_location.name' => $map ? 'required|string|max:255' : 'exclude',
+            'map_location.latitude' => $map ? 'required|numeric|between:-90,90' : 'exclude',
+            'map_location.longitude' => $map ? 'required|numeric|between:-180,180' : 'exclude',
+            'map_location.radius_m' => $map ? 'required|integer|between:10,2000' : 'exclude',
+            'valid_from' => 'required|date_format:Y-m-d',
+            'valid_until' => ($bulk ? 'required' : 'nullable').'|date_format:Y-m-d|after_or_equal:valid_from',
+            'allow_check_in' => 'required|boolean', 'allow_check_out' => 'required|boolean', 'assignment_reason' => 'required|string|max:1000',
+        ]);
+        if (! $data['allow_check_in'] && ! $data['allow_check_out']) {
+            throw ValidationException::withMessages(['allow_check_in' => 'Pilih izin Clock In atau Clock Out.']);
+        }
+        DB::transaction(function () use ($data, $r, $bulk, $map): void {
+            $employees = Employee::whereIn('id', $data['employee_ids'])->orderBy('id')->lockForUpdate()->get();
+            if ($employees->count() !== count($data['employee_ids'])) {
+                throw ValidationException::withMessages(['employee_ids' => 'Daftar pegawai berubah. Muat ulang dan pilih kembali peserta.']);
             }
-            foreach (collect($data['employee_ids'])->sort() as $employeeId) {
-                Access::office($r->user(), Employee::findOrFail($employeeId)->office_id);
-                Employee::where('id', $employeeId)->lockForUpdate()->firstOrFail();
-                foreach ($data['location_ids'] as $locationId) {
-                    $overlap = LocationAssignment::where('employee_id', $employeeId)->where('attendance_location_id', $locationId)->where('valid_from', '<=', $data['valid_until'] ?? '9999-12-31')->where(fn ($q) => $q->whereNull('valid_until')->orWhere('valid_until', '>=', $data['valid_from']))->exists();
-                    if ($overlap) {
-                        throw ValidationException::withMessages(['location_ids' => 'Penugasan lokasi bertumpang tindih untuk pegawai #'.$employeeId.'.']);
-                    }
-                    LocationAssignment::create(['employee_id' => $employeeId, 'attendance_location_id' => $locationId, 'valid_from' => $data['valid_from'], 'valid_until' => $data['valid_until'] ?? null, 'allow_check_in' => $data['allow_check_in'], 'allow_check_out' => $data['allow_check_out'], 'assigned_by' => $r->user()->id, 'assignment_reason' => $data['assignment_reason']]);
+            if ($employees->contains(fn ($employee) => ! $employee->office_id)) {
+                throw ValidationException::withMessages(['employee_ids' => 'Pegawai harus memiliki kantor penempatan sebelum ditugaskan.']);
+            }
+            foreach ($employees->pluck('office_id')->unique() as $officeId) {
+                Access::office($r->user(), $officeId);
+            }
+            foreach ($employees as $employee) {
+                if ($bulk && ! $employee->active) {
+                    throw ValidationException::withMessages(['employee_ids' => 'Pegawai nonaktif tidak dapat ditugaskan. Muat ulang daftar pegawai.']);
                 }
             }
-            Access::audit($r->user(), 'location.assign', 'bulk', $data);
+            $officeIds = $employees->pluck('office_id')->unique();
+            $activeOffices = Office::whereIn('id', $officeIds)->where('active', true)->count();
+            if ($bulk && $activeOffices !== $officeIds->count()) {
+                throw ValidationException::withMessages(['employee_ids' => 'Kantor penempatan pegawai harus aktif.']);
+            }
+            if ($map) {
+                $location = AttendanceLocation::create([...$data['map_location'], 'office_id' => $employees->first()->office_id,
+                    'assignment_only' => true, 'active' => true, 'requires_review' => false, 'timezone' => 'Asia/Jakarta']);
+                $locationIds = [$location->id];
+            } else {
+                $locations = AttendanceLocation::whereIn('id', $data['location_ids'])->orderBy('id')->lockForUpdate()->get();
+                if ($locations->count() !== count($data['location_ids'])) {
+                    throw ValidationException::withMessages(['location_ids' => 'Daftar lokasi berubah. Pilih kembali titik penugasan.']);
+                }
+                foreach ($locations as $location) {
+                    Access::office($r->user(), $location->office_id);
+                    if (! $location->active || $location->requires_review || ! Office::whereKey($location->office_id)->where('active', true)->exists()
+                        || ($bulk && $location->assignment_only)) {
+                        throw ValidationException::withMessages(['location_ids' => 'Pilih titik kantor yang aktif dan telah disetujui.']);
+                    }
+                }
+                $locationIds = $locations->pluck('id')->all();
+            }
+            foreach ($employees as $employee) {
+                foreach ($locationIds as $locationId) {
+                    $overlap = LocationAssignment::where('employee_id', $employee->id)->where('attendance_location_id', $locationId)
+                        ->where('valid_from', '<=', $data['valid_until'] ?? '9999-12-31')
+                        ->where(fn ($q) => $q->whereNull('valid_until')->orWhere('valid_until', '>=', $data['valid_from']))->exists();
+                    if ($overlap) {
+                        throw ValidationException::withMessages(['location_ids' => 'Penugasan lokasi bertumpang tindih untuk '.$employee->name.'.']);
+                    }
+                    LocationAssignment::create(['employee_id' => $employee->id, 'attendance_location_id' => $locationId,
+                        'valid_from' => $data['valid_from'], 'valid_until' => $data['valid_until'] ?? null,
+                        'allow_check_in' => $data['allow_check_in'], 'allow_check_out' => $data['allow_check_out'],
+                        'assigned_by' => $r->user()->id, 'assignment_reason' => $data['assignment_reason']]);
+                }
+            }
+            Access::audit($r->user(), 'location.assign', 'bulk', [...$data, 'location_ids' => $locationIds]);
         });
 
         return back()->with('success', 'Penugasan lokasi disimpan.');
+    }
+
+    public function updateEmployeeLocations(Request $r, Employee $employee): RedirectResponse
+    {
+        Access::manage($r->user());
+        Access::office($r->user(), $employee->office_id);
+        $data = $r->validate([
+            'assignment_ids' => 'required|array|min:1|max:100', 'assignment_ids.*' => 'required|integer|distinct',
+            'location_ids' => 'required|array|min:1|max:100', 'location_ids.*' => 'required|integer|exists:attendance_locations,id|distinct',
+            'valid_from' => 'required|date_format:Y-m-d', 'valid_until' => 'nullable|date_format:Y-m-d|after_or_equal:valid_from',
+            'allow_check_in' => 'required|boolean', 'allow_check_out' => 'required|boolean', 'assignment_reason' => 'required|string|max:1000',
+        ]);
+        DB::transaction(function () use ($r, $employee, $data): void {
+            $locked = Employee::whereKey($employee->id)->lockForUpdate()->firstOrFail();
+            Access::office($r->user(), $locked->office_id);
+            $assignments = LocationAssignment::where('employee_id', $locked->id)->whereIn('id', $data['assignment_ids'])->lockForUpdate()->get();
+            abort_unless($assignments->count() === count($data['assignment_ids']), 404);
+            $today = today('Asia/Jakarta')->toDateString();
+            foreach ($assignments as $assignment) {
+                Access::office($r->user(), AttendanceLocation::findOrFail($assignment->attendance_location_id)->office_id);
+                if ($assignment->valid_until !== null && $assignment->valid_until < $today) {
+                    throw ValidationException::withMessages(['assignment_ids' => 'Penugasan sudah berakhir. Muat ulang data pegawai.']);
+                }
+            }
+            foreach ($data['location_ids'] as $id) {
+                Access::office($r->user(), AttendanceLocation::findOrFail($id)->office_id);
+                $overlap = LocationAssignment::where('employee_id', $locked->id)->whereNotIn('id', $data['assignment_ids'])
+                    ->where('attendance_location_id', $id)->where('valid_from', '<=', $data['valid_until'] ?? '9999-12-31')
+                    ->where(fn ($q) => $q->whereNull('valid_until')->orWhere('valid_until', '>=', $data['valid_from']))->exists();
+                if ($overlap) {
+                    throw ValidationException::withMessages(['location_ids' => 'Lokasi sudah digunakan pada penugasan lain dalam periode tersebut.']);
+                }
+            }
+            $values = collect($data)->only(['valid_from', 'valid_until', 'allow_check_in', 'allow_check_out', 'assignment_reason'])->all();
+            $values['valid_until'] ??= null;
+            foreach ($data['location_ids'] as $id) {
+                $assignment = $assignments->firstWhere('attendance_location_id', $id);
+                if ($assignment) {
+                    $assignment->update($values);
+                } else {
+                    LocationAssignment::create([...$values, 'employee_id' => $locked->id, 'attendance_location_id' => $id, 'assigned_by' => $r->user()->id]);
+                }
+            }
+            foreach ($assignments->whereNotIn('attendance_location_id', $data['location_ids']) as $removed) {
+                if ($removed->valid_from > $today) {
+                    $removed->delete();
+                } else {
+                    $removed->update(['valid_until' => today('Asia/Jakarta')->subDay()->toDateString()]);
+                }
+            }
+            Access::audit($r->user(), 'location.update', (string) $locked->id, $data);
+        });
+
+        return back()->with('success', 'Lokasi pegawai diperbarui.');
     }
 
     public function revokeAssignment(Request $r, LocationAssignment $assignment): RedirectResponse
@@ -262,6 +425,27 @@ class AdminController extends Controller
         return back()->with('success', $activate ? 'Jadwal mingguan aktif untuk seluruh pegawai mulai hari ini.' : 'Pola jadwal disimpan.');
     }
 
+    public function deleteShift(Request $r, Shift $shift): RedirectResponse
+    {
+        Access::manage($r->user());
+        abort_unless(Access::global($r->user()), 403);
+        DB::transaction(function () use ($r, $shift): void {
+            DB::table('shifts')->orderBy('id')->lockForUpdate()->get();
+            $locked = Shift::findOrFail($shift->id);
+            $active = DB::table('weekly_schedule_activations')->where('effective_from', '<=', today('Asia/Jakarta')->toDateString())->orderByDesc('effective_from')->first();
+            if ($active && (int) $active->shift_id === $locked->id) {
+                throw ValidationException::withMessages(['shift' => 'Pola yang sedang aktif tidak dapat dihapus. Aktifkan pola lain terlebih dahulu.']);
+            }
+            if (DB::table('weekly_schedule_activations')->where('shift_id', $locked->id)->where('effective_from', '>', today('Asia/Jakarta')->toDateString())->exists()) {
+                throw ValidationException::withMessages(['shift' => 'Pola sudah dijadwalkan untuk aktif. Ubah jadwal aktivasi sebelum menghapusnya.']);
+            }
+            $locked->delete();
+            Access::audit($r->user(), 'shift.delete', (string) $locked->id, ['name' => $locked->name]);
+        });
+
+        return to_route('admin.page', ['page' => 'schedules'])->with('success', 'Pola kerja dihapus.');
+    }
+
     public function syncHolidays(Request $r, NationalHolidayService $holidays): RedirectResponse
     {
         Access::manage($r->user());
@@ -280,6 +464,7 @@ class AdminController extends Controller
             Access::office($r->user(), Employee::findOrFail($id)->office_id);
         }
         DB::transaction(function () use ($data) {
+            Shift::whereKey($data['shift_id'])->lockForUpdate()->firstOrFail();
             foreach (CarbonPeriod::create($data['from'], $data['to']) as $date) {
                 if ($data['weekdays_only'] && $date->isWeekend()) {
                     continue;

@@ -83,4 +83,26 @@ class AttendanceReportEvidenceTest extends TestCase
             ->assertOk()->assertInertia(fn (Assert $page) => $page->where('data.rows.total', 1));
         $this->get('/admin/attendance?similarity_range=20')->assertSessionHasErrors('similarity_range');
     }
+
+    public function test_saved_attendance_photos_are_compact_and_keep_natural_proportions(): void
+    {
+        [, $event] = $this->attendance(90);
+        $image = imagecreatetruecolor(960, 720);
+        for ($y = 0; $y < 720; $y += 3) {
+            for ($x = 0; $x < 960; $x += 3) {
+                $color = (($x * 37 + $y * 19) % 256) << 16 | (($x * 11 + $y * 53) % 256) << 8 | (($x * 71 + $y * 7) % 256);
+                imagefilledrectangle($image, $x, $y, $x + 2, $y + 2, $color);
+            }
+        }
+        ob_start();
+        imagejpeg($image, null, 95);
+        $capture = ob_get_clean();
+        app(AttendancePhotoStore::class)->store($event->id, base64_encode($capture));
+        $photo = app(AttendancePhotoStore::class)->read($event->id);
+        $this->assertLessThanOrEqual(48 * 1024, strlen($photo));
+        $this->assertLessThan(strlen($capture), strlen($photo));
+        [$width, $height] = getimagesizefromstring($photo);
+        $this->assertLessThanOrEqual(480, max($width, $height));
+        $this->assertEqualsWithDelta(4 / 3, $width / $height, 0.01);
+    }
 }

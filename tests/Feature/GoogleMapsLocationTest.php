@@ -22,7 +22,7 @@ class GoogleMapsLocationTest extends TestCase
         $this->withoutVite();
 
         $this->actingAs($admin)->get('/admin/offices')->assertOk()->assertInertia(fn (Assert $page) => $page->where('data.mapConfig.apiKey', 'test-browser-key')->where('data.mapConfig.mapId', 'test-map-id')->has('data.locations', 0))->assertDontSee('private-provider-secret');
-        $this->get('/admin/employees')->assertOk()->assertInertia(fn (Assert $page) => $page->missing('data.mapConfig'));
+        $this->get('/admin/employees')->assertOk()->assertInertia(fn (Assert $page) => $page->where('data.mapConfig.apiKey', 'test-browser-key')->where('data.mapConfig.mapId', 'test-map-id'));
 
         $this->assertDatabaseCount('attendance_locations', 0);
     }

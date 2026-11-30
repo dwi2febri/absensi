@@ -34,6 +34,7 @@ class WorkCalendarService
         DB::transaction(function () use ($actor, $shift) {
             DB::table('shifts')->orderBy('id')->lockForUpdate()->get();
             $shift->refresh();
+            abort_if($shift->trashed(), 404);
             DB::table('weekly_schedule_activations')->updateOrInsert(
                 ['effective_from' => today('Asia/Jakarta')->toDateString()],
                 ['shift_id' => $shift->id, 'shift_snapshot' => json_encode($shift->only(['name', 'start_time', 'end_time', 'grace_minutes'])),

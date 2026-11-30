@@ -27,7 +27,7 @@ class EmployeeLocationService
         $locations = AttendanceLocation::where(fn ($query) => $query->whereIn('office_id', $employees->pluck('office_id')->filter())
             ->orWhereIn('id', $assignments->pluck('attendance_location_id')))->get()->keyBy('id');
         $offices = Office::whereIn('id', $employees->pluck('office_id')->merge($locations->pluck('office_id'))->filter()->unique())->get()->keyBy('id');
-        $byOffice = $locations->groupBy('office_id');
+        $byOffice = $locations->where('assignment_only', false)->groupBy('office_id');
         $byEmployee = $assignments->groupBy('employee_id');
         $result = [];
         foreach ($employees as $employee) {
@@ -41,7 +41,7 @@ class EmployeeLocationService
                 if (! $location || ! $location->active || $location->requires_review || ! $offices->get($location->office_id)?->active) {
                     continue;
                 }
-                $isDefault = $location->office_id === $employee->office_id;
+                $isDefault = ! $location->assignment_only && $location->office_id === $employee->office_id;
                 $overrides = $manual->get($id, collect());
                 $checkIn = $overrides->isNotEmpty() ? $overrides->every(fn ($assignment) => $assignment->allow_check_in) : $isDefault;
                 $checkOut = $overrides->isNotEmpty() ? $overrides->every(fn ($assignment) => $assignment->allow_check_out) : $isDefault;

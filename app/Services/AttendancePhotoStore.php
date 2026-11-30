@@ -24,17 +24,26 @@ class AttendancePhotoStore
         if ($scale < 1) {
             $image = imagescale($image, max(1, (int) round(imagesx($image) * $scale)), max(1, (int) round(imagesy($image) * $scale))) ?: $image;
         }
-
-        ob_start();
-        try {
-            $encoded = imagejpeg($image, null, 72);
-            $jpeg = ob_get_contents();
-        } finally {
-            ob_end_clean();
-        }
-        if (! $encoded || ! $jpeg) {
-            ApiError::fail('FACE_PHOTO_INVALID', 'Foto absensi tidak dapat disimpan. Ambil ulang foto melalui kamera.');
-        }
+        do {
+            ob_start();
+            try {
+                $encoded = imagejpeg($image, null, 65);
+                $jpeg = ob_get_contents();
+            } finally {
+                ob_end_clean();
+            }
+            if (! $encoded || ! $jpeg) {
+                ApiError::fail('FACE_PHOTO_INVALID', 'Foto absensi tidak dapat disimpan. Ambil ulang foto melalui kamera.');
+            }
+            if (strlen($jpeg) <= 48 * 1024) {
+                break;
+            }
+            $resized = imagescale($image, max(1, (int) round(imagesx($image) * 0.8)), max(1, (int) round(imagesy($image) * 0.8)));
+            if ($resized === false) {
+                ApiError::fail('FACE_PHOTO_INVALID', 'Ukuran foto absensi tidak dapat diperkecil. Ambil ulang foto melalui kamera.');
+            }
+            $image = $resized;
+        } while (true);
         DB::table('attendance_event_photos')->insert(['attendance_event_id' => $eventId, 'encrypted_photo' => Crypt::encryptString($jpeg)]);
     }
 

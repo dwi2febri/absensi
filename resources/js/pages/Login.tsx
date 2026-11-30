@@ -1,7 +1,9 @@
+import ApplicationTheme from '../application-theme';
 import React, { useEffect, useState } from 'react';
 import { Head, useForm } from '@inertiajs/react';
 import { ShieldCheck, ArrowRight, Eye, EyeOff, UserRound, LockKeyhole, CircleHelp, ChevronDown } from 'lucide-react';
 import '../../css/login.css';
+import '../../css/application-theme.css';
 
 const headlines = ['Layanan tetap dekat.', 'Absensi lebih mudah.', 'Kelola tim lebih rapi.'];
 
@@ -41,7 +43,7 @@ export default function Login() {
     const [showPassword, setShowPassword] = useState(false);
     const [showHelp, setShowHelp] = useState(false);
     return <div className="login-screen login-with-illustration">
-        <Head title="Masuk"/>
+        <ApplicationTheme/><Head title="Masuk"/>
         <section className="login-story" aria-label="Ruang Hadir BKK Jawa Tengah">
             <div className="brand"><img className="brand-logo" src="/images/ruang-hadir-bkk-jateng.svg" alt="Ruang Hadir BKK Jawa Tengah" width="2056" height="526" decoding="async"/></div>
             <div className="login-story-content">

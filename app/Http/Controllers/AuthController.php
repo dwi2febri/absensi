@@ -7,6 +7,7 @@ use App\Models\EmployeeDevice;
 use App\Models\User;
 use App\Services\Access;
 use App\Services\ApiError;
+use App\Services\ApplicationSettings;
 use App\Services\FaceEnrollmentService;
 use App\Services\MobileProfile;
 use Illuminate\Http\RedirectResponse;
@@ -23,7 +24,7 @@ class AuthController extends Controller
         return Inertia::render('Login');
     }
 
-    public function login(Request $r, MobileProfile $profiles, FaceEnrollmentService $faces): array|RedirectResponse
+    public function login(Request $r, MobileProfile $profiles, FaceEnrollmentService $faces, ApplicationSettings $settings): array|RedirectResponse
     {
         $mobile = $r->is('api/*');
         $data = $r->validate($mobile ? [
@@ -57,10 +58,11 @@ class AuthController extends Controller
                 EmployeeDevice::register($employee, $data['device']);
                 $profile = $profiles->forEmployee($employee, $user);
             }
-            $expires = now()->addDays(config('hadir.token_days'));
+            $token = $settings->issueMobileToken($user, $data['device_name'] ?? 'iOS');
+            $expires = $token->accessToken->expires_at;
 
             return [
-                'token' => $user->createToken($data['device_name'] ?? 'iOS', ['mobile'], $expires)->plainTextToken,
+                'token' => $token->plainTextToken,
                 'token_type' => 'Bearer', 'expires_at' => $expires->toIso8601String(), 'user' => $user->only('id', 'name', 'email'),
                 'onboarding' => $profile['onboarding'] ?? $faces->status($employee),
                 'initial_password' => (bool) $user->initial_password,

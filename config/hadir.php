@@ -26,5 +26,5 @@ return [
     ],
     'simpeg_url' => env('SIMPEG_URL'),
     'simpeg_token' => env('SIMPEG_TOKEN'),
-    'token_days' => 30,
+    'token_days' => 60,
 ];

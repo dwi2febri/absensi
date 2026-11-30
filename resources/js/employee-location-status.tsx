@@ -8,9 +8,9 @@ export default function EmployeeLocationStatus({access}:{access?:LocationAccess}
     if(!access)return <span className="muted">Memuat lokasi...</span>;
     const warning=locationMessages[access.status];
     return <div className={`employee-location-access location-access-${access.status}`}>
-        <span className="employee-location-count"><MapPin size={14}/>{access.allowed_count} lokasi</span>
+        <span className="employee-location-count"><MapPin size={14}/>{access.allowed_count} lokasi diizinkan</span>
         {access.default_count>0&&<small>Default kantor {access.office_code}</small>}
-        {access.additional_count>0&&<small>+ {access.additional_count} lokasi tambahan</small>}
-        {warning&&<span className="employee-location-tag"><CircleAlert size={12}/>{access.status==='missing'?'Belum ditentukan':access.status==='review'?'Perlu ditinjau':access.status==='inactive'?'Lokasi nonaktif':access.status==='restricted'?'Akses dibatasi':'Belum ada kantor'}</span>}
+        {access.additional_count>0&&<small>Termasuk {access.additional_count} lokasi tambahan</small>}
+        {warning&&<span className="employee-location-tag"><CircleAlert size={12}/>{access.status==='missing'?'Titik kantor belum ditentukan':access.status==='review'?'Titik kantor perlu ditinjau':access.status==='inactive'?'Lokasi nonaktif':access.status==='restricted'?'Akses dibatasi':'Belum ada kantor'}</span>}
     </div>;
 }

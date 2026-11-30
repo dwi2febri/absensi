@@ -21,7 +21,7 @@ class ReportService
 
     public function offices(User $user, array $filters): array
     {
-        $query = Access::scope(Office::query(), $user, 'id');
+        $query = Access::scope(Office::withTrashed(), $user, 'id');
         if (! empty($filters['branch_id'])) {
             if ((int) $filters['branch_id'] < 0) {
                 $query->whereKey(abs((int) $filters['branch_id']))->whereIn('type', ['KP', 'KW']);

@@ -162,4 +162,22 @@ class EmployeeDefaultLocationTest extends TestCase
         $this->get('/admin/employees?location_status=available')
             ->assertInertia(fn (Assert $page) => $page->where('data.rows.total', 1)->where('data.rows.data.0.id', $withAddition->id));
     }
+
+    public function test_directory_warning_clears_when_an_additional_location_is_usable_and_returns_when_it_is_disabled(): void
+    {
+        $this->withoutVite();
+        $employee = Employee::factory()->create();
+        $extra = $this->point(Office::factory()->create());
+        $this->assignment($employee, $extra);
+        $this->assertSame('missing', app(EmployeeLocationService::class)->forEmployee($employee)['default_office']['status']);
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $this->actingAs($admin)->get('/admin/employees')->assertInertia(fn (Assert $page) => $page
+            ->where('data.locationAccess.'.$employee->id.'.status', 'ready')
+            ->where('data.locationAccess.'.$employee->id.'.allowed_count', 1)
+            ->where('data.locationAccess.'.$employee->id.'.default_count', 0));
+        $extra->update(['active' => false]);
+        $this->get('/admin/employees')->assertInertia(fn (Assert $page) => $page
+            ->where('data.locationAccess.'.$employee->id.'.status', 'missing')
+            ->where('data.locationAccess.'.$employee->id.'.allowed_count', 0));
+    }
 }

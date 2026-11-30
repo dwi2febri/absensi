@@ -8,6 +8,6 @@ class AttendanceLocation extends Record
 
     protected function casts(): array
     {
-        return ['active' => 'boolean', 'requires_review' => 'boolean', 'latitude' => 'float', 'longitude' => 'float', 'radius_m' => 'integer'];
+        return ['assignment_only' => 'boolean', 'active' => 'boolean', 'requires_review' => 'boolean', 'latitude' => 'float', 'longitude' => 'float', 'radius_m' => 'integer'];
     }
 }
