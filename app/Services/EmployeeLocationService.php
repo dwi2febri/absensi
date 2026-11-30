@@ -58,10 +58,13 @@ class EmployeeLocationService
                 $reviewCount > 0 => 'review', $own->where('active', true)->isEmpty() => 'inactive',
                 $defaultCount === 0 => 'restricted', default => 'ready',
             };
-            $result[$employee->id] = ['locations' => $allowed, 'default_office' => ['status' => $status,
-                'office_id' => $office?->id, 'office_code' => $office?->code, 'office_name' => $office?->name,
-                'default_count' => $defaultCount, 'additional_count' => count($allowed) - $defaultCount,
-                'allowed_count' => count($allowed), 'review_count' => $reviewCount]];
+            $result[$employee->id] = ['locations' => $allowed,
+                'office_locations' => $office?->active ? $own->where('active', true)->where('requires_review', false)
+                    ->map(fn (AttendanceLocation $location): array => ['id' => $location->id, 'name' => $location->name])->values()->all() : [],
+                'default_office' => ['status' => $status,
+                    'office_id' => $office?->id, 'office_code' => $office?->code, 'office_name' => $office?->name,
+                    'default_count' => $defaultCount, 'additional_count' => count($allowed) - $defaultCount,
+                    'allowed_count' => count($allowed), 'review_count' => $reviewCount]];
         }
 
         return $result;

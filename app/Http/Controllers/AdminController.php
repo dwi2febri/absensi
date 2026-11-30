@@ -342,7 +342,7 @@ class AdminController extends Controller
         Access::manage($r->user());
         Access::office($r->user(), $employee->office_id);
         $data = $r->validate([
-            'assignment_ids' => 'required|array|min:1|max:100', 'assignment_ids.*' => 'required|integer|distinct',
+            'assignment_ids' => 'present|array|max:100', 'replace_defaults' => 'sometimes|boolean', 'assignment_ids.*' => 'required|integer|distinct',
             'location_ids' => 'required|array|min:1|max:100', 'location_ids.*' => 'required|integer|exists:attendance_locations,id|distinct',
             'valid_from' => 'required|date_format:Y-m-d', 'valid_until' => 'nullable|date_format:Y-m-d|after_or_equal:valid_from',
             'allow_check_in' => 'required|boolean', 'allow_check_out' => 'required|boolean', 'assignment_reason' => 'required|string|max:1000',
@@ -359,7 +359,11 @@ class AdminController extends Controller
                     throw ValidationException::withMessages(['assignment_ids' => 'Penugasan sudah berakhir. Muat ulang data pegawai.']);
                 }
             }
-            foreach ($data['location_ids'] as $id) {
+            $defaultIds = ! empty($data['replace_defaults'])
+                ? AttendanceLocation::where('office_id', $locked->office_id)->where('assignment_only', false)->pluck('id')->all()
+                : [];
+            $targetIds = array_values(array_unique([...$data['location_ids'], ...$defaultIds]));
+            foreach ($targetIds as $id) {
                 Access::office($r->user(), AttendanceLocation::findOrFail($id)->office_id);
                 $overlap = LocationAssignment::where('employee_id', $locked->id)->whereNotIn('id', $data['assignment_ids'])
                     ->where('attendance_location_id', $id)->where('valid_from', '<=', $data['valid_until'] ?? '9999-12-31')
@@ -370,15 +374,17 @@ class AdminController extends Controller
             }
             $values = collect($data)->only(['valid_from', 'valid_until', 'allow_check_in', 'allow_check_out', 'assignment_reason'])->all();
             $values['valid_until'] ??= null;
-            foreach ($data['location_ids'] as $id) {
+            foreach ($targetIds as $id) {
                 $assignment = $assignments->firstWhere('attendance_location_id', $id);
+                $selected = in_array((int) $id, array_map('intval', $data['location_ids']), true);
+                $pointValues = $selected ? $values : [...$values, 'allow_check_in' => false, 'allow_check_out' => false];
                 if ($assignment) {
-                    $assignment->update($values);
-                } else {
-                    LocationAssignment::create([...$values, 'employee_id' => $locked->id, 'attendance_location_id' => $id, 'assigned_by' => $r->user()->id]);
+                    $assignment->update($pointValues);
+                } elseif (! in_array($id, $defaultIds) || ! $selected || ! $values['allow_check_in'] || ! $values['allow_check_out']) {
+                    LocationAssignment::create([...$pointValues, 'employee_id' => $locked->id, 'attendance_location_id' => $id, 'assigned_by' => $r->user()->id]);
                 }
             }
-            foreach ($assignments->whereNotIn('attendance_location_id', $data['location_ids']) as $removed) {
+            foreach ($assignments->whereNotIn('attendance_location_id', $targetIds) as $removed) {
                 if ($removed->valid_from > $today) {
                     $removed->delete();
                 } else {
