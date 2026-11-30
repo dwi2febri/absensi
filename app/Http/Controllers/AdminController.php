@@ -679,6 +679,16 @@ class AdminController extends Controller
         return response()->json(['data' => $faces->adminData($employee)]);
     }
 
+    public function rotateEmployeeFace(Request $r, Employee $employee, FaceEnrollmentService $faces): RedirectResponse
+    {
+        Access::manage($r->user());
+        abort_unless(Access::scope(Employee::query(), $r->user())->whereKey($employee->id)->exists(), 403);
+        $data = $r->validate(['degrees' => 'required|integer|in:90,180,270']);
+        $faces->rotatePhoto($r->user(), $employee, (int) $data['degrees']);
+
+        return back()->with('status', 'Orientasi foto wajah diperbarui.');
+    }
+
     public function faceEnrollmentPhoto(Request $r, Employee $employee, FaceEnrollmentService $faces): HttpResponse
     {
         Access::manage($r->user());

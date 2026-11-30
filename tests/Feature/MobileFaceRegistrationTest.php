@@ -65,13 +65,33 @@ class MobileFaceRegistrationTest extends TestCase
         $this->assertStringNotContainsString('JFIF', $encrypted);
         $storedPhoto = base64_decode(Crypt::decryptString($encrypted));
         $this->assertStringStartsWith("\xFF\xD8", $storedPhoto);
-        if (function_exists('exif_read_data')) {
-            $this->assertSame([480, 640], array_slice(getimagesizefromstring($storedPhoto), 0, 2));
-        }
+        $this->assertSame([480, 640], array_slice(getimagesizefromstring($storedPhoto), 0, 2));
         $this->assertDatabaseHas('face_enrollment_challenges', ['id' => $payload['challenge_id'], 'outcome' => 'photo_registered']);
         $this->getJson('/api/v1/me')->assertJsonPath('onboarding.requires_registration', false);
         $this->postJson('/api/v1/attendance/challenges', ['device_id' => $device->device_id, 'action' => 'check-in'])->assertForbidden()->assertJsonPath('error.code', 'FACE_ENROLLMENT_REQUIRED');
         $this->assertDatabaseCount('face_enrollments', 0);
+    }
+
+    public function test_admin_can_correct_an_existing_photo_without_resetting_registration(): void
+    {
+        Storage::fake('local');
+        [$employee, $device] = $this->client();
+        $this->postJson('/api/v1/face/registration-photos', $this->payload($device))->assertOk();
+        $originalPath = DB::table('face_registration_photos')->where('employee_id', $employee->id)->value('encrypted_path');
+        auth()->forgetGuards();
+        $url = '/admin/employees/'.$employee->id.'/face-enrollment/photo/rotate';
+        $this->withHeader('Authorization', '')->postJson($url, ['degrees' => 90])->assertUnauthorized();
+        $this->actingAs(User::findOrFail($employee->user_id))->postJson($url, ['degrees' => 90])->assertForbidden();
+        $this->actingAs(User::factory()->create(['role' => 'admin_sdm', 'all_offices' => false]))->postJson($url, ['degrees' => 90])->assertForbidden();
+        $this->actingAs(User::factory()->create(['role' => 'super_admin']))->postJson($url, ['degrees' => 45])->assertUnprocessable();
+        $this->post($url, ['degrees' => 90])->assertRedirect()->assertSessionHasNoErrors();
+        $row = DB::table('face_registration_photos')->where('employee_id', $employee->id)->sole();
+        $this->assertNotSame($originalPath, $row->encrypted_path);
+        Storage::disk('local')->assertMissing($originalPath);
+        $storedPhoto = base64_decode(Crypt::decryptString(Storage::disk('local')->get($row->encrypted_path)));
+        $this->assertSame([640, 480], array_slice(getimagesizefromstring($storedPhoto), 0, 2));
+        $this->assertDatabaseHas('audit_logs', ['action' => 'face.photo_rotated', 'subject' => (string) $employee->id]);
+        $this->assertDatabaseCount('face_registration_photos', 1);
     }
 
     public function test_ios_registration_is_visible_read_only_in_admin_and_cannot_be_overwritten(): void

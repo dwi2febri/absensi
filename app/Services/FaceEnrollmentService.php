@@ -192,6 +192,44 @@ class FaceEnrollmentService
         return $outcome;
     }
 
+    public function rotatePhoto(User $actor, Employee $employee, int $degrees): void
+    {
+        $oldPath = null;
+        $newPath = null;
+        try {
+            DB::transaction(function () use ($actor, $employee, $degrees, &$oldPath, &$newPath): void {
+                Employee::whereKey($employee->id)->lockForUpdate()->firstOrFail();
+                abort_unless(Access::scope(Employee::query(), $actor)->whereKey($employee->id)->exists(), 403);
+                $oldPath = DB::table('face_registration_photos')->where('employee_id', $employee->id)->value('encrypted_path');
+                $bytes = $this->registeredPhoto($employee);
+                abort_if($bytes === null, 404);
+                $image = imagecreatefromstring($bytes);
+                abort_if($image === false, 422, 'Foto tidak dapat dibaca.');
+                $rotated = imagerotate($image, -$degrees, 0);
+                imagedestroy($image);
+                abort_if($rotated === false, 422, 'Foto tidak dapat diputar.');
+                ob_start();
+                imagejpeg($rotated, null, 85);
+                $jpeg = ob_get_clean();
+                imagedestroy($rotated);
+                $newPath = 'face-registrations/'.Str::uuid().'.enc';
+                if (! Storage::disk('local')->put($newPath, Crypt::encryptString(base64_encode($jpeg)))) {
+                    throw new \RuntimeException('Foto wajah tidak dapat disimpan.');
+                }
+                DB::table('face_registration_photos')->where('employee_id', $employee->id)->update(['encrypted_path' => $newPath, 'updated_at' => now()]);
+                Access::audit($actor, 'face.photo_rotated', (string) $employee->id, ['degrees' => $degrees]);
+            });
+        } catch (\Throwable $exception) {
+            if ($newPath !== null) {
+                Storage::disk('local')->delete($newPath);
+            }
+            throw $exception;
+        }
+        if ($oldPath !== null) {
+            DB::afterCommit(fn () => rescue(fn () => Storage::disk('local')->delete($oldPath)));
+        }
+    }
+
     public function reset(User $actor, Employee $employee): void
     {
         DB::transaction(function () use ($actor, $employee): void {

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useForm } from '@inertiajs/react';
-import { CheckCircle2, Clock3, Info, RefreshCw, ScanFace, ShieldCheck, Smartphone, X } from 'lucide-react';
+import { CheckCircle2, Clock3, Info, RefreshCw, RotateCw, ScanFace, ShieldCheck, Smartphone, X } from 'lucide-react';
 import { dateTime } from './components';
 
 type FaceData = {
@@ -21,8 +21,9 @@ export default function FaceEnrollmentDialog({employee,onClose}:{employee:{id:nu
     const [reload,setReload]=useState(0);
     const [confirmReset,setConfirmReset]=useState(false);
     const resetForm=useForm({confirmed:true});
+    const rotateForm=useForm({degrees:90});
     useEffect(()=>{const previous=document.activeElement as HTMLElement;ref.current?.querySelector<HTMLButtonElement>('[data-close-face]')?.focus();return()=>previous?.focus();},[]);
-    useEffect(()=>{const handler=(event:KeyboardEvent)=>{if(event.key==='Escape'&&!resetForm.processing)onClose();};document.addEventListener('keydown',handler);return()=>document.removeEventListener('keydown',handler);},[onClose,resetForm.processing]);
+    useEffect(()=>{const handler=(event:KeyboardEvent)=>{if(event.key==='Escape'&&!resetForm.processing&&!rotateForm.processing)onClose();};document.addEventListener('keydown',handler);return()=>document.removeEventListener('keydown',handler);},[onClose,resetForm.processing,rotateForm.processing]);
     useEffect(()=>{
         const abort=new AbortController();setLoading(true);setError('');setPhotoFailed(false);
         fetch(`/admin/employees/${employee.id}/face-enrollment`,{signal:abort.signal,credentials:'same-origin',headers:{Accept:'application/json'}})
@@ -35,19 +36,21 @@ export default function FaceEnrollmentDialog({employee,onClose}:{employee:{id:nu
         if(event.key!=='Tab')return;
         const items=Array.from(ref.current?.querySelectorAll<HTMLButtonElement>('button:not([disabled])')??[]);const first=items[0],last=items.at(-1);
         if(event.shiftKey&&document.activeElement===first){event.preventDefault();last?.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus();}
-    }}><header><div className="face-dialog-heading"><span><ScanFace size={24}/></span><div><h2 id="face-data-title">Data pengenalan wajah</h2><p>{employee.name}<span className="face-employee-id">ID {employee.nip}</span></p></div></div><button type="button" data-close-face className="icon-button" aria-label="Tutup data pengenalan wajah" disabled={resetForm.processing} onClick={onClose}><X size={20}/></button></header>
+    }}><header><div className="face-dialog-heading"><span><ScanFace size={24}/></span><div><h2 id="face-data-title">Data pengenalan wajah</h2><p>{employee.name}<span className="face-employee-id">ID {employee.nip}</span></p></div></div><button type="button" data-close-face className="icon-button" aria-label="Tutup data pengenalan wajah" disabled={resetForm.processing||rotateForm.processing} onClick={onClose}><X size={20}/></button></header>
         <div className="face-data-content" aria-busy={loading}>
             {loading&&<div className="face-data-loading" role="status"><ScanFace size={34}/><span>Memuat data pengenalan wajah...</span></div>}
             {error&&<div className="error" role="alert">{error}<button type="button" className="text-button" onClick={()=>setReload(value=>value+1)}><RefreshCw size={15}/>Coba lagi</button></div>}
             {!loading&&!error&&data&&<>
                 <div className={`face-registration-summary ${data.enrolled?'is-enrolled':''}`}>
                     {data.photo_url&&!photoFailed
-                        ? <img className="face-registration-preview" src={data.photo_url} alt={`Foto pendaftaran wajah ${employee.name}`} onError={()=>setPhotoFailed(true)}/>
+                        ? <img className="face-registration-preview" src={`${data.photo_url}?rotation=${reload}`} alt={`Foto pendaftaran wajah ${employee.name}`} onError={()=>setPhotoFailed(true)}/>
                         : <span className="face-status-visual" aria-hidden="true"><ScanFace size={42}/>{data.enrolled&&<CheckCircle2 size={18}/>}</span>}
                     <div>
                         <span className={`badge ${data.enrolled?'green':'neutral'}`}>{data.enrolled?'Terverifikasi':data.registration_complete?'Foto terdaftar':'Belum terdaftar'}</span>
                         <h3>{data.enrolled?'Wajah pegawai sudah terverifikasi':data.registration_complete?'Foto wajah didaftarkan dari aplikasi':'Belum ada data wajah'}</h3>
                         <p>{data.enrolled?'Data pengenalan wajah digunakan untuk verifikasi saat pegawai melakukan absensi.':data.registration_complete?(data.photo_matching_available?'Foto tersimpan secara privat dan dipakai sebagai referensi pencocokan saat absensi.':'Foto tersimpan secara privat. Layanan pencocokan wajah belum tersedia.'):'Pegawai akan diminta mendaftarkan wajah melalui kamera saat pertama masuk ke aplikasi Android atau iOS.'}</p>
+                        {data.photo_url&&<button type="button" className="secondary" disabled={rotateForm.processing||resetForm.processing} onClick={()=>rotateForm.post(`/admin/employees/${employee.id}/face-enrollment/photo/rotate`,{preserveScroll:true,onSuccess:()=>setReload(value=>value+1)})}><RotateCw size={16}/>{rotateForm.processing?'Memutar...':'Putar foto 90°'}</button>}
+                        {Object.entries(rotateForm.errors).map(([key,message])=><p className="field-error" role="alert" key={key}>{message}</p>)}
                         {photoFailed&&<p role="status">Pratinjau foto tidak dapat dimuat.</p>}
                     </div>
                 </div>
@@ -58,7 +61,7 @@ export default function FaceEnrollmentDialog({employee,onClose}:{employee:{id:nu
             </>}
         </div><footer className="face-dialog-footer face-reset-footer">
             {Object.entries(resetForm.errors).map(([key,message])=><p className="field-error" role="alert" key={key}>{message}</p>)}
-            {confirmReset?<div className="face-reset-confirmation" role="alert"><strong>Reset data wajah {employee.name}?</strong><p>Referensi wajah akan dihapus. Pegawai wajib mendaftar wajah kembali dari aplikasi Android/iOS. Riwayat absensi tetap tersimpan.</p><div><button type="button" className="secondary" disabled={resetForm.processing} onClick={()=>setConfirmReset(false)}>Batal</button><button type="button" className="danger-button" disabled={resetForm.processing} onClick={()=>resetForm.delete(`/admin/employees/${employee.id}/face-enrollment`,{preserveScroll:true,onSuccess:onClose})}>{resetForm.processing?'Mereset...':'Ya, reset wajah'}</button></div></div>:<>{data?.registration_complete&&!loading&&!error&&<button type="button" className="secondary danger" onClick={()=>setConfirmReset(true)}><RefreshCw size={16}/>Reset wajah</button>}<button type="button" className="secondary" onClick={onClose}>Tutup</button></>}
+            {confirmReset?<div className="face-reset-confirmation" role="alert"><strong>Reset data wajah {employee.name}?</strong><p>Referensi wajah akan dihapus. Pegawai wajib mendaftar wajah kembali dari aplikasi Android/iOS. Riwayat absensi tetap tersimpan.</p><div><button type="button" className="secondary" disabled={resetForm.processing||rotateForm.processing} onClick={()=>setConfirmReset(false)}>Batal</button><button type="button" className="danger-button" disabled={resetForm.processing||rotateForm.processing} onClick={()=>resetForm.delete(`/admin/employees/${employee.id}/face-enrollment`,{preserveScroll:true,onSuccess:onClose})}>{resetForm.processing?'Mereset...':'Ya, reset wajah'}</button></div></div>:<>{data?.registration_complete&&!loading&&!error&&<button type="button" className="secondary danger" onClick={()=>setConfirmReset(true)}><RefreshCw size={16}/>Reset wajah</button>}<button type="button" className="secondary" onClick={onClose}>Tutup</button></>}
         </footer>
     </section></div>;
 }
