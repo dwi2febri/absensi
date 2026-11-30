@@ -35,3 +35,20 @@ html .app-shell input[type=checkbox],html .app-shell input[type=radio]{accent-co
 html .control-trigger:focus-visible,html .control-trigger[aria-expanded=true],html .app-shell input:not(.control-validation):focus,html .app-shell textarea:focus,html .number-control:focus-within{border-color:var(--teal);box-shadow:0 0 0 3px var(--soft)}
 html .calendar-days .is-today,html .calendar-period-grid .is-current-period{color:var(--teal);border-color:var(--teal)}
 html .calendar-period-grid .is-current-period{background:var(--soft)}
+
+html .sidebar{background:var(--sidebar-fill,#fff);color:var(--sidebar-ink,#10213b);border-right-color:color-mix(in srgb,var(--sidebar-ink,#10213b) 14%,transparent)}
+html .sidebar .nav-item,html .sidebar .sidebar-bottom strong{color:var(--sidebar-ink,#10213b)}
+html .sidebar .nav-item svg,html .sidebar .sidebar-label,html .sidebar .sidebar-bottom{color:color-mix(in srgb,var(--sidebar-ink,#10213b) 74%,transparent)}
+html .sidebar .nav-item:hover{background:color-mix(in srgb,var(--sidebar-ink,#10213b) 7%,transparent)}
+html .sidebar .nav-item.active{background:var(--sidebar-active-fill,var(--soft));color:var(--sidebar-active-ink,var(--teal))}
+html .sidebar .nav-item.active svg{color:var(--sidebar-active-ink,var(--teal))}
+html .sidebar .sidebar-bottom{border-top-color:color-mix(in srgb,var(--sidebar-ink,#10213b) 14%,transparent)}
+html .sidebar .brand-logo,html .sidebar .brand-emblem{background:var(--sidebar-logo-surface,transparent);border-radius:8px}
+.appearance-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px;align-items:start}
+.appearance-reset{display:inline-flex;align-items:center;gap:5px;font-size:12px;white-space:nowrap;align-self:start}
+.appearance-panel .panel-heading{gap:12px;flex-wrap:wrap}
+.settings-reset-note{font-size:13px;color:var(--muted);line-height:1.6}
+.sidebar-preview-menu{display:flex;flex-direction:column;gap:7px;margin-top:6px}
+.sidebar-preview-menu span{display:flex;align-items:center;gap:9px;letter-spacing:0;text-transform:none;font-size:13px;padding:9px;border-radius:6px;background:color-mix(in srgb,currentColor 9%,transparent)}
+@media(max-width:1250px){.appearance-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:850px){.appearance-grid{grid-template-columns:1fr}}

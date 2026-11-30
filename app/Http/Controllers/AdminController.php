@@ -169,10 +169,15 @@ class AdminController extends Controller
             'theme_colors.*' => ['required', 'string', 'regex:/^#[0-9a-fA-F]{6}$/'],
             'login_colors' => 'required|array|list|min:1|max:3',
             'login_colors.*' => ['required', 'string', 'regex:/^#[0-9a-fA-F]{6}$/'],
+            'sidebar_colors' => 'sometimes|required|array|list|min:1|max:3',
+            'sidebar_colors.*' => ['required', 'string', 'regex:/^#[0-9a-fA-F]{6}$/'],
         ]);
         $values['token_days'] = (int) $values['token_days'];
         $values['theme_colors'] = array_map('strtoupper', $values['theme_colors']);
         $values['login_colors'] = array_map('strtoupper', $values['login_colors']);
+        if (isset($values['sidebar_colors'])) {
+            $values['sidebar_colors'] = array_map('strtoupper', $values['sidebar_colors']);
+        }
         $settings->save($request->user(), $values);
 
         return redirect()->route('admin.page', ['page' => 'settings'])->with('success', 'Pengaturan aplikasi berhasil disimpan.');
@@ -629,6 +634,41 @@ class AdminController extends Controller
         abort_unless(Access::scope(Employee::query(), $r->user())->whereKey($employee->id)->exists(), 404);
 
         return $photos->response($employee);
+    }
+
+    public function resetEmployeeFace(Request $request, Employee $employee, FaceEnrollmentService $faces): RedirectResponse
+    {
+        Access::manage($request->user());
+        abort_unless(Access::scope(Employee::query(), $request->user())->whereKey($employee->id)->exists(), 403);
+        $request->validate(['confirmed' => 'required|accepted']);
+        $faces->reset($request->user(), $employee);
+
+        return back()->with('success', 'Data wajah direset. Pegawai akan diminta mendaftarkan wajah kembali saat membuka aplikasi.');
+    }
+
+    public function resetEmployeePassword(Request $request, Employee $employee): RedirectResponse
+    {
+        Access::manage($request->user());
+        abort_unless(Access::scope(Employee::query(), $request->user())->whereKey($employee->id)->exists(), 403);
+        $request->validate(['confirmed' => 'required|accepted']);
+        DB::transaction(function () use ($request, $employee): void {
+            $employee = Employee::whereKey($employee->id)->lockForUpdate()->firstOrFail();
+            abort_unless(Access::scope(Employee::query(), $request->user())->whereKey($employee->id)->exists(), 403);
+            $user = User::whereKey($employee->user_id)->lockForUpdate()->first();
+            if (! $user || $user->role !== 'pegawai' || trim((string) $employee->nip) === '') {
+                throw ValidationException::withMessages(['employee' => 'Pegawai belum memiliki akun mobile atau ID pegawai yang valid.']);
+            }
+            $user->forceFill(['password' => $employee->nip, 'initial_password' => true, 'remember_token' => null])->save();
+            $user->tokens()->delete();
+            DB::table('password_reset_tokens')->where('email', $user->email)->delete();
+            DB::table('face_enrollment_challenges')->where('employee_id', $employee->id)->whereNull('used_at')
+                ->update(['used_at' => now(), 'outcome' => 'PASSWORD_RESET', 'updated_at' => now()]);
+            DB::table('attendance_challenges')->where('employee_id', $employee->id)->whereNull('used_at')
+                ->update(['used_at' => now(), 'updated_at' => now()]);
+            Access::audit($request->user(), 'employee.password_reset', (string) $employee->id);
+        });
+
+        return back()->with('success', 'Password direset menjadi ID pegawai. Pegawai perlu login kembali.');
     }
 
     public function faceEnrollment(Request $r, Employee $employee, FaceEnrollmentService $faces): JsonResponse

@@ -192,6 +192,25 @@ class FaceEnrollmentService
         return $outcome;
     }
 
+    public function reset(User $actor, Employee $employee): void
+    {
+        DB::transaction(function () use ($actor, $employee): void {
+            Employee::whereKey($employee->id)->lockForUpdate()->firstOrFail();
+            abort_unless(Access::scope(Employee::query(), $actor)->whereKey($employee->id)->exists(), 403);
+            $path = DB::table('face_registration_photos')->where('employee_id', $employee->id)->value('encrypted_path');
+            DB::table('face_enrollments')->where('employee_id', $employee->id)->delete();
+            DB::table('face_registration_photos')->where('employee_id', $employee->id)->delete();
+            DB::table('face_enrollment_challenges')->where('employee_id', $employee->id)->whereNull('used_at')
+                ->update(['used_at' => now(), 'outcome' => 'FACE_RESET', 'updated_at' => now()]);
+            DB::table('attendance_challenges')->where('employee_id', $employee->id)->whereNull('used_at')
+                ->update(['used_at' => now(), 'updated_at' => now()]);
+            Access::audit($actor, 'face.reset', (string) $employee->id);
+            if ($path !== null) {
+                DB::afterCommit(fn () => rescue(fn () => Storage::disk('local')->delete($path)));
+            }
+        });
+    }
+
     public function adminData(Employee $employee): array
     {
         $row = DB::table('face_enrollments')->where('employee_id', $employee->id)->first();

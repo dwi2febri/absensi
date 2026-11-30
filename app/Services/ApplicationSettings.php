@@ -13,6 +13,7 @@ class ApplicationSettings
         'token_days' => 60,
         'theme_colors' => ['#087D81'],
         'login_colors' => ['#DFEDF7', '#E4F2ED', '#F3F3DF'],
+        'sidebar_colors' => ['#FFFFFF'],
     ];
 
     public function values(): array
@@ -24,7 +25,7 @@ class ApplicationSettings
 
     public function appearance(): array
     {
-        return array_intersect_key($this->values(), array_flip(['theme_colors', 'login_colors']));
+        return array_intersect_key($this->values(), array_flip(['theme_colors', 'login_colors', 'sidebar_colors']));
     }
 
     public function issueMobileToken(User $user, string $name): NewAccessToken
@@ -36,12 +37,13 @@ class ApplicationSettings
         });
     }
 
-    /** @param array{token_days: int, theme_colors: array<int, string>, login_colors: array<int, string>} $values */
+    /** @param array{token_days: int, theme_colors: array<int, string>, login_colors: array<int, string>, sidebar_colors?: array<int, string>} $values */
     public function save(User $actor, array $values): void
     {
         DB::transaction(function () use ($actor, $values): void {
             DB::table('application_settings')->where('key', 'application')->lockForUpdate()->first();
             $previous = $this->values();
+            $values = array_replace($previous, $values);
             DB::table('application_settings')->where('key', 'application')->update(['value' => json_encode($values, JSON_THROW_ON_ERROR), 'updated_at' => now()]);
             if ($previous['token_days'] !== $values['token_days']) {
                 $this->updateActiveTokenExpirations($values['token_days']);

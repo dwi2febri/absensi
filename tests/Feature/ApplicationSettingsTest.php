@@ -62,6 +62,38 @@ class ApplicationSettingsTest extends TestCase
         $this->assertSame(60, app(ApplicationSettings::class)->values()['token_days']);
     }
 
+    public function test_sidebar_colors_are_saved_shared_and_reset_without_changing_session_duration(): void
+    {
+        $this->travelTo(now()->startOfSecond());
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $values = [...ApplicationSettings::DEFAULTS, 'token_days' => 90, 'theme_colors' => ['#123456'], 'login_colors' => ['#ABCDEF'], 'sidebar_colors' => ['#123abc', '#274898', '#7856ab']];
+        $this->actingAs($admin)->put('/admin/settings/application', $values)->assertSessionHasNoErrors();
+        $this->assertSame(['#123ABC', '#274898', '#7856AB'], app(ApplicationSettings::class)->values()['sidebar_colors']);
+        $this->withoutVite()->get('/admin/settings')->assertInertia(fn (Assert $page) => $page
+            ->where('applicationAppearance.sidebar_colors', ['#123ABC', '#274898', '#7856AB']));
+        $token = app(ApplicationSettings::class)->issueMobileToken(User::factory()->create(), 'Android')->accessToken;
+        $expires = $token->expires_at->toDateTimeString();
+        $this->put('/admin/settings/application', [...ApplicationSettings::DEFAULTS, 'token_days' => 90])->assertSessionHasNoErrors();
+        $this->assertSame(['#FFFFFF'], app(ApplicationSettings::class)->values()['sidebar_colors']);
+        $this->assertSame(90, app(ApplicationSettings::class)->values()['token_days']);
+        $this->assertSame($expires, $token->fresh()->expires_at->toDateTimeString());
+    }
+
+    public function test_sidebar_validation_and_older_settings_payloads_preserve_saved_colors(): void
+    {
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $values = [...ApplicationSettings::DEFAULTS, 'sidebar_colors' => ['#123456']];
+        $this->actingAs($admin)->put('/admin/settings/application', $values)->assertSessionHasNoErrors();
+        unset($values['sidebar_colors']);
+        $this->put('/admin/settings/application', $values)->assertSessionHasNoErrors();
+        $this->assertSame(['#123456'], app(ApplicationSettings::class)->values()['sidebar_colors']);
+        $this->put('/admin/settings/application', [...$values, 'sidebar_colors' => ['#111111', '#222222', '#333333', '#444444']])
+            ->assertSessionHasErrors('sidebar_colors');
+        $this->put('/admin/settings/application', [...$values, 'sidebar_colors' => ['url(evil)']])
+            ->assertSessionHasErrors('sidebar_colors.0');
+        $this->assertSame(['#123456'], app(ApplicationSettings::class)->values()['sidebar_colors']);
+    }
+
     public function test_public_login_receives_only_appearance_settings(): void
     {
         $this->withoutVite()->get('/login')->assertInertia(fn (Assert $page) => $page

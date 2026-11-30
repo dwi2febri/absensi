@@ -1,8 +1,8 @@
 import React, { useEffect } from 'react';
 import { usePage } from '@inertiajs/react';
 
-export type Appearance = {theme_colors: string[]; login_colors: string[]};
-export const defaultAppearance: Appearance = {theme_colors: ['#087D81'], login_colors: ['#DFEDF7', '#E4F2ED', '#F3F3DF']};
+export type Appearance = {theme_colors: string[]; login_colors: string[]; sidebar_colors: string[]};
+export const defaultAppearance: Appearance = {theme_colors: ['#087D81'], login_colors: ['#DFEDF7', '#E4F2ED', '#F3F3DF'], sidebar_colors: ['#FFFFFF']};
 export function colorFill(colors: string[]) {
     const safe = colors.filter(color => /^#[0-9a-f]{6}$/i.test(color)).slice(0, 3);
     return safe.length > 1 ? `linear-gradient(135deg, ${safe.join(', ')})` : safe[0] || '#087D81';
@@ -27,6 +27,18 @@ export default function ApplicationTheme() {
         style.setProperty('--soft', `color-mix(in srgb, ${accent} 9%, white)`);
         style.setProperty('--login-fill', colorFill(appearance.login_colors));
         style.setProperty('--login-ink', foreground(appearance.login_colors));
+        const sidebar = appearance.sidebar_colors || defaultAppearance.sidebar_colors;
+        const ink = foreground(sidebar);
+        const accentLuminance = luminance(accent);
+        const accentReadable = sidebar.every(color => {
+            const background = luminance(color);
+            return (Math.max(background, accentLuminance) + .05) / (Math.min(background, accentLuminance) + .05) >= 4.5;
+        });
+        style.setProperty('--sidebar-fill', colorFill(sidebar));
+        style.setProperty('--sidebar-ink', ink);
+        style.setProperty('--sidebar-active-ink', accentReadable ? accent : ink);
+        style.setProperty('--sidebar-active-fill', accentReadable ? 'var(--soft)' : `color-mix(in srgb, ${ink} 16%, transparent)`);
+        style.setProperty('--sidebar-logo-surface', sidebar.some(color => luminance(color) < .5) ? '#FFFFFF' : 'transparent');
     }, [JSON.stringify(appearance)]);
     return null;
 }
