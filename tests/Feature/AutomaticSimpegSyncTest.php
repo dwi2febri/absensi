@@ -17,12 +17,12 @@ class AutomaticSimpegSyncTest extends TestCase
 {
     use LazilyRefreshDatabase;
 
-    public function test_sync_is_scheduled_every_five_minutes_without_overlapping(): void
+    public function test_sync_is_scheduled_every_minute_without_overlapping(): void
     {
         $event = collect(app(Schedule::class)->events())->first(fn ($event) => str_contains($event->command ?? '', 'simpeg:sync'));
 
         $this->assertNotNull($event);
-        $this->assertSame('*/5 * * * *', $event->expression);
+        $this->assertSame('* * * * *', $event->expression);
         $this->assertTrue($event->withoutOverlapping);
         $this->assertTrue($event->runInBackground);
     }

@@ -77,7 +77,7 @@ class AdminController extends Controller
             'employees' => app(EmployeeDirectory::class)->data($user, $filters),
             'attendance' => ['rows' => $reports->paginateAttendance($user, $filters), 'exports' => DB::table('report_exports')->where('user_id', $user->id)->where('expires_at', '>', now())->orderByDesc('id')->limit(10)->get()->map(fn ($export) => [...(array) $export, 'download_url' => $export->status === 'ready' ? URL::temporarySignedRoute('reports.download', Carbon::parse($export->expires_at), ['id' => $export->id]) : null])],
             'leave-types' => ['rows' => DB::table('leave_types')->orderByDesc('active')->orderBy('name')->paginate(20)],
-            'requests', 'claims' => ['rows' => EmployeeRequest::whereIn('office_id', $ids)->when($r->filled('selected_request'), fn ($q) => $q->whereKey($r->integer('selected_request')))->when($page === 'claims', fn ($q) => $q->where('type', 'klaim'))->when($page === 'requests' && ! empty($filters['request_type']), fn ($q) => $q->where('type', $filters['request_type']))->when($r->status, fn ($q) => $q->where('status', $r->status))->orderByDesc('id')->paginate(15)->withQueryString(), 'employees' => Employee::whereIn('office_id', $ids)->get(['id', 'name', 'nip']), 'actions' => DB::table('approval_actions')->whereIn('employee_request_id', EmployeeRequest::whereIn('office_id', $ids)->select('id'))->get()],
+            'requests', 'claims' => $this->requestData($r, $ids, $page, $filters),
             'schedules' => ['shifts' => Shift::orderBy('id')->get(), 'shiftNames' => Shift::withTrashed()->pluck('name', 'id'), 'rows' => WorkSchedule::whereIn('employee_id', Employee::whereIn('office_id', $ids)->select('id'))->orderByDesc('work_date')->paginate(20)->withQueryString(), 'employees' => Employee::whereIn('office_id', $ids)->get(['id', 'name', 'nip']), 'holidays' => DB::table('holidays')->whereYear('date', $filters['calendar_year'] ?? today('Asia/Jakarta')->year)->orderBy('date')->get(), 'calendarYear' => (int) ($filters['calendar_year'] ?? today('Asia/Jakarta')->year), 'holidaySync' => DB::table('holiday_syncs')->where('year', $filters['calendar_year'] ?? today('Asia/Jakarta')->year)->first(), 'activePattern' => DB::table('weekly_schedule_activations')->where('effective_from', '<=', today('Asia/Jakarta')->toDateString())->orderByDesc('effective_from')->first(), 'canActivateAll' => Access::global($user), 'employeeCount' => Employee::where('active', true)->whereIn('office_id', $ids)->count()],
             'documents' => ['rows' => Document::where(fn ($q) => $q->where(fn ($q) => $q->whereNull('employee_id')->where(fn ($q) => $q->whereNull('office_id')->orWhereIn('office_id', $ids)))->orWhereIn('employee_id', Employee::whereIn('office_id', $ids)->select('id')))->orderByDesc('id')->paginate(15), 'employees' => Employee::whereIn('office_id', $ids)->where('active', true)->orderBy('name')->get(['id', 'name']), 'announcements' => Announcement::where(fn ($q) => $q->whereNull('office_id')->orWhereIn('office_id', $ids))->orderByDesc('id')->get()],
             'users' => ['rows' => User::whereIn('role', ['super_admin', 'admin_sdm', 'admin'])->when(! Access::global($user), fn ($q) => $q->where(fn ($q) => $q->whereIn('id', DB::table('audit_logs')->where('user_id', $user->id)->where('action', 'user.create')->select('subject'))->orWhere('id', $user->id)))->when(! empty($filters['q']), fn ($q) => $q->where(fn ($q) => $q->where('name', 'like', '%'.$filters['q'].'%')->orWhere('username', 'like', '%'.$filters['q'].'%')->orWhere('email', 'like', '%'.$filters['q'].'%')))->orderBy('name')->paginate(20)->withQueryString()],
@@ -150,6 +150,28 @@ class AdminController extends Controller
         });
 
         return back()->with('success', 'Jenis cuti disimpan.');
+    }
+
+    private function requestData(Request $request, array $officeIds, string $page, array $filters): array
+    {
+        $rows = EmployeeRequest::whereIn('office_id', $officeIds)
+            ->when($request->filled('selected_request'), fn ($query) => $query->whereKey($request->integer('selected_request')))
+            ->when($page === 'claims', fn ($query) => $query->where('type', 'klaim'))
+            ->when($page === 'requests' && ! empty($filters['request_type']), fn ($query) => $query->where('type', $filters['request_type']))
+            ->when($request->status, fn ($query) => $query->where('status', $request->status))
+            ->orderByDesc('id')->paginate(15)->withQueryString();
+        $photos = app(EmployeePhotos::class);
+        $employees = Employee::whereIn('office_id', $officeIds)->whereIn('id', $rows->getCollection()->pluck('employee_id'))->get(['id', 'name', 'nip']);
+        $employees->each(function (Employee $employee) use ($photos): void {
+            $version = $photos->version($employee);
+            $employee->setAttribute('photo_url', $version === null ? null : route('employees.photo', ['employee' => $employee, 'v' => $version], absolute: false));
+        });
+
+        return [
+            'rows' => $rows,
+            'employees' => $employees,
+            'actions' => DB::table('approval_actions')->whereIn('employee_request_id', EmployeeRequest::whereIn('office_id', $officeIds)->select('id'))->get(),
+        ];
     }
 
     private function settings(Request $r): array

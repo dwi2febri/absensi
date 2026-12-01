@@ -47,7 +47,7 @@ Artisan::command('simpeg:sync', function (SimpegService $service) {
         return 1;
     }
 });
-Schedule::command('simpeg:sync')->everyFiveMinutes()->withoutOverlapping(30)->runInBackground();
+Schedule::command('simpeg:sync')->everyMinute()->withoutOverlapping(30)->runInBackground();
 
 Schedule::command('sanctum:prune-expired --hours=24')->daily();
 Schedule::call(function () {

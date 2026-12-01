@@ -3,11 +3,13 @@
 namespace Tests\Feature;
 
 use App\Models\Employee;
+use App\Models\EmployeeRequest;
 use App\Models\User;
 use App\Services\EmployeePhotos;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
+use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
 use ZipArchive;
 
@@ -58,6 +60,32 @@ class EmployeePhotosTest extends TestCase
         $profile = $this->withToken($token)->getJson('/api/v1/me')->assertOk()->json();
         $this->assertStringStartsWith('me/photo/'.$employee->id.'?v=', $profile['data']['photo_path']);
         $this->withToken($token)->get($url)->assertOk()->assertHeader('Content-Type', 'image/jpeg');
+    }
+
+    public function test_request_list_includes_private_profile_photos_and_null_for_missing_photos(): void
+    {
+        $disk = Storage::fake('local');
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $withPhoto = Employee::factory()->create();
+        $withoutPhoto = Employee::factory()->create();
+        Employee::factory()->create();
+        $disk->put(EmployeePhotos::path($withPhoto->id), UploadedFile::fake()->image('profile.jpg')->getContent());
+        foreach ([$withPhoto, $withoutPhoto] as $employee) {
+            EmployeeRequest::create([
+                'employee_id' => $employee->id, 'office_id' => $employee->office_id,
+                'approver_id' => $admin->id, 'type' => 'cuti', 'status' => 'submitted',
+                'start_date' => '2026-12-01', 'end_date' => '2026-12-01',
+                'duration' => 1, 'reason' => 'Keperluan keluarga',
+            ]);
+        }
+        $this->withoutVite();
+        $response = $this->actingAs($admin)->get('/admin/requests')->assertOk();
+        $response->assertInertia(fn (Assert $page) => $page->component('Admin')->has('data.rows.data', 2)->has('data.employees', 2));
+        $employees = collect($response->inertiaProps('data.employees'))->keyBy('id');
+        $photoUrl = $employees[$withPhoto->id]['photo_url'];
+        $this->assertStringStartsWith('/admin/employees/'.$withPhoto->id.'/photo?v=', $photoUrl);
+        $this->assertNull($employees[$withoutPhoto->id]['photo_url']);
+        $this->get($photoUrl)->assertOk()->assertHeader('Content-Type', 'image/jpeg');
     }
 
     public function test_admin_cannot_read_photos_outside_office_scope(): void
