@@ -581,6 +581,18 @@ class AdminController extends Controller
         $file = $request->fileForDownload($index);
         abort_unless($file && Storage::disk('local')->exists($file['path']), 404);
 
+        if ($r->boolean('preview')) {
+            $disk = Storage::disk('local');
+            $mime = $disk->mimeType($file['path']);
+            abort_unless(in_array($mime, ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'application/pdf'], true), 415, 'Preview tersedia untuk gambar dan PDF.');
+
+            return $disk->response($file['path'], $file['name'], [
+                'Content-Type' => $mime,
+                'Cache-Control' => 'private, no-store',
+                'X-Content-Type-Options' => 'nosniff',
+            ], 'inline');
+        }
+
         return Storage::disk('local')->download($file['path'], $file['name']);
     }
 
