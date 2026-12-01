@@ -8,13 +8,52 @@ use App\Models\User;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
+use Throwable;
 
 class SimpegService
 {
     public function sync(): int
     {
-        return Cache::lock('hadir:simpeg-sync', 180)->block(3, fn () => $this->synchronize());
+        return Cache::lock('hadir:simpeg-sync', 1800)->block(3, function (): int {
+            $status = array_replace($this->status(), ['state' => 'running', 'started_at' => now()->toIso8601String(), 'finished_at' => null]);
+            $this->saveStatus($status);
+
+            try {
+                $count = $this->synchronize();
+                $this->saveStatus(array_replace($status, [
+                    'state' => 'success', 'finished_at' => now()->toIso8601String(),
+                    'last_success_at' => now()->toIso8601String(), 'count' => $count,
+                ]));
+
+                return $count;
+            } catch (Throwable $exception) {
+                $this->saveStatus(array_replace($status, ['state' => 'failed', 'finished_at' => now()->toIso8601String()]));
+                Log::warning('Sinkronisasi SIMPEG gagal.', ['exception_type' => $exception::class]);
+
+                throw $exception;
+            }
+        });
+    }
+
+    /** @return array{state: string, started_at: ?string, finished_at: ?string, last_success_at: ?string, count: int} */
+    public function status(): array
+    {
+        $value = DB::table('application_settings')->where('key', 'simpeg_sync_status')->value('value');
+
+        return array_replace([
+            'state' => 'waiting', 'started_at' => null, 'finished_at' => null,
+            'last_success_at' => null, 'count' => 0,
+        ], $value ? json_decode($value, true, 512, JSON_THROW_ON_ERROR) : []);
+    }
+
+    /** @param array{state: string, started_at: ?string, finished_at: ?string, last_success_at: ?string, count: int} $status */
+    private function saveStatus(array $status): void
+    {
+        DB::table('application_settings')->upsert([
+            ['key' => 'simpeg_sync_status', 'value' => json_encode($status, JSON_THROW_ON_ERROR), 'created_at' => now(), 'updated_at' => now()],
+        ], ['key'], ['value', 'updated_at']);
     }
 
     private function synchronize(): int
