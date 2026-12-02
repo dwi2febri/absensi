@@ -143,10 +143,7 @@ class AttendanceService
             $match = $this->matchLocation($employee, $data, $action);
             $schedule = $this->schedule($employee, $action);
             $session = AttendanceSession::where('employee_id', $employee->id)->where('work_date', $schedule['work_date'])->first();
-            if ($action === 'check-out' && $session?->check_in_at === null) {
-                ApiError::fail('NO_OPEN_SESSION', 'Clock In harus tercatat sebelum Clock Out.', 409);
-            }
-            if ($action === 'check-out' && config('hadir.same_checkout_location')) {
+            if ($action === 'check-out' && $session?->check_in_at !== null && config('hadir.same_checkout_location')) {
                 $entry = AttendanceEvent::where('attendance_session_id', $session->id)->where('action', 'check-in')->orderBy('id')->first();
                 if (! $entry || $entry->attendance_location_id !== $match['location']->id) {
                     ApiError::fail('LOCATION_NOT_ALLOWED', 'Clock Out memerlukan lokasi Clock In yang tercatat dan sama.');
@@ -158,8 +155,11 @@ class AttendanceService
                 : $this->faces->verify($employee, $challenge, $data['face_capture']);
             $now = Carbon::now('UTC');
             if ($session === null) {
+                $session = AttendanceSession::create(['employee_id' => $employee->id, 'work_date' => $schedule['work_date'], 'status' => 'hadir', 'check_in_at' => null, 'schedule_snapshot' => $schedule, 'employee_snapshot' => ['name' => $employee->name, 'nip' => $employee->nip, 'office_id' => $employee->office_id, 'office_name' => DB::table('offices')->where('id', $employee->office_id)->value('name')]]);
+            }
+            if ($action === 'check-in' && $session->check_in_at === null) {
                 $late = max(0, (int) ceil(Carbon::parse($schedule['start'])->addMinutes($schedule['grace_minutes'])->diffInMinutes($now, false)));
-                $session = AttendanceSession::create(['employee_id' => $employee->id, 'work_date' => $schedule['work_date'], 'status' => $late ? 'terlambat' : 'hadir', 'check_in_at' => $now, 'late_minutes' => $late, 'schedule_snapshot' => $schedule, 'employee_snapshot' => ['name' => $employee->name, 'nip' => $employee->nip, 'office_id' => $employee->office_id, 'office_name' => DB::table('offices')->where('id', $employee->office_id)->value('name')]]);
+                $session->update(['check_in_at' => $now, 'status' => $late ? 'terlambat' : 'hadir', 'late_minutes' => $late]);
             } elseif ($action === 'check-out') {
                 $session->update(['check_out_at' => $now, 'early_minutes' => max(0, (int) ceil($now->diffInMinutes(Carbon::parse($schedule['end']), false)))]);
             }

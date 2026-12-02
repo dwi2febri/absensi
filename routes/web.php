@@ -9,7 +9,19 @@ Route::get('/', function () {
     $entry = public_path('absen/index.html');
     abort_unless(is_file($entry), 404);
 
-    return response()->file($entry, ['Cache-Control' => 'no-cache']);
+    $script = public_path('absen/main.dart.js');
+    abort_unless(is_file($script), 404);
+    $version = hash_file('sha256', $script);
+    $html = str_replace(
+        '<script src="flutter_bootstrap.js" async></script>',
+        '<script>window.ruangHadirBuild = "'.$version.'";</script><script src="flutter_bootstrap.js?v='.$version.'" async></script>',
+        file_get_contents($entry),
+    );
+
+    return response($html)->withHeaders([
+        'Content-Type' => 'text/html; charset=UTF-8',
+        'Cache-Control' => 'no-cache, no-store, must-revalidate',
+    ]);
 })->name('employee.web');
 Route::redirect('/absen', '/');
 

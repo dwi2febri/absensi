@@ -262,7 +262,7 @@ class ReportService
             ->when(! $weekly, fn ($query) => $query->whereExists(
                 DB::table('work_schedules')->whereColumn('employee_id', 'employees.id')->where('work_date', $date)
             ))
-            ->whereNotExists(AttendanceSession::whereColumn('employee_id', 'employees.id')->where('work_date', $date)->whereNotNull('check_in_at')->toBase())
+            ->whereNotExists(AttendanceSession::whereColumn('employee_id', 'employees.id')->where('work_date', $date)->toBase())
             ->whereNotExists(EmployeeRequest::whereColumn('employee_id', 'employees.id')->whereIn('type', ['cuti', 'sakit', 'izin'])
                 ->where('status', 'approved')->where('start_date', '<=', $date)->where('end_date', '>=', $date)->toBase());
 

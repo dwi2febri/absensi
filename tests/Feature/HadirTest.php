@@ -527,6 +527,61 @@ class HadirTest extends TestCase
             ->where('data.rows.data.0.check_out_similarity_percent', 98.1));
     }
 
+    public function test_checkout_without_checkin_records_only_exit_and_can_be_repeated(): void
+    {
+        [$employee, , $admin, $token] = $this->staff();
+        $this->location($employee, $admin);
+        $this->face();
+        config(['hadir.same_checkout_location' => true]);
+
+        $this->travelTo(CarbonImmutable::parse('2026-11-30 12:00', 'Asia/Jakarta'));
+        $this->withToken($token)->withHeader('Idempotency-Key', 'exit-without-entry')
+            ->postJson('/api/v1/attendance/check-out', $this->capture($token, 'check-out'))
+            ->assertOk()->assertJsonPath('attendance_session.check_in_at', null)
+            ->assertJsonPath('attendance_session.early_minutes', 300);
+
+        $this->travelTo(CarbonImmutable::parse('2026-11-30 17:05', 'Asia/Jakarta'));
+        $this->withHeader('Idempotency-Key', 'second-exit-without-entry')
+            ->postJson('/api/v1/attendance/check-out', $this->capture($token, 'check-out'))
+            ->assertOk()->assertJsonPath('attendance_session.check_in_at', null)
+            ->assertJsonPath('attendance_session.early_minutes', 0);
+
+        $session = AttendanceSession::sole();
+        $this->assertNull($session->check_in_at);
+        $this->assertSame('17:05', $session->check_out_at->setTimezone('Asia/Jakarta')->format('H:i'));
+        $this->assertDatabaseCount('attendance_events', 2);
+        $this->assertDatabaseMissing('attendance_events', ['action' => 'check-in']);
+        $this->getJson('/api/v1/attendance/summary?from=2026-11-30&to=2026-11-30')
+            ->assertOk()->assertJsonPath('data.no_clock_in', 1)
+            ->assertJsonPath('data.no_clock_out', 0)->assertJsonPath('data.early_clock_out', 0);
+
+        auth()->forgetGuards();
+        $this->travelTo(CarbonImmutable::parse('2026-12-01 08:00', 'Asia/Jakarta'));
+        $this->withHeader('Authorization', '')->actingAs($admin)
+            ->get('/admin/attendance?from=2026-11-30&to=2026-11-30')->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->has('data.rows.data', 1)
+                ->where('data.rows.data.0.check_in_at', null));
+    }
+
+    public function test_first_checkin_after_checkout_uses_actual_entry_time(): void
+    {
+        [$employee, , $admin, $token] = $this->staff();
+        $this->location($employee, $admin);
+        $this->face();
+        $this->withToken($token)->withHeader('Idempotency-Key', 'exit-first')
+            ->postJson('/api/v1/attendance/check-out', $this->capture($token, 'check-out'))->assertOk();
+
+        $this->travelTo(CarbonImmutable::parse('2026-11-30 08:15', 'Asia/Jakarta'));
+        $this->withHeader('Idempotency-Key', 'entry-after-exit')
+            ->postJson('/api/v1/attendance/check-in', $this->capture($token))
+            ->assertOk()->assertJsonPath('status', 'terlambat')
+            ->assertJsonPath('attendance_session.late_minutes', 15);
+
+        $this->assertDatabaseCount('attendance_sessions', 1);
+        $this->assertSame('08:15', AttendanceSession::sole()->check_in_at->setTimezone('Asia/Jakarta')->format('H:i'));
+        $this->assertSame('07:55', AttendanceSession::sole()->check_out_at->setTimezone('Asia/Jakarta')->format('H:i'));
+    }
+
     public function test_leave_request_uses_work_schedule_and_holidays(): void
     {
         [$e,$u,$a,$token] = $this->staff();
