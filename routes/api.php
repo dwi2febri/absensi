@@ -1,11 +1,18 @@
 <?php
 
 use App\Http\Controllers\AuthController;
+use App\Http\Controllers\EmployeePasswordRecoveryController;
 use App\Http\Controllers\MobileController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->group(function () {
     Route::post('auth/login', [AuthController::class, 'login'])->middleware('throttle:5,1');
+    Route::prefix('auth/password')->middleware('throttle:20,1,sso-recovery:')->group(function () {
+        Route::post('forgot', [EmployeePasswordRecoveryController::class, 'send']);
+        Route::post('resend', [EmployeePasswordRecoveryController::class, 'resend']);
+        Route::post('verify', [EmployeePasswordRecoveryController::class, 'verify']);
+        Route::post('reset', [EmployeePasswordRecoveryController::class, 'reset']);
+    });
     Route::middleware(['auth:sanctum', 'active', 'throttle:120,1'])->group(function () {
         Route::post('auth/logout', [AuthController::class, 'logout']);
         Route::match(['get', 'post'], 'face/enrollments', [MobileController::class, 'enrollment']);
