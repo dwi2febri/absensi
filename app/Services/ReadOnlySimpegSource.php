@@ -18,13 +18,17 @@ class ReadOnlySimpegSource
         $pdo->beginTransaction();
         try {
             $nipColumn = $config['nip_column'];
-            $query = $pdo->query("SELECT CAST(j.id_peg AS CHAR) AS id, CAST(p.`{$nipColumn}` AS CHAR) AS nip, p.nama AS nama, mj.nama_jabatan AS jabatan, mj.nama_unit_kerja AS work_unit, mj.level AS job_level, mj.group_jabatan AS job_group, CAST(k.kode_kantor_detail AS CHAR) AS kode_kantor_detail FROM tb_jabatan j INNER JOIN tb_pegawai p ON j.id_peg=p.id_peg INNER JOIN tb_master_jabatan mj ON CAST(j.kode_jabatan AS CHAR)=CAST(mj.kode_jabatan AS CHAR) LEFT JOIN tb_kantor k ON CAST(j.unit_kerja AS CHAR)=CAST(k.kode_kantor_detail AS CHAR) WHERE j.status_jab='Aktif' ORDER BY j.id_peg LIMIT 10001");
+            $query = $pdo->query("SELECT CAST(j.id_peg AS CHAR) AS id, CAST(p.`{$nipColumn}` AS CHAR) AS nip, p.nama AS nama, mj.kode_jabatan AS master_job_code, mj.nama_jabatan AS jabatan, mj.nama_unit_kerja AS work_unit, mj.level AS job_level, mj.group_jabatan AS job_group, CAST(k.kode_kantor_detail AS CHAR) AS kode_kantor_detail FROM tb_jabatan j LEFT JOIN tb_pegawai p ON j.id_peg=p.id_peg LEFT JOIN tb_master_jabatan mj ON CAST(j.kode_jabatan AS CHAR)=CAST(mj.kode_jabatan AS CHAR) LEFT JOIN tb_kantor k ON CAST(j.unit_kerja AS CHAR)=CAST(k.kode_kantor_detail AS CHAR) WHERE j.status_jab='Aktif' ORDER BY j.id_peg LIMIT 10001");
             $rows = $query->fetchAll(PDO::FETCH_ASSOC);
             if (count($rows) > 10000 || ! $rows) {
                 throw new RuntimeException('Roster kosong atau melebihi batas 10.000 pegawai.');
             }
 
             return array_map(function (array $row): array {
+                if ($row['master_job_code'] === null || $row['nama'] === null) {
+                    throw new RuntimeException('Daftar pegawai aktif SIMPEG memiliki referensi pegawai atau jabatan yang tidak lengkap.');
+                }
+                unset($row['master_job_code']);
                 $code = trim((string) $row['kode_kantor_detail']);
                 if (! preg_match('/^\d{1,6}$/', $code)) {
                     throw new RuntimeException('Kode kantor SIMPEG tidak valid.');

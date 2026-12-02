@@ -58,9 +58,10 @@ class SimpegService
 
     private function synchronize(): int
     {
-        if (config('hadir.simpeg_driver') === 'mysql') {
+        $driver = config('hadir.simpeg_driver');
+        if ($driver === 'mysql') {
             $response = ['data' => app(ReadOnlySimpegSource::class)->fetch()];
-        } elseif (config('hadir.simpeg_driver') === 'http') {
+        } elseif ($driver === 'http') {
             if (! config('hadir.simpeg_url') || ! config('hadir.simpeg_token')) {
                 throw new \RuntimeException('Isi SIMPEG_URL dan SIMPEG_TOKEN.');
             }
@@ -75,7 +76,7 @@ class SimpegService
             'data.*.work_unit' => 'nullable|string|max:255', 'data.*.job_level' => 'nullable|string|max:255', 'data.*.job_group' => 'nullable|string|max:255',
         ])->validate()['data'];
 
-        return DB::transaction(function () use ($data) {
+        return DB::transaction(function () use ($data, $driver): int {
             foreach ($data as $row) {
                 $office = Office::where('code', $row['kode_kantor_detail'])->firstOrFail();
                 $employee = Employee::where('simpeg_id', $row['id'])->lockForUpdate()->first();
@@ -96,9 +97,29 @@ class SimpegService
                 }
             }
 
-            app(AnnualLeaveService::class)->initializeYear((int) now('Asia/Jakarta')->format('Y'), Employee::whereIn('simpeg_id', array_column($data, 'id'))->pluck('id')->all());
+            $simpegIds = array_column($data, 'id');
+            if ($driver === 'mysql') {
+                $this->deactivateMissingEmployees($simpegIds);
+            }
+            app(AnnualLeaveService::class)->initializeYear((int) now('Asia/Jakarta')->format('Y'), Employee::whereIn('simpeg_id', $simpegIds)->pluck('id')->all());
 
             return count($data);
         });
+    }
+
+    /** @param list<string> $simpegIds */
+    private function deactivateMissingEmployees(array $simpegIds): void
+    {
+        $missing = Employee::query()->where('active', true)->whereNotNull('synced_at')
+            ->whereNotIn('simpeg_id', $simpegIds)->lockForUpdate()->get(['id', 'user_id']);
+        if ($missing->isEmpty()) {
+            return;
+        }
+
+        Employee::whereKey($missing->modelKeys())->update(['active' => false]);
+        $employeeAccounts = User::whereIn('id', $missing->pluck('user_id')->filter())
+            ->where('role', 'pegawai')->pluck('id')->all();
+        DB::table('personal_access_tokens')->where('tokenable_type', User::class)->whereIn('tokenable_id', $employeeAccounts)->delete();
+        DB::table('sessions')->whereIn('user_id', $employeeAccounts)->delete();
     }
 }

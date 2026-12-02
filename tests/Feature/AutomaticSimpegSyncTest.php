@@ -56,6 +56,35 @@ class AutomaticSimpegSyncTest extends TestCase
         $this->assertSame($originalHash, $user->fresh()->password);
     }
 
+    public function test_mysql_sync_deactivates_missing_employees_and_restores_them_when_they_return(): void
+    {
+        config(['hadir.simpeg_driver' => 'mysql']);
+        $office = Office::factory()->create();
+        $active = Employee::factory()->create(['office_id' => $office->id]);
+        $account = User::factory()->create(['role' => 'pegawai', 'active' => true]);
+        $missing = Employee::factory()->create(['user_id' => $account->id, 'office_id' => $office->id, 'synced_at' => now()->subDay()]);
+        $local = Employee::factory()->create(['office_id' => $office->id, 'synced_at' => null]);
+        $token = $account->createToken('mobile')->accessToken;
+        $row = fn (Employee $employee): array => [
+            'id' => $employee->simpeg_id, 'nip' => $employee->nip, 'nama' => $employee->name,
+            'kode_kantor_detail' => $office->code, 'aktif' => true,
+        ];
+        $this->mock(ReadOnlySimpegSource::class)->shouldReceive('fetch')->twice()
+            ->andReturn([$row($active)], [$row($active), $row($missing)]);
+
+        $service = app(SimpegService::class);
+        $service->sync();
+
+        $this->assertDatabaseHas('employees', ['id' => $missing->id, 'active' => false, 'user_id' => $account->id]);
+        $this->assertDatabaseHas('employees', ['id' => $local->id, 'active' => true]);
+        $this->assertDatabaseMissing('personal_access_tokens', ['id' => $token->id]);
+
+        $service->sync();
+
+        $this->assertDatabaseHas('employees', ['id' => $missing->id, 'active' => true, 'user_id' => $account->id]);
+        $this->assertTrue($account->fresh()->active);
+    }
+
     public function test_concurrent_sync_is_rejected_before_fetching_roster(): void
     {
         config(['cache.default' => 'array']);
