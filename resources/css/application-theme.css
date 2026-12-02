@@ -6,6 +6,10 @@ html .login-with-illustration .login-story h1,html .login-with-illustration .log
 html .login-with-illustration .login-type-cursor{background:var(--login-ink,#10213b)}
 html .login-with-illustration .login-access-icon{color:var(--teal);background:var(--soft)}
 .application-settings{display:grid;gap:22px;margin-bottom:24px}
+.employee-password-dialog{width:min(550px,calc(100% - 32px));margin:auto;padding:0;border:0;color:var(--navy)}
+.employee-password-dialog::backdrop{background:#10213b66;backdrop-filter:blur(2px)}
+.employee-password-dialog form>p,.employee-password-dialog form>div{margin-bottom:18px}
+.employee-password-dialog code{font-size:1.1em;letter-spacing:.08em}
 .application-settings h2{display:flex;align-items:center;gap:10px}
 .application-settings .settings-content{display:grid;gap:20px}
 .application-settings .session-setting{grid-template-columns:230px 1fr;align-items:center}

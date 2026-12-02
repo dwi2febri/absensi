@@ -39,6 +39,23 @@ class EmployeeSso
         $this->passwordRequest('reset-password', ['reset_token' => $token, 'new_password' => $password]);
     }
 
+    public function resetPasswordByAdmin(string $employeeId): ?string
+    {
+        $response = $this->post('admin-reset-password', ['id_peg' => $employeeId]);
+        $status = $this->status($response);
+        $this->checkRateLimit($status);
+        if (in_array($status, [400, 404, 422], true)) {
+            ApiError::fail('SSO_RESET_REJECTED', 'SSO menolak reset untuk pegawai ini. Periksa akun dan tanggal lahir di SIMPEG.', 409);
+        }
+        if (! $response->successful() || ! in_array($response->json('status'), [200, '200'], true)) {
+            ApiError::fail('SSO_UNAVAILABLE', 'SSO belum dapat mengonfirmasi reset. Periksa akses aplikasi di SSO sebelum mencoba lagi.', 503);
+        }
+
+        $password = $response->json('data.temporary_password') ?? $response->json('data.password');
+
+        return is_string($password) && preg_match('/^[0-9]{6}$/D', $password) ? $password : null;
+    }
+
     private function loginToken(string $employeeId, #[\SensitiveParameter] string $password, bool $changingPassword = false): string
     {
         $response = $this->post('login', ['id_peg' => $employeeId, 'password' => $password]);
@@ -114,9 +131,11 @@ class EmployeeSso
 
             return $client->post(rtrim($url, '/').'/api/auth/'.$operation, $payload);
         } catch (ConnectionException) {
-            $message = in_array($operation, ['change-password', 'reset-password'], true)
-                ? 'Hasil perubahan belum dapat dipastikan. Coba masuk dengan kata sandi baru sebelum mengulang.'
-                : 'Layanan SSO belum dapat dihubungi. Coba lagi nanti.';
+            $message = match ($operation) {
+                'admin-reset-password' => 'Hasil reset belum dapat dipastikan. Periksa status di SSO sebelum mengulang.',
+                'change-password', 'reset-password' => 'Hasil perubahan belum dapat dipastikan. Coba masuk dengan kata sandi baru sebelum mengulang.',
+                default => 'Layanan SSO belum dapat dihubungi. Coba lagi nanti.',
+            };
             ApiError::fail('SSO_UNAVAILABLE', $message, 503);
         }
     }

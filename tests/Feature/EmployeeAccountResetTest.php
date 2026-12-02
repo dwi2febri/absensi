@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -90,6 +91,54 @@ class EmployeeAccountResetTest extends TestCase
             $this->actingAs($scoped)->{$method}($path, [])->assertSessionHasErrors('confirmed');
             DB::table('user_offices')->where('user_id', $scoped->id)->delete();
         }
+        $this->assertDatabaseCount('audit_logs', 0);
+    }
+
+    public function test_sso_reset_uses_simpeg_id_and_returns_the_temporary_password_without_storing_it(): void
+    {
+        config(['services.employee_sso' => ['enabled' => true, 'url' => 'https://sso.test', 'app' => 'ruang_hadir', 'token' => 'test-app-token']]);
+        Http::preventStrayRequests();
+        Http::fake(['https://sso.test/api/auth/admin-reset-password' => Http::response([
+            'status' => 200, 'data' => ['temporary_password' => '010293'],
+        ])]);
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $employee = Employee::factory()->create(['simpeg_id' => 'EMP-112', 'nip' => '000112']);
+        $user = User::findOrFail($employee->user_id);
+        $originalHash = $user->password;
+        $token = $user->createToken('Android', ['mobile'])->accessToken;
+        $url = route('employees.password.reset', $employee);
+        $this->actingAs($admin)->post($url, ['confirmed' => true])->assertSessionHasErrors('operation');
+        Http::assertNothingSent();
+
+        $this->postJson($url, ['confirmed' => true])->assertOk()
+            ->assertJsonPath('temporary_password', '010293')
+            ->assertHeader('Cache-Control', 'no-store, private');
+        Http::assertSent(fn ($request) => $request->url() === 'https://sso.test/api/auth/admin-reset-password'
+            && $request->hasHeader('App', 'ruang_hadir')
+            && $request->hasHeader('X-App-Token', 'test-app-token')
+            && $request->data() === ['id_peg' => 'EMP-112']);
+        $this->assertSame($originalHash, $user->fresh()->password);
+        $this->assertDatabaseMissing('personal_access_tokens', ['id' => $token->id]);
+        $audit = DB::table('audit_logs')->where('action', 'employee.password_reset')->where('subject', (string) $employee->id)->sole();
+        $this->assertSame(['provider' => 'sso'], json_decode($audit->changes, true));
+        $this->assertStringNotContainsString('010293', serialize(session()->all()));
+    }
+
+    public function test_sso_reset_failure_keeps_the_local_session_and_requires_office_access(): void
+    {
+        config(['services.employee_sso' => ['enabled' => true, 'url' => 'https://sso.test', 'app' => 'ruang_hadir', 'token' => 'test-app-token']]);
+        Http::preventStrayRequests();
+        Http::fake(['https://sso.test/api/auth/admin-reset-password' => Http::response(['status' => 404], 404)]);
+        $employee = Employee::factory()->create();
+        $token = User::findOrFail($employee->user_id)->createToken('Android', ['mobile'])->accessToken;
+        $url = route('employees.password.reset', $employee);
+        $scopedAdmin = User::factory()->create(['role' => 'admin_sdm', 'all_offices' => false]);
+        $this->actingAs($scopedAdmin)->postJson($url, ['confirmed' => true])->assertForbidden();
+        Http::assertNothingSent();
+
+        $this->actingAs(User::factory()->create(['role' => 'super_admin']))
+            ->postJson($url, ['confirmed' => true])->assertConflict()->assertJsonPath('error.code', 'SSO_RESET_REJECTED');
+        $this->assertDatabaseHas('personal_access_tokens', ['id' => $token->id]);
         $this->assertDatabaseCount('audit_logs', 0);
     }
 

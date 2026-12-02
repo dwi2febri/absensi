@@ -93,6 +93,7 @@ class EmployeeDirectory
             'lastSyncedAt' => $lastSyncedAt ? CarbonImmutable::parse($lastSyncedAt, 'UTC')->toIso8601String() : null,
             'activeCount' => (clone $scope)->where('active', true)->count(),
             'canSync' => Access::global($user),
+            'ssoPasswordReset' => app(EmployeeSso::class)->enabled(),
             'simpegSync' => app(SimpegService::class)->status(),
             'leaveYear' => $leaveYear,
             'leaveYears' => array_reverse(range(2020, 2100)),

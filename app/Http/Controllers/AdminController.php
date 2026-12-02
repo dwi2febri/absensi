@@ -23,6 +23,7 @@ use App\Services\ApplicationSettings;
 use App\Services\AttendancePhotoStore;
 use App\Services\EmployeeDirectory;
 use App\Services\EmployeePhotos;
+use App\Services\EmployeeSso;
 use App\Services\FaceEnrollmentService;
 use App\Services\NationalHolidayService;
 use App\Services\ReportService;
@@ -828,29 +829,47 @@ class AdminController extends Controller
         return back()->with('success', 'Data wajah direset. Pegawai akan diminta mendaftarkan wajah kembali saat membuka aplikasi.');
     }
 
-    public function resetEmployeePassword(Request $request, Employee $employee): RedirectResponse
+    public function resetEmployeePassword(Request $request, Employee $employee, EmployeeSso $sso): RedirectResponse|JsonResponse
     {
         Access::manage($request->user());
         abort_unless(Access::scope(Employee::query(), $request->user())->whereKey($employee->id)->exists(), 403);
         $request->validate(['confirmed' => 'required|accepted']);
-        DB::transaction(function () use ($request, $employee): void {
+        $useSso = $sso->enabled();
+        $temporaryPassword = null;
+        if ($useSso) {
+            if (! $request->expectsJson()) {
+                throw ValidationException::withMessages(['operation' => 'Muat ulang halaman Data Pegawai untuk menggunakan reset SSO.']);
+            }
+            if (blank($employee->simpeg_id) || User::find($employee->user_id)?->role !== 'pegawai') {
+                throw ValidationException::withMessages(['employee' => 'Pegawai belum memiliki akun mobile atau ID SIMPEG yang valid.']);
+            }
+            $temporaryPassword = $sso->resetPasswordByAdmin($employee->simpeg_id);
+        }
+
+        DB::transaction(function () use ($request, $employee, $useSso): void {
             $employee = Employee::whereKey($employee->id)->lockForUpdate()->firstOrFail();
             abort_unless(Access::scope(Employee::query(), $request->user())->whereKey($employee->id)->exists(), 403);
             $user = User::whereKey($employee->user_id)->lockForUpdate()->first();
-            if (! $user || $user->role !== 'pegawai' || trim((string) $employee->nip) === '') {
+            if (! $user || $user->role !== 'pegawai' || (! $useSso && blank($employee->nip))) {
                 throw ValidationException::withMessages(['employee' => 'Pegawai belum memiliki akun mobile atau ID pegawai yang valid.']);
             }
-            $user->forceFill(['password' => $employee->nip, 'initial_password' => true, 'remember_token' => null])->save();
+            $user->forceFill($useSso
+                ? ['remember_token' => null]
+                : ['password' => $employee->nip, 'initial_password' => true, 'remember_token' => null])->save();
             $user->tokens()->delete();
             DB::table('password_reset_tokens')->where('email', $user->email)->delete();
             DB::table('face_enrollment_challenges')->where('employee_id', $employee->id)->whereNull('used_at')
                 ->update(['used_at' => now(), 'outcome' => 'PASSWORD_RESET', 'updated_at' => now()]);
             DB::table('attendance_challenges')->where('employee_id', $employee->id)->whereNull('used_at')
                 ->update(['used_at' => now(), 'updated_at' => now()]);
-            Access::audit($request->user(), 'employee.password_reset', (string) $employee->id);
+            Access::audit($request->user(), 'employee.password_reset', (string) $employee->id, $useSso ? ['provider' => 'sso'] : []);
         });
 
-        return back()->with('success', 'Password direset menjadi ID pegawai. Pegawai perlu login kembali.');
+        $message = $useSso ? 'Password SSO berhasil direset. Pegawai perlu login kembali.' : 'Password direset menjadi ID pegawai. Pegawai perlu login kembali.';
+
+        return $request->expectsJson()
+            ? response()->json(['message' => $message, 'temporary_password' => $temporaryPassword])->header('Cache-Control', 'private, no-store')
+            : back()->with('success', $message);
     }
 
     public function faceEnrollment(Request $r, Employee $employee, FaceEnrollmentService $faces): JsonResponse
