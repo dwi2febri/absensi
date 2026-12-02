@@ -72,9 +72,6 @@ class AttendanceCorrection
         }
         $entry = $proposedEntry ?? $session?->check_in_at;
         $exit = $proposedExit ?? ($legacy ? null : $session?->check_out_at);
-        if (! $entry) {
-            ApiError::fail('CLOCK_IN_REQUIRED', 'Clock In diperlukan jika belum ada catatan masuk pada tanggal ini.');
-        }
         $schedule = $session?->schedule_snapshot;
         if (! $schedule) {
             $row = $this->calendar->range($employee, $date, $date)[0] ?? null;
@@ -87,13 +84,13 @@ class AttendanceCorrection
         $end = Carbon::parse($schedule['end']);
         if (($proposedEntry && ! $proposedEntry->between($start->subHours(4), $end->addHours(4)))
             || ($proposedExit && ! $proposedExit->between($start->subHours(4), $end->addHours(4)))
-            || ($exit && $exit <= $entry)) {
+            || ($entry && $exit && $exit <= $entry)) {
             ApiError::fail('INVALID_CORRECTION', 'Waktu koreksi harus sesuai jadwal dan Clock Out harus setelah Clock In.');
         }
         if (! $legacy && ($proposedEntry?->isFuture() || $proposedExit?->isFuture())) {
             ApiError::fail('FUTURE_CLOCK_TIME', 'Waktu Clock In atau Clock Out belum terjadi.');
         }
-        $late = max(0, (int) ceil($start->addMinutes($schedule['grace_minutes'])->diffInMinutes($entry, false)));
+        $late = $entry ? max(0, (int) ceil($start->addMinutes($schedule['grace_minutes'])->diffInMinutes($entry, false))) : 0;
 
         return [[
             'check_in_at' => $entry, 'check_out_at' => $exit,
