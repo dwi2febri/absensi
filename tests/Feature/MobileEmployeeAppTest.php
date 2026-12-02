@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Document;
 use App\Models\Employee;
+use App\Models\EmployeeDevice;
 use App\Models\User;
 use App\Services\EmployeeAccountService;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
@@ -59,6 +60,52 @@ class MobileEmployeeAppTest extends TestCase
         $this->postJson('/api/v1/auth/login', $payload)->assertForbidden()->assertJsonMissingPath('token');
         $this->assertDatabaseCount('personal_access_tokens', 1);
         $this->assertDatabaseCount('employee_devices', 1);
+    }
+
+    public function test_admin_device_management_enforces_office_scope_and_allows_registration_after_reset(): void
+    {
+        $employee = Employee::factory()->create(['nip' => '001-042', 'user_id' => null]);
+        app(EmployeeAccountService::class)->provision($employee);
+        $deviceData = ['device_id' => 'revoked-web', 'name' => 'Web', 'platform' => 'web'];
+        $device = EmployeeDevice::create(['employee_id' => $employee->id, ...$deviceData, 'active' => false]);
+        $otherDevice = EmployeeDevice::create(['employee_id' => $employee->id, ...$deviceData, 'device_id' => 'other-web', 'active' => false]);
+        $url = route('employees.devices.index', $employee);
+        $deviceUrl = route('employees.devices.update', [$employee, $device]);
+        $credentials = ['login' => $employee->nip, 'password' => $employee->nip, 'device' => $deviceData];
+        $otherEmployee = Employee::factory()->create();
+        $unrelatedDevice = EmployeeDevice::create(['employee_id' => $otherEmployee->id, ...$deviceData, 'active' => false]);
+
+        $this->postJson('/api/v1/auth/login', $credentials)->assertForbidden();
+        $this->getJson($url)->assertUnauthorized();
+        $this->actingAs(User::factory()->create(['role' => 'admin', 'all_offices' => true]))->getJson($url)->assertForbidden();
+        $admin = User::factory()->create(['role' => 'admin_sdm', 'all_offices' => false]);
+        $this->actingAs($admin)->patchJson($deviceUrl, ['active' => true])->assertForbidden();
+        $this->deleteJson($url, ['confirmed' => true])->assertForbidden();
+        $this->assertFalse($device->fresh()->active);
+
+        DB::table('user_offices')->insert(['user_id' => $admin->id, 'office_id' => $employee->office_id]);
+        $this->getJson($url)->assertOk()->assertJsonCount(2, 'data');
+        $this->patchJson(route('employees.devices.update', [$employee, $unrelatedDevice]), ['active' => true])->assertNotFound();
+        $this->patchJson($deviceUrl, [])->assertUnprocessable();
+        $this->patchJson($deviceUrl, ['active' => true])->assertOk();
+        $this->patchJson($deviceUrl, ['active' => true])->assertOk();
+        $this->assertTrue($device->fresh()->active);
+        $this->assertFalse($otherDevice->fresh()->active);
+        $this->assertDatabaseHas('audit_logs', ['action' => 'employee_device.status_update', 'subject' => (string) $device->id, 'user_id' => $admin->id]);
+        $this->assertSame(1, DB::table('audit_logs')->where('action', 'employee_device.status_update')->count());
+        $this->postJson('/api/v1/auth/login', $credentials)->assertOk();
+        $this->assertDatabaseCount('personal_access_tokens', 1);
+        $this->patchJson($deviceUrl, ['active' => false])->assertOk();
+        $this->assertDatabaseCount('personal_access_tokens', 0);
+        $this->postJson('/api/v1/auth/login', $credentials)->assertForbidden();
+
+        $this->deleteJson($url)->assertUnprocessable();
+        $this->deleteJson($url, ['confirmed' => true])->assertOk()->assertExactJson(['data' => []]);
+        $this->assertDatabaseMissing('employee_devices', ['employee_id' => $employee->id]);
+        $this->assertFalse($unrelatedDevice->fresh()->active);
+        $this->assertDatabaseHas('audit_logs', ['action' => 'employee_device.reset', 'subject' => (string) $employee->id, 'user_id' => $admin->id]);
+        $this->postJson('/api/v1/auth/login', $credentials)->assertOk();
+        $this->assertDatabaseHas('employee_devices', ['employee_id' => $employee->id, 'device_id' => 'revoked-web', 'active' => true]);
     }
 
     public function test_password_change_checks_current_password_and_revokes_other_sessions(): void

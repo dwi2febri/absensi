@@ -14,6 +14,7 @@ use App\Services\MobileProfile;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -62,12 +63,17 @@ class AuthController extends Controller
         if ($r->is('api/*')) {
             $employee = $user->employee;
             abort_unless($employee?->active, 403, 'Akun belum terhubung ke pegawai aktif.');
-            $profile = null;
-            if (isset($data['device'])) {
-                EmployeeDevice::register($employee, $data['device']);
-                $profile = $profiles->forEmployee($employee, $user);
-            }
-            $token = $settings->issueMobileToken($user, $data['device_name'] ?? 'iOS');
+            [$token, $profile] = DB::transaction(function () use ($data, $employee, $profiles, $settings, $user): array {
+                $employee = Employee::query()->lockForUpdate()->findOrFail($employee->id);
+                abort_unless($employee->active && $employee->user_id === $user->id, 403, 'Akun belum terhubung ke pegawai aktif.');
+                $profile = null;
+                if (isset($data['device'])) {
+                    EmployeeDevice::register($employee, $data['device']);
+                    $profile = $profiles->forEmployee($employee, $user);
+                }
+
+                return [$settings->issueMobileToken($user, $data['device_name'] ?? 'iOS'), $profile];
+            });
             $expires = $token->accessToken->expires_at;
 
             return [

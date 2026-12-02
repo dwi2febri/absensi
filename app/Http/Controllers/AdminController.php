@@ -174,11 +174,72 @@ class AdminController extends Controller
         ];
     }
 
+    public function employeeDevices(Request $request, Employee $employee): JsonResponse
+    {
+        $admin = $request->user();
+        Access::manage($admin);
+        abort_unless(Access::scope(Employee::query(), $admin)->whereKey($employee->id)->exists(), 403);
+
+        return response()->json(['data' => $this->employeeDeviceList($employee)])->header('Cache-Control', 'private, no-store');
+    }
+
+    public function updateEmployeeDevice(Request $request, Employee $employee, EmployeeDevice $device): JsonResponse
+    {
+        $admin = $request->user();
+        Access::manage($admin);
+        abort_unless(Access::scope(Employee::query(), $admin)->whereKey($employee->id)->exists(), 403);
+        abort_unless($device->employee_id === $employee->id, 404);
+        $request->validate(['active' => 'required|boolean']);
+        $active = $request->boolean('active');
+
+        return DB::transaction(function () use ($admin, $employee, $device, $active): JsonResponse {
+            $employee = Employee::query()->lockForUpdate()->findOrFail($employee->id);
+            abort_unless(Access::scope(Employee::query(), $admin)->whereKey($employee->id)->exists(), 403);
+            $device = EmployeeDevice::where('employee_id', $employee->id)->lockForUpdate()->findOrFail($device->id);
+
+            if ($device->active !== $active) {
+                $device->update(['active' => $active]);
+                if (! $active) {
+                    User::find($employee->user_id)?->tokens()->whereJsonContains('abilities', 'mobile')->delete();
+                }
+                Access::audit($admin, 'employee_device.status_update', (string) $device->id, ['employee_id' => $employee->id, 'active' => $active]);
+            }
+
+            return response()->json(['data' => $this->employeeDeviceList($employee)]);
+        });
+    }
+
+    public function resetEmployeeDevices(Request $request, Employee $employee): JsonResponse
+    {
+        $admin = $request->user();
+        Access::manage($admin);
+        abort_unless(Access::scope(Employee::query(), $admin)->whereKey($employee->id)->exists(), 403);
+        $request->validate(['confirmed' => 'required|accepted']);
+
+        return DB::transaction(function () use ($admin, $employee): JsonResponse {
+            $employee = Employee::query()->lockForUpdate()->findOrFail($employee->id);
+            abort_unless(Access::scope(Employee::query(), $admin)->whereKey($employee->id)->exists(), 403);
+            $removed = EmployeeDevice::where('employee_id', $employee->id)->delete();
+            $revoked = User::find($employee->user_id)?->tokens()->whereJsonContains('abilities', 'mobile')->delete() ?? 0;
+            if ($removed > 0 || $revoked > 0) {
+                Access::audit($admin, 'employee_device.reset', (string) $employee->id, ['removed' => $removed, 'sessions_revoked' => $revoked]);
+            }
+
+            return response()->json(['data' => []]);
+        });
+    }
+
+    private function employeeDeviceList(Employee $employee): array
+    {
+        return EmployeeDevice::where('employee_id', $employee->id)->orderByDesc('updated_at')->orderByDesc('id')
+            ->get(['id', 'name', 'device_id', 'platform', 'active'])->all();
+    }
+
     private function settings(Request $r): array
     {
         Access::manage($r->user());
 
-        return ['applicationSettings' => app(ApplicationSettings::class)->values(), 'canConfigureApplication' => Access::global($r->user()), 'users' => User::query()->when($r->user()->role !== 'super_admin', fn ($q) => $q->where('id', $r->user()->id))->get(['id', 'name', 'email', 'role', 'active', 'all_offices']), 'userOffices' => DB::table('user_offices')->when($r->user()->role !== 'super_admin', fn ($q) => $q->where('user_id', $r->user()->id))->get(), 'employees' => Access::scope(Employee::query(), $r->user())->get(['id', 'name', 'nip', 'user_id']), 'devices' => EmployeeDevice::whereIn('employee_id', Access::scope(Employee::query(), $r->user())->select('id'))->get(), 'audit' => AuditLog::when(! Access::global($r->user()), fn ($q) => $q->where('user_id', $r->user()->id))->orderByDesc('id')->limit(100)->get(), 'simpegSync' => app(SimpegService::class)->status(), 'simpeg_configured' => (config('hadir.simpeg_driver') === 'mysql' ? (bool) config('hadir.simpeg_db.database') : (bool) config('hadir.simpeg_url')), 'face_configured' => (bool) config('hadir.face_url')];
+        return ['applicationSettings' => app(ApplicationSettings::class)->values(), 'canConfigureApplication' => Access::global($r->user()), 'users' => User::query()->when($r->user()->role !== 'super_admin', fn ($q) => $q->where('id', $r->user()->id))->get(['id', 'name', 'email', 'role', 'active', 'all_offices']), 'userOffices' => DB::table('user_offices')->when($r->user()->role !== 'super_admin', fn ($q) => $q->where('user_id', $r->user()->id))->get(), 'audit' => AuditLog::when(! Access::global($r->user()), fn ($q) => $q->where('user_id', $r->user()->id))->orderByDesc('id')->limit(100)->get(), 'simpegSync' => app(SimpegService::class)->status(), 'simpeg_configured' => (config('hadir.simpeg_driver') === 'mysql' ? (bool) config('hadir.simpeg_db.database') : (bool) config('hadir.simpeg_url')), 'face_configured' => (bool) config('hadir.face_url')];
     }
 
     public function updateApplicationSettings(Request $request, ApplicationSettings $settings): RedirectResponse

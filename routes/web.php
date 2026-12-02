@@ -51,6 +51,9 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::put('/admin/employees/{employee}/leave-balance', [AdminController::class, 'balance']);
     Route::delete('/admin/employees/{employee}/face-enrollment', [AdminController::class, 'resetEmployeeFace'])->name('employees.face.reset');
     Route::post('/admin/employees/{employee}/reset-password', [AdminController::class, 'resetEmployeePassword'])->name('employees.password.reset');
+    Route::get('/admin/employees/{employee}/devices', [AdminController::class, 'employeeDevices'])->name('employees.devices.index');
+    Route::patch('/admin/employees/{employee}/devices/{device}', [AdminController::class, 'updateEmployeeDevice'])->name('employees.devices.update');
+    Route::delete('/admin/employees/{employee}/devices', [AdminController::class, 'resetEmployeeDevices'])->name('employees.devices.reset');
     Route::get('/admin/employees/{employee}/face-enrollment', [AdminController::class, 'faceEnrollment']);
     Route::post('/admin/employees/{employee}/face-enrollment/photo/rotate', [AdminController::class, 'rotateEmployeeFace'])->name('employees.face-photo.rotate');
     Route::get('/admin/employees/{employee}/face-enrollment/photo', [AdminController::class, 'faceEnrollmentPhoto'])->name('employees.face-photo');
