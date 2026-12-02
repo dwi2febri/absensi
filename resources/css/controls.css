@@ -470,3 +470,22 @@ label > .custom-control { margin-top: 7px; }
 .face-reset-confirmation p{font-size:13px;line-height:1.7;color:#66545a;margin-top:8px}
 .face-reset-confirmation>div{display:flex;justify-content:flex-end;gap:10px;margin-top:16px}
 .face-reset-footer>.field-error{width:100%}
+
+/* Attendance filters share one row on desktop; search icons use normal flex flow. */
+.attendance-search { margin: 0; }
+.attendance-search > label { display: block; color: #67788d; font-size: .75rem; font-weight: 500; }
+.attendance-search-control { display: flex; align-items: center; gap: 8px; min-width: 0; height: 44px; margin-top: 6px; padding: 0 10px; border: 1px solid #d1dce5; border-radius: 8px; background: #fff; color: #738195; }
+.attendance-search-control:focus-within { border-color: var(--teal); box-shadow: 0 0 0 3px #087d8110; }
+.attendance-search-control > svg { flex: 0 0 auto; }
+.app-shell .attendance-search-control input { flex: 1; width: 0; min-width: 0; height: 40px; min-height: 0; padding: 0; margin: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; font-size: .8rem; }
+.app-shell .attendance-search-control input:focus { box-shadow: none; }
+.attendance-search-control input::-webkit-search-cancel-button { display: none; }
+.attendance-search-submit { flex: 0 0 auto; align-self: stretch; border-left: 1px solid #e7edf1; padding: 0 0 0 9px; color: var(--teal); font-size: .8rem; font-weight: 600; }
+.attendance-search-clear { display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; padding: 4px; border-radius: 4px; }
+@media (min-width: 1200px) {
+    .attendance-filter-bar { flex-direction: row; align-items: flex-end; gap: 12px; }
+    .attendance-filter-bar > .filter-group { display: grid; flex: 1; min-width: 0; grid-template-columns: repeat(5, minmax(0, 1fr)) minmax(190px, 1.35fr); gap: 12px; }
+    .attendance-filter-recap > .filter-group { grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(190px, 1.35fr); }
+    .attendance-filter-bar .filter-field, .attendance-filter-bar .filter-field.date-filter { width: auto; min-width: 0; }
+    .attendance-filter-bar > .primary { flex: 0 0 auto; white-space: nowrap; }
+}
