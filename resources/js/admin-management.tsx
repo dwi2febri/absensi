@@ -1,6 +1,6 @@
 ﻿import React from 'react';
 import { router, useForm } from '@inertiajs/react';
-import { Plus, Search, ShieldCheck } from 'lucide-react';
+import { Plus, Search, ShieldCheck, Pencil, KeyRound } from 'lucide-react';
 import { Badge, DataTable, Field, FormSpec, Pagination, dateTime, labels } from './components';
 import { DateControl, SelectControl } from './controls';
 
@@ -8,7 +8,7 @@ type UserRow = {id: number; name: string; username: string | null; email: string
 type Rows<T> = {data: T[]; total: number};
 type Filters = {q?: string; from: string; to: string; audit_action?: string};
 
-export function UserManagement({data, filters, open, auth}: {data: {rows: Rows<UserRow>}; filters: Filters; open: (form: FormSpec) => void; auth: {user: {id: number}}}) {
+export function UserManagement({data, filters, open, auth}: {data: {rows: Rows<UserRow>}; filters: Filters; open: (form: FormSpec) => void; auth: {user: {id: number; role: string}}}) {
     const search = useForm({q: filters.q || ''});
     const addUser = () => {
         const fields: Field[] = [
@@ -20,6 +20,24 @@ export function UserManagement({data, filters, open, auth}: {data: {rows: Rows<U
         ];
         open({title: 'Tambah admin pemantau', description: 'Akun baru mendapat akses baca dashboard dengan cakupan kantor mengikuti akun pembuatnya.', url: '/admin/users', initial: {name: '', username: '', email: '', password: '', password_confirmation: '', role: 'admin'}, fields});
     };
+    const editUser = (user: UserRow) => open({
+        title: 'Edit pengguna', description: 'Perbarui identitas akun admin.', method: 'put', url: `/admin/users/${user.id}`,
+        initial: {name: user.name, username: user.username || '', email: user.email},
+        fields: [
+            {name: 'name', label: 'Nama lengkap', required: true},
+            {name: 'username', label: 'Username', required: true},
+            {name: 'email', label: 'Email', type: 'email', required: true},
+        ], submitLabel: 'Simpan perubahan',
+    });
+    const changePassword = (user: UserRow) => open({
+        title: 'Ubah password', description: `Ganti password ${user.name}. Sesi login lainnya akan diakhiri.`, method: 'put', url: `/admin/users/${user.id}/password`,
+        initial: {current_password: '', password: '', password_confirmation: ''},
+        fields: [
+            ...(user.id === auth.user.id ? [{name: 'current_password', label: 'Password saat ini', type: 'password', required: true}] : []),
+            {name: 'password', label: 'Password baru (minimal 12 karakter)', type: 'password', required: true},
+            {name: 'password_confirmation', label: 'Konfirmasi password baru', type: 'password', required: true},
+        ], submitLabel: 'Simpan password',
+    });
     return <>
         <div className="section-toolbar">
             <form className="filter-group" onSubmit={event => {event.preventDefault(); search.get('/admin/users', {preserveState: true});}}>
@@ -35,7 +53,7 @@ export function UserManagement({data, filters, open, auth}: {data: {rows: Rows<U
                     <td><strong>{user.name}</strong></td><td>{user.username || '—'}</td><td>{user.email}</td>
                     <td>{labels[user.role] || user.role}</td><td>{user.role === 'super_admin' || user.all_offices ? 'Seluruh kantor' : 'Kantor yang ditugaskan'}</td>
                     <td><Badge value={Boolean(user.active)}/></td>
-                    <td>{user.role === 'admin' && user.id !== auth.user.id && <button className="text-button" onClick={() => router.patch(`/admin/users/${user.id}/active`, {}, {preserveScroll: true})}>{user.active ? 'Nonaktifkan' : 'Aktifkan'}</button>}</td>
+                    <td><div className="flex flex-wrap items-center gap-2">{(auth.user.role === 'super_admin' || user.id === auth.user.id || user.role === 'admin') && <><button type="button" className="secondary" onClick={() => editUser(user)}><Pencil size={15}/>Edit</button><button type="button" className="secondary" onClick={() => changePassword(user)}><KeyRound size={15}/>Ubah password</button></>}{user.role === 'admin' && user.id !== auth.user.id && <button className="text-button" onClick={() => router.patch(`/admin/users/${user.id}/active`, {}, {preserveScroll: true})}>{user.active ? 'Nonaktifkan' : 'Aktifkan'}</button>}</div></td>
                 </tr>)}
             </DataTable>
             <Pagination rows={data.rows}/>

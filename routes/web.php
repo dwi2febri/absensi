@@ -49,6 +49,8 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::get('/admin/documents/{document}/download', [AdminController::class, 'download']);
     Route::post('/admin/announcements', [AdminController::class, 'announcement']);
     Route::post('/admin/users', [AdminController::class, 'user']);
+    Route::put('/admin/users/{user}', [AdminController::class, 'updateUser'])->name('users.update');
+    Route::put('/admin/users/{user}/password', [AdminController::class, 'updateUserPassword'])->name('users.password');
     Route::patch('/admin/users/{user}/active', [AdminController::class, 'toggleUser']);
     Route::post('/admin/simpeg/sync', [AdminController::class, 'sync'])->middleware('throttle:2,1');
     Route::get('/reports/export', [ReportController::class, 'export']);

@@ -60,7 +60,7 @@ class AdminController extends Controller
             abort_unless(Access::global($r->user()), 403);
         }
         $validated = $r->validate(['from' => 'nullable|date_format:Y-m-d', 'to' => 'nullable|date_format:Y-m-d|after_or_equal:from', 'similarity_range' => 'nullable|integer|in:0,25,50,75', 'branch_id' => 'nullable|integer', 'office_id' => 'nullable|integer', 'q' => 'nullable|string|max:100', 'status' => 'nullable|string|max:30', 'work_unit' => 'nullable|string|max:255', 'position' => 'nullable|string|max:255', 'job_level' => 'nullable|string|max:255', 'job_group' => 'nullable|string|max:255', 'employee_status' => 'nullable|in:active,inactive,all', 'per_page' => 'nullable|integer|in:15,25,50,100', 'leave_year' => 'nullable|integer|between:2020,2100', 'calendar_year' => 'nullable|integer|between:2020,2100',
-            'location_status' => 'nullable|in:available,missing', 'face_status' => 'nullable|in:registered,missing',
+            'view' => 'nullable|in:recap', 'location_status' => 'nullable|in:available,missing', 'face_status' => 'nullable|in:registered,missing',
             'selected_request' => 'nullable|integer|min:1', 'request_type' => 'nullable|in:cuti,koreksi', 'audit_action' => 'nullable|string|max:100',
         ]);
         $filters = [...$validated, 'from' => $r->input('from') ?: today('Asia/Jakarta')->toDateString(), 'to' => $r->input('to') ?: ($r->input('from') ?: today('Asia/Jakarta')->toDateString())];
@@ -75,7 +75,7 @@ class AdminController extends Controller
             'dashboard' => $reports->dashboard($user, $filters),
             'offices' => ['mapConfig' => ['apiKey' => config('hadir.google_maps_browser_key'), 'mapId' => config('hadir.google_maps_map_id')], 'locations' => AttendanceLocation::whereIn('office_id', $ids)->where('assignment_only', false)->get(), 'assignments' => LocationAssignment::whereIn('attendance_location_id', AttendanceLocation::whereIn('office_id', $ids)->select('id'))->get()],
             'employees' => app(EmployeeDirectory::class)->data($user, $filters),
-            'attendance' => ['rows' => $reports->paginateAttendance($user, $filters), 'exports' => DB::table('report_exports')->where('user_id', $user->id)->where('expires_at', '>', now())->orderByDesc('id')->limit(10)->get()->map(fn ($export) => [...(array) $export, 'download_url' => $export->status === 'ready' ? URL::temporarySignedRoute('reports.download', Carbon::parse($export->expires_at), ['id' => $export->id]) : null])],
+            'attendance' => ['summary' => ($filters['view'] ?? null) === 'recap' ? $reports->attendanceSummary($user, $filters) : null, 'rows' => ($filters['view'] ?? null) === 'recap' ? null : $reports->paginateAttendance($user, $filters), 'exports' => DB::table('report_exports')->where('user_id', $user->id)->where('expires_at', '>', now())->orderByDesc('id')->limit(10)->get()->map(fn ($export) => [...(array) $export, 'download_url' => $export->status === 'ready' ? URL::temporarySignedRoute('reports.download', Carbon::parse($export->expires_at), ['id' => $export->id]) : null])],
             'leave-types' => ['rows' => DB::table('leave_types')->orderByDesc('active')->orderBy('name')->paginate(20)],
             'requests', 'claims' => $this->requestData($r, $ids, $page, $filters),
             'schedules' => ['shifts' => Shift::orderBy('id')->get(), 'shiftNames' => Shift::withTrashed()->pluck('name', 'id'), 'rows' => WorkSchedule::whereIn('employee_id', Employee::whereIn('office_id', $ids)->select('id'))->orderByDesc('work_date')->paginate(20)->withQueryString(), 'employees' => Employee::whereIn('office_id', $ids)->get(['id', 'name', 'nip']), 'holidays' => DB::table('holidays')->whereYear('date', $filters['calendar_year'] ?? today('Asia/Jakarta')->year)->orderBy('date')->get(), 'calendarYear' => (int) ($filters['calendar_year'] ?? today('Asia/Jakarta')->year), 'holidaySync' => DB::table('holiday_syncs')->where('year', $filters['calendar_year'] ?? today('Asia/Jakarta')->year)->first(), 'activePattern' => DB::table('weekly_schedule_activations')->where('effective_from', '<=', today('Asia/Jakarta')->toDateString())->orderByDesc('effective_from')->first(), 'canActivateAll' => Access::global($user), 'employeeCount' => Employee::where('active', true)->whereIn('office_id', $ids)->count()],
@@ -636,6 +636,55 @@ class AdminController extends Controller
         });
 
         return back()->with('success', 'Akun admin pemantau dibuat.');
+    }
+
+    private function authorizeUserEditing(User $actor, User $user): void
+    {
+        Access::manage($actor);
+        abort_unless(in_array($user->role, ['super_admin', 'admin_sdm', 'admin'], true), 403);
+        abort_unless($actor->id === $user->id || $actor->role === 'super_admin' || ($user->role === 'admin' && (
+            Access::global($actor) || AuditLog::where('user_id', $actor->id)->where('action', 'user.create')->where('subject', (string) $user->id)->exists()
+        )), 403);
+    }
+
+    public function updateUser(Request $r, User $user): RedirectResponse
+    {
+        $this->authorizeUserEditing($r->user(), $user);
+        abort_if($r->hasAny(['role', 'all_offices', 'active']), 403);
+        $data = $r->validate([
+            'name' => 'required|string|max:255',
+            'username' => ['required', 'string', 'max:100', 'alpha_dash', Rule::unique('users', 'username')->ignore($user->id)],
+            'email' => ['required', 'email', 'max:255', Rule::unique('users', 'email')->ignore($user->id)],
+        ]);
+        DB::transaction(function () use ($r, $user, $data): void {
+            $user->update($data);
+            Access::audit($r->user(), 'user.update', (string) $user->id, $data);
+        });
+
+        return back()->with('success', 'Data pengguna diperbarui.');
+    }
+
+    public function updateUserPassword(Request $r, User $user): RedirectResponse
+    {
+        $this->authorizeUserEditing($r->user(), $user);
+        $self = $r->user()->id === $user->id;
+        $rules = ['password' => 'required|string|min:12|max:128|confirmed'];
+        if ($self) {
+            $rules['current_password'] = 'required|string|current_password';
+        }
+        $data = $r->validate($rules);
+        DB::transaction(function () use ($r, $user, $data, $self): void {
+            $user->forceFill(['password' => $data['password'], 'remember_token' => null])->save();
+            $user->tokens()->delete();
+            DB::table('sessions')->where('user_id', $user->id)
+                ->when($self, fn ($query) => $query->where('id', '!=', $r->session()->getId()))->delete();
+            Access::audit($r->user(), 'user.password_update', (string) $user->id);
+        });
+        if ($self) {
+            $r->session()->regenerate();
+        }
+
+        return back()->with('success', 'Password pengguna diperbarui. Sesi login lainnya telah diakhiri.');
     }
 
     public function toggleUser(Request $r, User $user): RedirectResponse

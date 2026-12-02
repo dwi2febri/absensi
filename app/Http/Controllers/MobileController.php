@@ -308,6 +308,10 @@ class MobileController extends Controller
             $filters = $r->validated();
 
             return EmployeeRequest::where('employee_id', $employee->id)
+                ->addSelect(['rejection_reason' => DB::table('approval_actions')->select('note')
+                    ->whereColumn('employee_request_id', 'employee_requests.id')
+                    ->where('employee_requests.status', 'rejected')->where('decision', 'rejected')
+                    ->orderByDesc('id')->limit(1)])
                 ->when($claim, fn ($q) => $q->where('type', 'klaim'), fn ($q) => $q->when($filters['type'] ?? null, fn ($query, $type) => $query->where('type', $type)))
                 ->when($filters['status'] ?? null, fn ($q, $status) => $q->where('status', $status))
                 ->when($filters['from'] ?? null, fn ($q, $from) => $q->where('end_date', '>=', $from))

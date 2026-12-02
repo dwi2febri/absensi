@@ -110,6 +110,52 @@ class ReportService
         });
     }
 
+    /** @return array{absent: int, late_clock_in: int, early_clock_out: int, no_clock_in: int, no_clock_out: int, sakit: int, cuti: int} */
+    public function attendanceSummary(User $user, array $filters): array
+    {
+        unset($filters['status'], $filters['similarity_range']);
+        $summary = array_fill_keys(['absent', 'late_clock_in', 'early_clock_out', 'no_clock_in', 'no_clock_out', 'sakit', 'cuti'], 0);
+        $cases = [
+            'absent' => "status = 'alpha'",
+            'late_clock_in' => 'late_minutes > 0',
+            'early_clock_out' => 'early_minutes > 0',
+            'no_clock_in' => 'check_in_at IS NULL',
+            'no_clock_out' => 'check_in_at IS NOT NULL AND check_out_at IS NULL',
+        ];
+        foreach ($this->attendanceQueries($user, $filters) as $query) {
+            $daily = DB::query()->fromSub($query->reorder(), 'recap_rows')->select('employee_id', 'work_date')->groupBy('employee_id', 'work_date');
+            foreach ($cases as $key => $condition) {
+                $daily->selectRaw("MAX(CASE WHEN {$condition} THEN 1 ELSE 0 END) AS {$key}");
+            }
+            $totals = DB::query()->fromSub($daily, 'daily_totals');
+            foreach (array_keys($cases) as $key) {
+                $totals->selectRaw("COALESCE(SUM({$key}), 0) AS {$key}");
+            }
+            $counts = $totals->first();
+            foreach (array_keys($cases) as $key) {
+                $summary[$key] += (int) $counts->{$key};
+            }
+        }
+
+        $to = min($filters['to'], today('Asia/Jakarta')->toDateString());
+        if ($to < $filters['from']) {
+            return $summary;
+        }
+        $officeIds = $this->offices($user, $filters);
+        foreach ($this->calendar->workingDates($filters['from'], $to) as $date => $weekly) {
+            $approved = EmployeeRequest::whereIn('office_id', $officeIds)->where('status', 'approved')->whereIn('type', ['sakit', 'cuti'])
+                ->where('start_date', '<=', $date)->where('end_date', '>=', $date)
+                ->when($filters['employee_id'] ?? null, fn ($query, $employeeId) => $query->where('employee_id', $employeeId))
+                ->when($weekly === null, fn ($query) => $query->whereExists(DB::table('work_schedules')
+                    ->whereColumn('employee_id', 'employee_requests.employee_id')->where('work_date', $date)));
+            $counts = $approved->selectRaw("COUNT(DISTINCT CASE WHEN type = 'sakit' THEN employee_id END) AS sakit, COUNT(DISTINCT CASE WHEN type = 'cuti' THEN employee_id END) AS cuti")->first();
+            $summary['sakit'] += (int) $counts->sakit;
+            $summary['cuti'] += (int) $counts->cuti;
+        }
+
+        return $summary;
+    }
+
     public function attendanceExceeds(User $user, array $filters, int $limit): bool
     {
         foreach ($this->attendanceQueries($user, $filters) as $query) {
