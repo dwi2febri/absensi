@@ -61,11 +61,15 @@ class AdminController extends Controller
         if ($page === 'leave-types') {
             abort_unless(Access::global($r->user()), 403);
         }
-        $validated = $r->validate(['from' => 'nullable|date_format:Y-m-d', 'to' => 'nullable|date_format:Y-m-d|after_or_equal:from', 'similarity_range' => 'nullable|integer|in:0,25,50,75', 'branch_id' => 'nullable|integer', 'office_id' => 'nullable|integer', 'q' => 'nullable|string|max:100', 'status' => 'nullable|string|max:30', 'work_unit' => 'nullable|string|max:255', 'position' => 'nullable|string|max:255', 'job_level' => 'nullable|string|max:255', 'job_group' => 'nullable|string|max:255', 'employee_status' => 'nullable|in:active,inactive,all', 'per_page' => 'nullable|integer|in:15,25,50,100', 'leave_year' => 'nullable|integer|between:2020,2100', 'calendar_year' => 'nullable|integer|between:2020,2100',
+        $validated = $r->validate(['from' => 'nullable|date_format:Y-m-d', 'to' => 'nullable|date_format:Y-m-d'.($r->filled('from') ? '|after_or_equal:from' : ''), 'similarity_range' => 'nullable|integer|in:0,25,50,75', 'branch_id' => 'nullable|integer', 'office_id' => 'nullable|integer', 'q' => 'nullable|string|max:100', 'status' => 'nullable|string|max:30', 'work_unit' => 'nullable|string|max:255', 'position' => 'nullable|string|max:255', 'job_level' => 'nullable|string|max:255', 'job_group' => 'nullable|string|max:255', 'employee_status' => 'nullable|in:active,inactive,all', 'per_page' => 'nullable|integer|in:15,25,50,100', 'leave_year' => 'nullable|integer|between:2020,2100', 'calendar_year' => 'nullable|integer|between:2020,2100',
             'view' => 'nullable|in:recap', 'location_status' => 'nullable|in:available,missing', 'face_status' => 'nullable|in:registered,missing',
             'selected_request' => 'nullable|integer|min:1', 'request_type' => 'nullable|in:cuti,koreksi', 'audit_action' => 'nullable|string|max:100',
         ]);
         $filters = [...$validated, 'from' => $r->input('from') ?: today('Asia/Jakarta')->toDateString(), 'to' => $r->input('to') ?: ($r->input('from') ?: today('Asia/Jakarta')->toDateString())];
+        if (in_array($page, ['requests', 'claims', 'overtime'], true)) {
+            $filters['from'] = $validated['from'] ?? null;
+            $filters['to'] = $validated['to'] ?? null;
+        }
         $user = $r->user();
         $ids = $reports->offices($user, $filters);
         $offices = Access::scope(Office::query(), $user, 'id')->orderBy('code')->get(['id', 'code', 'name', 'type', 'branch_id', 'active', 'address']);
@@ -79,7 +83,7 @@ class AdminController extends Controller
             'employees' => app(EmployeeDirectory::class)->data($user, $filters),
             'attendance' => ['rows' => ($filters['view'] ?? null) === 'recap' ? $reports->paginateAttendanceRecap($user, $filters) : $reports->paginateAttendance($user, $filters), 'exports' => DB::table('report_exports')->where('user_id', $user->id)->where('expires_at', '>', now())->orderByDesc('id')->limit(10)->get()->map(fn ($export) => [...(array) $export, 'download_url' => $export->status === 'ready' ? URL::temporarySignedRoute('reports.download', Carbon::parse($export->expires_at), ['id' => $export->id]) : null])],
             'leave-types' => ['rows' => DB::table('leave_types')->orderByDesc('active')->orderBy('name')->paginate(20)],
-            'requests', 'claims' => $this->requestData($r, $ids, $page, $filters),
+            'requests', 'claims', 'overtime' => $this->requestData($r, $ids, $page, $filters),
             'schedules' => ['shifts' => Shift::orderBy('id')->get(), 'shiftNames' => Shift::withTrashed()->pluck('name', 'id'), 'rows' => WorkSchedule::whereIn('employee_id', Employee::whereIn('office_id', $ids)->select('id'))->orderByDesc('work_date')->paginate(20)->withQueryString(), 'employees' => Employee::whereIn('office_id', $ids)->get(['id', 'name', 'nip']), 'holidays' => DB::table('holidays')->whereYear('date', $filters['calendar_year'] ?? today('Asia/Jakarta')->year)->orderBy('date')->get(), 'calendarYear' => (int) ($filters['calendar_year'] ?? today('Asia/Jakarta')->year), 'holidaySync' => DB::table('holiday_syncs')->where('year', $filters['calendar_year'] ?? today('Asia/Jakarta')->year)->first(), 'activePattern' => DB::table('weekly_schedule_activations')->where('effective_from', '<=', today('Asia/Jakarta')->toDateString())->orderByDesc('effective_from')->first(), 'canActivateAll' => Access::global($user), 'employeeCount' => Employee::where('active', true)->whereIn('office_id', $ids)->count()],
             'documents' => ['rows' => Document::where(fn ($q) => $q->where(fn ($q) => $q->whereNull('employee_id')->where(fn ($q) => $q->whereNull('office_id')->orWhereIn('office_id', $ids)))->orWhereIn('employee_id', Employee::whereIn('office_id', $ids)->select('id')))->orderByDesc('id')->paginate(15), 'employees' => Employee::whereIn('office_id', $ids)->where('active', true)->orderBy('name')->get(['id', 'name']), 'announcements' => Announcement::where(fn ($q) => $q->whereNull('office_id')->orWhereIn('office_id', $ids))->orderByDesc('id')->get()],
             'users' => ['rows' => User::whereIn('role', ['super_admin', 'admin_sdm', 'admin'])->when(! Access::global($user), fn ($q) => $q->where(fn ($q) => $q->whereIn('id', DB::table('audit_logs')->where('user_id', $user->id)->where('action', 'user.create')->select('subject'))->orWhere('id', $user->id)))->when(! empty($filters['q']), fn ($q) => $q->where(fn ($q) => $q->where('name', 'like', '%'.$filters['q'].'%')->orWhere('username', 'like', '%'.$filters['q'].'%')->orWhere('email', 'like', '%'.$filters['q'].'%')))->orderBy('name')->paginate(20)->withQueryString()],
@@ -212,7 +216,11 @@ class AdminController extends Controller
         $rows = EmployeeRequest::whereIn('office_id', $officeIds)
             ->when($request->filled('selected_request'), fn ($query) => $query->whereKey($request->integer('selected_request')))
             ->when($page === 'claims', fn ($query) => $query->where('type', 'klaim'))
+            ->when($page === 'overtime', fn ($query) => $query->where('type', 'lembur'))
+            ->when($page === 'requests', fn ($query) => $query->whereNotIn('type', ['klaim', 'lembur']))
             ->when($page === 'requests' && ! empty($filters['request_type']), fn ($query) => $query->where('type', $filters['request_type']))
+            ->when(! empty($filters['from']), fn ($query) => $query->where('end_date', '>=', $filters['from']))
+            ->when(! empty($filters['to']), fn ($query) => $query->where('start_date', '<=', $filters['to']))
             ->when($request->status, fn ($query) => $query->where('status', $request->status))
             ->orderByDesc('id')->paginate(15)->withQueryString();
         $photos = app(EmployeePhotos::class);
@@ -582,7 +590,7 @@ class AdminController extends Controller
         $data = $r->validate(['decision' => 'required|in:approved,rejected', 'note' => 'nullable|string|max:2000']);
         $service->decide($r->user(), $request, $data['decision'], $data['note'] ?? null);
 
-        return back()->with('success', 'Keputusan pengajuan disimpan.');
+        return back()->with('success', $request->type === 'koreksi' && $data['decision'] === 'approved' ? 'Pengajuan absensi diterapkan ke laporan kehadiran.' : 'Keputusan pengajuan disimpan.');
     }
 
     public function shift(Request $r, ?Shift $shift = null): RedirectResponse

@@ -24,9 +24,15 @@ class HandleInertiaRequests extends Middleware
             return ['total' => 0, 'items' => []];
         }
         $pending = Access::scope(EmployeeRequest::query(), $user, 'employee_requests.office_id')->where('employee_requests.status', 'submitted');
+        $byType = (clone $pending)->selectRaw('type, COUNT(*) AS total')->groupBy('type')->pluck('total', 'type');
 
         return [
             'total' => (clone $pending)->count(),
+            'counts' => [
+                'requests' => (int) $byType->except(['klaim', 'lembur'])->sum(),
+                'claims' => (int) ($byType['klaim'] ?? 0),
+                'overtime' => (int) ($byType['lembur'] ?? 0),
+            ],
             'items' => $pending->join('employees', 'employees.id', '=', 'employee_requests.employee_id')
                 ->orderByDesc('employee_requests.id')->limit(8)
                 ->get(['employee_requests.id', 'employee_requests.type', 'employee_requests.details', 'employee_requests.start_date', 'employee_requests.end_date', 'employee_requests.created_at', 'employees.name as employee_name', 'employees.nip'])
