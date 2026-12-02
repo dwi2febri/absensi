@@ -34,6 +34,7 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::post('/logout', [AuthController::class, 'logout']);
     Route::get('/admin', [AdminController::class, 'index'])->name('dashboard');
     Route::get('/admin/attendance/{attendance}/detail', [AdminController::class, 'attendanceDetail'])->name('attendance.detail');
+    Route::put('/admin/attendance/{attendance}/times', [AdminController::class, 'updateAttendanceTimes'])->name('attendance.times.update');
     Route::get('/admin/attendance-events/{event}/photo', [AdminController::class, 'attendancePhoto'])->name('attendance.photo');
     Route::get('/admin/location-assignment-options', [AdminController::class, 'locationAssignmentOptions'])->name('locations.options');
     Route::post('/admin/location-assignments/bulk', [AdminController::class, 'assign'])->name('locations.bulk');

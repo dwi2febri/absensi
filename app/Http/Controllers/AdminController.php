@@ -31,6 +31,7 @@ use App\Services\RequestService;
 use App\Services\SimpegService;
 use App\Services\WorkCalendarService;
 use Carbon\Carbon;
+use Carbon\CarbonImmutable;
 use Carbon\CarbonPeriod;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -88,6 +89,59 @@ class AdminController extends Controller
         };
 
         return Inertia::render('Admin', [...$base, 'data' => $data]);
+    }
+
+    public function updateAttendanceTimes(Request $r, AttendanceSession $attendance): RedirectResponse
+    {
+        Access::manage($r->user());
+        abort_unless(Access::scope(Office::withTrashed(), $r->user(), 'id')->whereKey($attendance->employee_snapshot['office_id'] ?? 0)->exists(), 404);
+        $data = $r->validate([
+            'check_in_date' => 'nullable|required_with:check_in_time|date_format:Y-m-d',
+            'check_in_time' => 'nullable|date_format:H:i',
+            'check_out_date' => 'nullable|required_with:check_out_time|date_format:Y-m-d',
+            'check_out_time' => 'nullable|date_format:H:i',
+            'reason' => 'required|string|max:1000',
+        ]);
+        $entry = ! empty($data['check_in_time']) ? CarbonImmutable::createFromFormat('!Y-m-d H:i', $data['check_in_date'].' '.$data['check_in_time'], 'Asia/Jakarta')->utc() : null;
+        $exit = ! empty($data['check_out_time']) ? CarbonImmutable::createFromFormat('!Y-m-d H:i', $data['check_out_date'].' '.$data['check_out_time'], 'Asia/Jakarta')->utc() : null;
+        if ($entry === null && $exit === null) {
+            throw ValidationException::withMessages(['check_in_time' => 'Isi minimal salah satu waktu Clock In atau Clock Out.']);
+        }
+        if ($entry && $exit && $exit->lte($entry)) {
+            throw ValidationException::withMessages(['check_out_time' => 'Clock Out harus setelah Clock In.']);
+        }
+        if ($entry?->isFuture() || $exit?->isFuture()) {
+            throw ValidationException::withMessages(['operation' => 'Waktu kehadiran tidak boleh di masa depan.']);
+        }
+
+        DB::transaction(function () use ($r, $attendance, $data, $entry, $exit): void {
+            Employee::whereKey($attendance->employee_id)->lockForUpdate()->firstOrFail();
+            $session = AttendanceSession::whereKey($attendance->id)->lockForUpdate()->firstOrFail();
+            $schedule = $session->schedule_snapshot;
+            if (empty($schedule['start']) || empty($schedule['end'])) {
+                throw ValidationException::withMessages(['operation' => 'Jadwal pada catatan kehadiran belum tersedia.']);
+            }
+            $start = CarbonImmutable::parse($schedule['start']);
+            $end = CarbonImmutable::parse($schedule['end']);
+            foreach (['check_in_time' => $entry, 'check_out_time' => $exit] as $field => $time) {
+                if ($time && ! $time->between($start->subHours(4), $end->addHours(4))) {
+                    throw ValidationException::withMessages([$field => 'Waktu harus sesuai tanggal dan jadwal kehadiran.']);
+                }
+            }
+            $fields = ['check_in_at', 'check_out_at', 'late_minutes', 'early_minutes', 'status'];
+            $before = $session->only($fields);
+            $late = $entry ? max(0, (int) ceil($start->addMinutes($schedule['grace_minutes'] ?? 0)->diffInMinutes($entry, false))) : 0;
+            $session->update([
+                'check_in_at' => $entry, 'check_out_at' => $exit, 'late_minutes' => $late,
+                'early_minutes' => $exit ? max(0, (int) ceil($exit->diffInMinutes($end, false))) : 0,
+                'status' => $late > 0 ? 'terlambat' : 'hadir',
+            ]);
+            Access::audit($r->user(), 'attendance.correct', (string) $session->id, [
+                'before' => $before, 'after' => $session->only($fields), 'reason' => $data['reason'], 'source' => 'admin',
+            ]);
+        });
+
+        return back()->with('success', 'Jam kehadiran berhasil diperbarui.');
     }
 
     public function attendanceDetail(Request $r, AttendanceSession $attendance): JsonResponse
