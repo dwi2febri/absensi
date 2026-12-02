@@ -225,6 +225,19 @@ class AdminController extends Controller
         return back()->with('success', 'Data kantor disimpan.');
     }
 
+    public function updateOfficeStatus(Request $r, Office $office): RedirectResponse
+    {
+        Access::manage($r->user());
+        Access::office($r->user(), $office->id);
+        $data = $r->validate(['active' => 'required|boolean']);
+        DB::transaction(function () use ($r, $office, $data): void {
+            $office->update(['active' => $data['active']]);
+            Access::audit($r->user(), 'office.status_update', (string) $office->id, ['active' => (bool) $data['active']]);
+        });
+
+        return back()->with('success', $data['active'] ? 'Kantor diaktifkan.' : 'Kantor dinonaktifkan. Titik kantor ini tidak dapat digunakan untuk absensi.');
+    }
+
     public function deleteOffice(Request $r, Office $office): RedirectResponse
     {
         Access::manage($r->user());

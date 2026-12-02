@@ -23,6 +23,7 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::post('/admin/leave-types', [AdminController::class, 'leaveType']);
     Route::put('/admin/leave-types/{id}', [AdminController::class, 'leaveType'])->whereNumber('id');
     Route::put('/admin/offices/{office}', [AdminController::class, 'office']);
+    Route::patch('/admin/offices/{office}/active', [AdminController::class, 'updateOfficeStatus'])->name('offices.active');
     Route::delete('/admin/offices/{office}', [AdminController::class, 'deleteOffice'])->name('offices.destroy');
     Route::post('/admin/locations', [AdminController::class, 'location']);
     Route::put('/admin/locations/{location}', [AdminController::class, 'location']);
