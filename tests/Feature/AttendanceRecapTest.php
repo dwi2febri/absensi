@@ -14,6 +14,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Inertia\Testing\AssertableInertia as Assert;
+use PhpOffice\PhpSpreadsheet\IOFactory;
 use Tests\TestCase;
 
 class AttendanceRecapTest extends TestCase
@@ -45,9 +46,18 @@ class AttendanceRecapTest extends TestCase
         $this->travelTo(CarbonImmutable::parse('2026-12-02 12:00:00', 'Asia/Jakarta'));
         $this->withoutVite();
         $this->actingAs($admin)->get('/admin/attendance?view=recap&status=alpha&from=2026-11-30&to=2026-12-03&branch_id=-'.$office->id)
-            ->assertOk()->assertInertia(fn (Assert $page) => $page->where('data.rows', null)->where('data.summary', [
-                'absent' => 1, 'late_clock_in' => 1, 'early_clock_out' => 1, 'no_clock_in' => 1, 'no_clock_out' => 1, 'sakit' => 1, 'cuti' => 2,
-            ]));
+            ->assertOk()->assertInertia(fn (Assert $page) => $page->where('data.rows.total', 5)->has('data.rows.data', 5)
+            ->where('data.rows.data', function ($rows) use ($staff): bool {
+                $employees = collect($rows)->keyBy('employee_id');
+                $this->assertSame(1, $employees[$staff[0]->id]['absent']);
+                $this->assertSame(1, $employees[$staff[1]->id]['late_clock_in']);
+                $this->assertSame(1, $employees[$staff[1]->id]['early_clock_out']);
+                $this->assertSame(1, $employees[$staff[2]->id]['no_clock_out']);
+                $this->assertSame(1, $employees[$staff[3]->id]['sakit']);
+                $this->assertSame(2, $employees[$staff[4]->id]['cuti']);
+
+                return true;
+            }));
         $scoped = User::factory()->create(['role' => 'admin_sdm', 'all_offices' => false]);
         $summary = app(ReportService::class)->attendanceSummary($scoped, ['from' => '2026-11-30', 'to' => '2026-12-03']);
         $this->assertSame(0, array_sum($summary));
@@ -66,5 +76,48 @@ class AttendanceRecapTest extends TestCase
         $this->travelTo(CarbonImmutable::parse('2026-12-01 00:00:00', 'Asia/Jakarta'));
         $this->assertSame(25, $reports->attendanceSummary($admin, $filters)['absent']);
         $this->assertSame(25, $reports->attendanceSummary($admin, $filters)['no_clock_in']);
+    }
+
+    public function test_recap_exports_all_filtered_employees_in_excel_and_pdf(): void
+    {
+        $this->withoutVite();
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $office = Office::factory()->create();
+        Employee::factory()->count(50)->create(['office_id' => $office->id]);
+        $recorded = Employee::factory()->create(['name' => 'AAA Pegawai Uji', 'office_id' => $office->id]);
+        AttendanceSession::create([
+            'employee_id' => $recorded->id, 'work_date' => today('Asia/Jakarta')->toDateString(), 'status' => 'terlambat',
+            'check_in_at' => now(), 'check_out_at' => now()->addHour(), 'late_minutes' => 70, 'early_minutes' => 15,
+            'employee_snapshot' => ['office_id' => $office->id, 'name' => $recorded->name, 'nip' => $recorded->nip, 'office_name' => $office->name], 'schedule_snapshot' => [],
+        ]);
+        $excluded = Employee::factory()->create();
+        $filters = ['view' => 'recap', 'from' => today('Asia/Jakarta')->toDateString(), 'to' => today('Asia/Jakarta')->toDateString(), 'office_id' => $office->id];
+        $this->actingAs($admin)->get('/admin/attendance?'.http_build_query($filters))
+            ->assertOk()->assertInertia(fn (Assert $page) => $page->where('data.rows.total', 51)->has('data.rows.data', 50));
+        $this->get('/admin/attendance?'.http_build_query([...$filters, 'page' => 2]))
+            ->assertOk()->assertInertia(fn (Assert $page) => $page->where('data.rows.total', 51)->has('data.rows.data', 1));
+        $excel = $this->get('/reports/export?'.http_build_query([...$filters, 'format' => 'xlsx']))->assertOk()->assertDownload('rekap-kehadiran.xlsx');
+        $path = $excel->baseResponse->getFile()->getPathname();
+        try {
+            $book = IOFactory::load($path);
+            $sheet = $book->getActiveSheet();
+            $this->assertSame(52, $sheet->getHighestRow());
+            $this->assertSame(['NIP', 'Pegawai', 'Kantor', 'Absent', 'Late Clock In', 'Early Clock Out', 'No Clock In', 'No Clock Out', 'Sakit', 'Cuti'], $sheet->rangeToArray('A1:J1')[0]);
+            $this->assertSame($recorded->nip, $sheet->getCell('A2')->getValue());
+            $this->assertSame([0, 1, 1, 0, 0, 0, 0], $sheet->rangeToArray('D2:J2', null, true, false)[0]);
+            $this->assertNotContains($excluded->nip, array_column($sheet->toArray(), 0));
+            $book->disconnectWorksheets();
+        } finally {
+            unlink($path);
+        }
+        $pdf = $this->get('/reports/export?'.http_build_query([...$filters, 'format' => 'pdf']))->assertOk()->assertDownload('rekap-kehadiran.pdf');
+        $path = $pdf->baseResponse->getFile()->getPathname();
+        try {
+            $this->assertStringStartsWith('%PDF-', file_get_contents($path));
+        } finally {
+            unlink($path);
+        }
+        $scoped = User::factory()->create(['role' => 'admin_sdm', 'all_offices' => false]);
+        $this->assertCount(0, app(ReportService::class)->attendanceRecap($scoped, $filters));
     }
 }
