@@ -8,6 +8,7 @@ use App\Models\User;
 use App\Services\Access;
 use App\Services\ApiError;
 use App\Services\ApplicationSettings;
+use App\Services\EmployeeSso;
 use App\Services\FaceEnrollmentService;
 use App\Services\MobileProfile;
 use Illuminate\Http\RedirectResponse;
@@ -24,7 +25,7 @@ class AuthController extends Controller
         return Inertia::render('Login');
     }
 
-    public function login(Request $r, MobileProfile $profiles, FaceEnrollmentService $faces, ApplicationSettings $settings): array|RedirectResponse
+    public function login(Request $r, MobileProfile $profiles, FaceEnrollmentService $faces, ApplicationSettings $settings, EmployeeSso $sso): array|RedirectResponse
     {
         $mobile = $r->is('api/*');
         $data = $r->validate($mobile ? [
@@ -34,7 +35,15 @@ class AuthController extends Controller
             'device.name' => 'required_with:device|string|max:100',
             'device.platform' => 'required_with:device|in:ios,android,web',
         ] : ['username' => 'required_without:email|string|max:255', 'email' => 'nullable|email', 'password' => 'required|string|max:128']);
-        if ($mobile && ! empty($data['login']) && ! filter_var($data['login'], FILTER_VALIDATE_EMAIL)) {
+        $useSso = $mobile && $sso->enabled();
+        if ($useSso) {
+            $employee = Employee::where('simpeg_id', trim($data['login'] ?? ''))->first();
+            $user = $employee?->user_id ? User::find($employee->user_id) : null;
+            if (! $employee?->active || ! $user?->active || $user->role !== 'pegawai') {
+                ApiError::fail('INVALID_CREDENTIALS', 'ID pegawai atau kata sandi SSO tidak sesuai.', 401);
+            }
+            $sso->verify($employee->simpeg_id, $data['password']);
+        } elseif ($mobile && ! empty($data['login']) && ! filter_var($data['login'], FILTER_VALIDATE_EMAIL)) {
             $employee = Employee::where('nip', trim($data['login']))->first();
             $user = $employee?->user_id ? User::find($employee->user_id) : null;
         } elseif (! $mobile) {
@@ -43,7 +52,7 @@ class AuthController extends Controller
         } else {
             $user = User::where('email', trim($data['email'] ?? $data['login'] ?? ''))->first();
         }
-        if (! $user || ! Hash::check($data['password'], $user->password) || ! $user->active) {
+        if (! $user || ! $user->active || (! $useSso && ! Hash::check($data['password'], $user->password))) {
             if ($r->is('api/*')) {
                 ApiError::fail('INVALID_CREDENTIALS', 'ID pegawai atau kata sandi tidak sesuai.', 401);
             }
@@ -65,7 +74,7 @@ class AuthController extends Controller
                 'token' => $token->plainTextToken,
                 'token_type' => 'Bearer', 'expires_at' => $expires->toIso8601String(), 'user' => $user->only('id', 'name', 'email'),
                 'onboarding' => $profile['onboarding'] ?? $faces->status($employee),
-                'initial_password' => (bool) $user->initial_password,
+                'initial_password' => ! $useSso && (bool) $user->initial_password,
                 ...($profile !== null ? ['profile' => $profile] : []),
             ];
         }

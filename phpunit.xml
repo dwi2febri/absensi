@@ -20,6 +20,7 @@
     <php>
         <env name="APP_ENV" value="testing"/>
         <env name="SIMPEG_DRIVER" value="http" force="true"/>
+        <env name="EMPLOYEE_SSO_ENABLED" value="false" force="true"/>
         <env name="FACE_PHOTO_PYTHON" value="" force="true"/>
         <env name="APP_MAINTENANCE_DRIVER" value="file"/>
         <env name="BCRYPT_ROUNDS" value="4"/>

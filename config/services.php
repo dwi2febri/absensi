@@ -35,4 +35,12 @@ return [
         ],
     ],
 
+    'employee_sso' => [
+        'enabled' => env('EMPLOYEE_SSO_ENABLED', false),
+        'url' => env('EMPLOYEE_SSO_URL', 'https://devsso.bkkjateng.co.id'),
+        'app' => env('EMPLOYEE_SSO_APP', 'ruang_hadir'),
+        'token' => env('EMPLOYEE_SSO_APP_TOKEN'),
+        'ca_bundle' => env('EMPLOYEE_SSO_CA_BUNDLE'),
+    ],
+
 ];

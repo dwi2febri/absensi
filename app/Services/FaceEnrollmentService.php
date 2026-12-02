@@ -17,7 +17,7 @@ use Illuminate\Support\Str;
 
 class FaceEnrollmentService
 {
-    public function __construct(private FacePhotoMatcher $photoMatcher) {}
+    public function __construct(private FacePhotoMatcher $photoMatcher, private EmployeeSso $sso) {}
 
     public function available(): bool
     {
@@ -74,10 +74,16 @@ class FaceEnrollmentService
     /** @param array{device_id: string, challenge_id: string, current_password?: string} $data */
     public function registerPhoto(User $actor, Employee $employee, int $tokenId, array $data, UploadedFile $photo): array
     {
+        $currentPassword = $data['current_password'] ?? null;
+        $useSso = $currentPassword !== null && $this->sso->enabled();
+        if ($useSso) {
+            $this->sso->verify($employee->simpeg_id, $currentPassword);
+        }
+
         $storedPath = null;
         $previousPath = null;
         try {
-            $result = DB::transaction(function () use ($actor, $employee, $tokenId, $data, $photo, &$storedPath, &$previousPath): array {
+            $result = DB::transaction(function () use ($actor, $employee, $tokenId, $data, $photo, $currentPassword, $useSso, &$storedPath, &$previousPath): array {
                 Employee::whereKey($employee->id)->lockForUpdate()->firstOrFail();
                 $challenge = DB::table('face_enrollment_challenges')->where('id', $data['challenge_id'])->lockForUpdate()->first();
                 if (! $challenge || $challenge->employee_id !== $employee->id || $challenge->token_id !== $tokenId || $challenge->device_id !== $data['device_id']) {
@@ -91,7 +97,6 @@ class FaceEnrollmentService
                     ApiError::fail('DEVICE_NOT_ALLOWED', 'Pendaftaran wajah dilakukan dari aplikasi Android atau iOS pada perangkat aktif.', 403);
                 }
                 $previousPath = DB::table('face_registration_photos')->where('employee_id', $employee->id)->value('encrypted_path');
-                $currentPassword = $data['current_password'] ?? null;
                 if (DB::table('face_enrollments')->where('employee_id', $employee->id)->exists() || ($previousPath !== null && $currentPassword === null)) {
                     ApiError::fail('FACE_ALREADY_REGISTERED', 'Foto wajah Anda sudah didaftarkan melalui aplikasi.', 409);
                 }
@@ -99,10 +104,10 @@ class FaceEnrollmentService
                     if ($previousPath === null) {
                         ApiError::fail('FACE_PHOTO_NOT_REGISTERED', 'Daftarkan foto wajah terlebih dahulu.', 409);
                     }
-                    if ($actor->initial_password) {
+                    if (! $useSso && $actor->initial_password) {
                         ApiError::fail('INITIAL_PASSWORD_CHANGE_REQUIRED', 'Ubah kata sandi awal dari Profil sebelum mendaftarkan ulang wajah.', 403);
                     }
-                    if (! Hash::check($currentPassword, $actor->password)) {
+                    if (! $useSso && ! Hash::check($currentPassword, $actor->password)) {
                         ApiError::fail('CURRENT_PASSWORD_INVALID', 'Kata sandi saat ini tidak sesuai.', 422);
                     }
                 }

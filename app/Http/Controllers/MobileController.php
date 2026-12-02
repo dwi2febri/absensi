@@ -17,6 +17,7 @@ use App\Services\AttendancePhotoStore;
 use App\Services\AttendanceService;
 use App\Services\EmployeeLocationService;
 use App\Services\EmployeePhotos;
+use App\Services\EmployeeSso;
 use App\Services\FaceEnrollmentService;
 use App\Services\Idempotency;
 use App\Services\MobileProfile;
@@ -102,8 +103,11 @@ class MobileController extends Controller
         return $photos->response($employee);
     }
 
-    public function password(Request $r): Response
+    public function password(Request $r, EmployeeSso $sso): Response
     {
+        if ($sso->enabled()) {
+            ApiError::fail('PASSWORD_MANAGED_BY_SSO', 'Ubah kata sandi melalui layanan SSO BKK Jateng.', 403);
+        }
         $data = $r->validate(['current_password' => 'required|string', 'password' => 'required|string|min:12|max:128|confirmed']);
         abort_unless(Hash::check($data['current_password'], $r->user()->password), 422, 'Kata sandi saat ini tidak sesuai.');
         $r->user()->forceFill(['password' => $data['password'], 'initial_password' => false])->save();

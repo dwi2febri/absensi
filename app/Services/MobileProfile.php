@@ -12,6 +12,7 @@ class MobileProfile
         private EmployeePhotos $photos,
         private RequestService $requests,
         private FaceEnrollmentService $faces,
+        private EmployeeSso $sso,
     ) {}
 
     public function forEmployee(Employee $employee, User $user): array
@@ -22,7 +23,8 @@ class MobileProfile
             'data' => [...$employee->toArray(), 'photo_path' => $version === null ? null : "me/photo/{$employee->id}?v={$version}"],
             'office' => DB::table('offices')->find($employee->office_id),
             'approver' => $this->requests->approver($employee)?->only(['id', 'name']),
-            'initial_password' => (bool) $user->initial_password,
+            'password_managed_by_sso' => $this->sso->enabled(),
+            'initial_password' => ! $this->sso->enabled() && (bool) $user->initial_password,
             'onboarding' => $this->faces->status($employee),
             'server_time' => now()->toIso8601String(),
         ];
