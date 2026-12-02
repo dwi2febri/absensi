@@ -4,7 +4,7 @@ import GoogleLocationMap from './google-location-map';
 import { dateTime } from './components';
 
 type Event = {id: number; action: string; server_time: string; latitude: string | number; longitude: string | number; accuracy_m: number; distance_m: number; effective: boolean; photo_url: string | null; similarity_percent: number | null; location: {name?: string; radius_m?: number}};
-type Detail = {employee: {name: string; nip: string; office_name: string}; work_date: string; events: Event[]; mapConfig: {apiKey: string; mapId: string}};
+type Detail = {employee: {name: string; nip: string; office_name: string}; work_date: string; clocks: Record<string, {time: string | null; source: string | null}>; events: Event[]; mapConfig: {apiKey: string; mapId: string}};
 
 function Evidence({event, mapConfig}: {event: Event; mapConfig: Detail['mapConfig']}) {
     const [photoFailed, setPhotoFailed] = useState(false);
@@ -57,7 +57,7 @@ export default function AttendanceDetailDialog({id, onClose}: {id: number; onClo
             {error && <div className="error" role="alert">{error}<button className="text-button" onClick={() => setReload(value => value + 1)}><RefreshCw size={16}/>Coba lagi</button></div>}
             {data && <><div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2">{['check-in', 'check-out'].map(action => {
                 const event = data.events.find(item => item.action === action && item.effective);
-                return event ? <Evidence key={event.id} event={event} mapConfig={data.mapConfig}/> : <section key={action} className="panel p-5"><h3>{action === 'check-in' ? 'Clock In' : 'Clock Out'}</h3><p className="muted">Belum ada bukti transaksi yang tercatat.</p></section>;
+                return event ? <Evidence key={event.id} event={event} mapConfig={data.mapConfig}/> : <section key={action} className="panel p-5"><h3>{action === 'check-in' ? 'Clock In' : 'Clock Out'}</h3>{data.clocks?.[action]?.time ? <><p className="mt-2 font-semibold">{dateTime(data.clocks[action].time!)} WIB</p><span className="badge neutral mt-2">{data.clocks[action].source==='request'?'Pengajuan disetujui':data.clocks[action].source==='admin'?'Koreksi admin':'Jam sudah tercatat'}</span><p className="muted mt-3">Tidak ada foto, koordinat kamera, atau skor wajah untuk jam ini. Bukti kamera hanya tersedia jika absensi dilakukan melalui kamera.</p></> : <p className="muted">Belum ada jam kehadiran yang tercatat.</p>}</section>;
             })}</div>{additional.length > 0 && <details className="mt-5"><summary className="cursor-pointer font-semibold">Transaksi tambahan ({additional.length})</summary><div className="mt-4 grid grid-cols-1 items-start gap-5 lg:grid-cols-2">{additional.map(event => <Evidence key={event.id} event={event} mapConfig={data.mapConfig}/>)}</div></details>}</>}
         </div>
         <footer className="face-dialog-footer"><button className="secondary" onClick={onClose}>Tutup</button></footer>

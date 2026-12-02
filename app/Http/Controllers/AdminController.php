@@ -155,9 +155,14 @@ class AdminController extends Controller
         $events = AttendanceEvent::where('attendance_session_id', $attendance->id)->orderBy('id')->get();
         $photoIds = DB::table('attendance_event_photos')->whereIn('attendance_event_id', $events->modelKeys())->pluck('attendance_event_id')->flip();
         $effectiveIds = collect(['check-in', 'check-out'])->map(fn ($action) => $attendance->effectiveEvent($events, $action)?->id)->filter();
+        $audits = AuditLog::where('action', 'attendance.correct')->where('subject', (string) $attendance->id)->orderByDesc('id')->get(['changes']);
 
         return response()->json(['data' => [
             'employee' => $attendance->employee_snapshot, 'work_date' => $attendance->work_date,
+            'clocks' => collect(['check-in' => 'check_in_at', 'check-out' => 'check_out_at'])->map(fn ($column, $action) => [
+                'time' => $attendance->{$column},
+                'source' => $attendance->clockSource($audits, $action, $attendance->effectiveEvent($events, $action)),
+            ]),
             'events' => $events->map(fn ($event) => [
                 'id' => $event->id, 'action' => $event->action, 'server_time' => $event->server_time,
                 'latitude' => $event->latitude, 'longitude' => $event->longitude,

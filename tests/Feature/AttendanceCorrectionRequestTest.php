@@ -103,6 +103,12 @@ class AttendanceCorrectionRequestTest extends TestCase
         $this->assertSame('16:45', $session->check_out_at->setTimezone('Asia/Jakarta')->format('H:i'));
         $this->assertSame(0, $session->late_minutes);
         $this->assertSame(15, $session->early_minutes);
+        $this->get('/admin/attendance?from=2026-12-01&to=2026-12-01')->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->where('data.rows.data.0.check_out_source', 'request')
+                ->where('data.rows.data.0.check_out_similarity_percent', null)->where('data.rows.data.0.check_in_source', null));
+        $this->getJson('/admin/attendance/'.$session->id.'/detail')->assertOk()
+            ->assertJsonPath('data.clocks.check-out.source', 'request')
+            ->assertJsonPath('data.clocks.check-in.time', null)->assertJsonCount(0, 'data.events');
     }
 
     public function test_clock_in_only_creates_an_entry_without_an_exit_and_cannot_be_submitted_again(): void

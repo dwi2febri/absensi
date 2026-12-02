@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\AttendanceEvent;
 use App\Models\AttendanceSession;
+use App\Models\AuditLog;
 use App\Models\Employee;
 use App\Models\EmployeeRequest;
 use App\Models\Office;
@@ -93,11 +94,14 @@ class ReportService
         $events = AttendanceEvent::whereIn('attendance_session_id', $rows->pluck('id')->filter())
             ->whereIn('action', ['check-in', 'check-out'])->orderBy('id')
             ->get(['attendance_session_id', 'action', 'server_time', 'face_result'])->groupBy('attendance_session_id');
+        $audits = AuditLog::where('action', 'attendance.correct')->whereIn('subject', $rows->pluck('id')->filter()->map(fn ($id) => (string) $id))
+            ->orderByDesc('id')->get(['subject', 'changes'])->groupBy('subject');
         foreach ($rows as $row) {
             foreach (['check-in' => 'check_in', 'check-out' => 'check_out'] as $action => $attribute) {
                 $event = $row->effectiveEvent($events->get($row->id, collect()), $action);
                 $score = $event?->face_result['similarity_percent'] ?? null;
                 $row->{$attribute.'_similarity_percent'} = is_numeric($score) && $score >= 0 && $score <= 100 ? (float) $score : null;
+                $row->{$attribute.'_source'} = $row->clockSource($audits->get((string) $row->id, collect()), $action, $event);
             }
         }
 

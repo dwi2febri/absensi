@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
 
 class AttendanceSession extends Record
@@ -25,5 +26,29 @@ class AttendanceSession extends Record
         $matches = fn (AttendanceEvent $event): bool => $event->action === $action && $event->server_time->equalTo($time);
 
         return $isEntry ? $events->first($matches) : $events->last($matches);
+    }
+
+    /** @param Collection<int, AuditLog> $audits Corrections ordered newest first. */
+    public function clockSource(Collection $audits, string $action, ?AttendanceEvent $event): ?string
+    {
+        $column = $action === 'check-in' ? 'check_in_at' : 'check_out_at';
+        $time = $this->{$column};
+        if ($time === null) {
+            return null;
+        }
+        if ($event !== null) {
+            return 'camera';
+        }
+        foreach ($audits as $audit) {
+            $changes = $audit->getAttribute('changes');
+            $after = $changes['after'][$column] ?? null;
+            $before = $changes['before'][$column] ?? null;
+            if ($after && CarbonImmutable::parse($after)->equalTo($time)
+                && (! $before || ! CarbonImmutable::parse($before)->equalTo($time))) {
+                return isset($changes['request_id']) ? 'request' : 'admin';
+            }
+        }
+
+        return 'recorded';
     }
 }

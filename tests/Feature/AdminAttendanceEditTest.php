@@ -57,6 +57,9 @@ class AdminAttendanceEditTest extends TestCase
         $this->assertSame('hadir', $changes['before']['status']);
         $this->assertSame('terlambat', $changes['after']['status']);
         $this->assertDatabaseCount('attendance_events', 0);
+        $this->getJson('/admin/attendance/'.$session->id.'/detail')->assertOk()
+            ->assertJsonPath('data.clocks.check-in.source', 'admin')
+            ->assertJsonPath('data.clocks.check-out.source', 'admin');
     }
 
     public function test_admin_can_keep_a_single_clock_time(): void
