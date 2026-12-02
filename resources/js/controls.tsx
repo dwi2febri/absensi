@@ -137,7 +137,7 @@ export function SelectControl({ value, onChange, options, label, placeholder = '
         </button>
         {invalid && <span className="control-field-error">Pilih {label.toLocaleLowerCase('id-ID')}.</span>}
         {open && <ControlPopover anchor={anchor} className="select-popover">
-            {searchable && <div className="control-search"><Search size={16}/><input data-control-autofocus type="text" value={query} onChange={event => setQuery(event.target.value)}
+            {searchable && <div className="control-search"><Search size={16}/><input className="search-input" data-control-autofocus type="text" value={query} onChange={event => setQuery(event.target.value)}
                 placeholder={`Cari ${label.toLocaleLowerCase('id-ID')}…`} aria-label={`Cari ${label}`} role="searchbox" aria-controls={id}
                 aria-activedescendant={filtered[active] ? `${id}-${active}` : undefined} onKeyDown={navigate}/></div>}
             <div id={id} role="listbox" aria-label={label} aria-multiselectable={multiple || undefined} className="control-options"

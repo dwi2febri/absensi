@@ -32,7 +32,7 @@ html .tabs button.active{border-color:var(--teal)}
 html .square-icon,html .face-dialog-heading>span,html .leave-heading-icon,html .time-options>button[aria-pressed=true]{background:var(--soft);color:var(--teal)}
 html .page-link.active,html .control-check.checked,html .calendar-days .is-chosen,html .calendar-days .is-chosen:hover:not(:disabled),html .time-picker-footer>button+button{background:var(--app-fill,var(--teal));color:var(--app-on-fill,#fff);border-color:var(--teal)}
 html .app-shell input[type=checkbox],html .app-shell input[type=radio]{accent-color:var(--teal)}
-html .control-trigger:focus-visible,html .control-trigger[aria-expanded=true],html .app-shell input:not(.control-validation):focus,html .app-shell textarea:focus,html .number-control:focus-within{border-color:var(--teal);box-shadow:0 0 0 3px var(--soft)}
+html .control-trigger:focus-visible,html .control-trigger[aria-expanded=true],html .app-shell input:not(.control-validation):not(.search-input):focus,html .app-shell textarea:focus,html .number-control:focus-within{border-color:var(--teal);box-shadow:0 0 0 3px var(--soft)}
 html .calendar-days .is-today,html .calendar-period-grid .is-current-period{color:var(--teal);border-color:var(--teal)}
 html .calendar-period-grid .is-current-period{background:var(--soft)}
 

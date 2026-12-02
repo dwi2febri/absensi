@@ -294,13 +294,13 @@ label > .custom-control { margin-top: 7px; }
 @media (max-width: 760px) { .office-directory .office-toolbar { flex-wrap: wrap; } .coordinate-filter { flex: 1 1 200px; } .coordinate-summary { font-size: .7rem; gap: 10px; } }
 
 /* Form controls share one rhythm across admin pages and dialogs. */
-.app-shell input:not([type=checkbox]):not([type=radio]):not([type=file]):not(.control-validation),
+.app-shell input:not([type=checkbox]):not([type=radio]):not([type=file]):not(.control-validation):not(.search-input),
 .app-shell textarea { border-color: #d1dce5; border-radius: 8px; background: #fff; color: #263c50; font-size: .85rem; transition: border-color .15s, box-shadow .15s, background-color .15s; }
-.app-shell input:not([type=checkbox]):not([type=radio]):not([type=file]):not(.control-validation) { min-height: 44px; }
+.app-shell input:not([type=checkbox]):not([type=radio]):not([type=file]):not(.control-validation):not(.search-input) { min-height: 44px; }
 .app-shell textarea { padding: 12px 13px; line-height: 1.7; }
-.app-shell input:not(.control-validation):hover:not(:disabled), .app-shell textarea:hover:not(:disabled) { border-color: #a9bdcb; }
-.app-shell input:not(.control-validation):focus, .app-shell textarea:focus { border-color: #087d81; box-shadow: 0 0 0 3px #087d8110; outline: 0; }
-.app-shell input:disabled:not(.control-validation), .app-shell textarea:disabled { background: #f5f7f9; color: #8b9aa7; }
+.app-shell input:not(.control-validation):not(.search-input):hover:not(:disabled), .app-shell textarea:hover:not(:disabled) { border-color: #a9bdcb; }
+.app-shell input:not(.control-validation):not(.search-input):focus, .app-shell textarea:focus { border-color: #087d81; box-shadow: 0 0 0 3px #087d8110; outline: 0; }
+.app-shell input:disabled:not(.control-validation):not(.search-input), .app-shell textarea:disabled { background: #f5f7f9; color: #8b9aa7; }
 .app-shell input::placeholder, .app-shell textarea::placeholder { color: #91a0ad; }
 .app-shell input[type=checkbox], .app-shell input[type=radio] { accent-color: #087d81; cursor: pointer; }
 .app-shell input[type=checkbox]:focus-visible, .app-shell input[type=radio]:focus-visible { outline: 2px solid #58a9ac; outline-offset: 3px; box-shadow: none; }
@@ -488,4 +488,35 @@ label > .custom-control { margin-top: 7px; }
     .attendance-filter-recap > .filter-group { grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(190px, 1.35fr); }
     .attendance-filter-bar .filter-field, .attendance-filter-bar .filter-field.date-filter { width: auto; min-width: 0; }
     .attendance-filter-bar > .primary { flex: 0 0 auto; white-space: nowrap; }
+}
+
+/* Composite searches use one surface and one focus ring on the wrapper. */
+html .app-shell input.search-input,
+html .control-search input.search-input {
+    flex: 1;
+    min-width: 0;
+    min-height: 30px;
+    width: 100%;
+    height: auto;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    outline: none;
+}
+html .app-shell input.search-input:focus,
+html .app-shell input.search-input:focus-visible,
+html .control-search input.search-input:focus,
+html .control-search input.search-input:focus-visible {
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    outline: none;
+}
+html .app-shell :is(.global-search, .local-search, .employee-search-input, .bulk-search, .attendance-search-control):focus-within {
+    border-color: var(--teal);
+    box-shadow: 0 0 0 3px var(--soft);
 }

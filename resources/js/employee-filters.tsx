@@ -30,7 +30,7 @@ export default function EmployeeFilters({ filters, offices, branches, options, l
     }}>
         <div className="employee-filter-grid">
             <label className="employee-search-field">Pencarian SIMPEG
-                <span className="employee-search-input"><Search size={17}/><input type="search" value={form.data.q} onChange={event => form.setData('q', event.target.value)} placeholder="ID pegawai, nama, kantor, unit kerja, jabatan…" maxLength={100}/></span>
+                <span className="employee-search-input"><Search size={17}/><input className="search-input" type="search" value={form.data.q} onChange={event => form.setData('q', event.target.value)} placeholder="ID pegawai, nama, kantor, unit kerja, jabatan…" maxLength={100}/></span>
             </label>
             <label>Kode / cabang<SelectControl label="Kode atau cabang" value={form.data.branch_id} options={[{value:'',label:'Semua cabang'},...branches.map(branch=>({value:branch.id,label:`${branch.code} · ${branch.name}`}))]}
                 onChange={value=>form.setData({...form.data,branch_id:value,office_id:''})}/></label>
