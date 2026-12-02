@@ -43,6 +43,11 @@ class ReportService
         if (! empty($filters['status'])) {
             $query->where('status', $filters['status']);
         }
+        if (trim($filters['q'] ?? '') !== '') {
+            $search = '%'.trim($filters['q']).'%';
+            $query->where(fn (Builder $matches) => $matches->where('employee_snapshot->name', 'like', $search)
+                ->orWhereIn('employee_id', Employee::where('name', 'like', $search)->select('id')));
+        }
         if (! empty($filters['employee_id'])) {
             $query->where('employee_id', $filters['employee_id']);
         }
@@ -143,6 +148,7 @@ class ReportService
         };
         $staff = Employee::query()->join('offices', 'offices.id', '=', 'employees.office_id')
             ->whereIn('employees.office_id', $officeIds)->where('employees.active', true)
+            ->when(trim($filters['q'] ?? ''), fn ($query, $search) => $query->where('employees.name', 'like', '%'.$search.'%'))
             ->when($filters['employee_id'] ?? null, fn ($query, $id) => $query->where('employees.id', $id))
             ->get(['employees.id', 'employees.name', 'employees.nip', 'offices.name as office_name']);
         foreach ($staff as $employee) {
@@ -175,7 +181,9 @@ class ReportService
             foreach ($this->calendar->workingDates($filters['from'], $to) as $date => $weekly) {
                 $approved = EmployeeRequest::query()->join('employees', 'employees.id', '=', 'employee_requests.employee_id')
                     ->join('offices', 'offices.id', '=', 'employee_requests.office_id')
-                    ->whereIn('employee_requests.office_id', $officeIds)->where('employee_requests.status', 'approved')->whereIn('employee_requests.type', ['sakit', 'cuti'])
+                    ->whereIn('employee_requests.office_id', $officeIds)
+                    ->when(trim($filters['q'] ?? ''), fn ($query, $search) => $query->where('employees.name', 'like', '%'.$search.'%'))
+                    ->where('employee_requests.status', 'approved')->whereIn('employee_requests.type', ['sakit', 'cuti'])
                     ->where('start_date', '<=', $date)->where('end_date', '>=', $date)
                     ->when($filters['employee_id'] ?? null, fn ($query, $id) => $query->where('employee_requests.employee_id', $id))
                     ->when($weekly === null, fn ($query) => $query->whereExists(DB::table('work_schedules')
@@ -234,14 +242,14 @@ class ReportService
         foreach ($dates as $date) {
             $rows = $sessionRows->clone()->where('work_date', $date);
             if (array_key_exists($date, $alphaDates)) {
-                $rows->unionAll($this->alphaRows($date, $alphaDates[$date], $officeIds, $filters['employee_id'] ?? null));
+                $rows->unionAll($this->alphaRows($date, $alphaDates[$date], $officeIds, $filters['employee_id'] ?? null, $filters['q'] ?? null));
             }
 
             yield DB::query()->fromSub($rows, 'attendance_rows')->orderBy('id', $direction)->orderBy('employee_id');
         }
     }
 
-    private function alphaRows(string $date, bool $weekly, array $officeIds, ?int $employeeId): Query
+    private function alphaRows(string $date, bool $weekly, array $officeIds, ?int $employeeId, ?string $search = null): Query
     {
         $placement = DB::table('employee_assignments')->select('office_id')->whereColumn('employee_id', 'employees.id')
             ->where('valid_from', '<=', $date)->where(fn ($query) => $query->whereNull('valid_until')->orWhere('valid_until', '>=', $date))
@@ -250,6 +258,7 @@ class ReportService
         $staff = Employee::query()->select('employees.id', 'name', 'nip', 'office_id')->selectSub($placement, 'historical_office_id')
             ->where('active', true)->where(fn ($query) => $query->whereNull('created_at')->orWhere('created_at', '<', $dayEnd))
             ->when($employeeId, fn ($query) => $query->whereKey($employeeId))
+            ->when(trim($search ?? ''), fn ($query, $name) => $query->where('employees.name', 'like', '%'.$name.'%'))
             ->when(! $weekly, fn ($query) => $query->whereExists(
                 DB::table('work_schedules')->whereColumn('employee_id', 'employees.id')->where('work_date', $date)
             ))
