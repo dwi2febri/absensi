@@ -1,14 +1,18 @@
 import React, { useState } from 'react';
 import { SelectControl } from './controls';
 import { useForm } from '@inertiajs/react';
-import { Clock3, Palette, Save, PanelLeft, RotateCcw, LayoutDashboard } from 'lucide-react';
+import { Clock3, Palette, Save, PanelLeft, RotateCcw, LayoutDashboard, Headset, Plus, Trash2 } from 'lucide-react';
 import { colorFill, defaultAppearance, foreground, type Appearance } from './application-theme';
 
-type Settings = Appearance & {token_days: number};
+type SupportContact = {name: string; phone: string};
+type Settings = Appearance & {token_days: number; support_contacts: SupportContact[]};
 export default function ApplicationSettingsForm({settings, canEdit}: {settings: Settings; canEdit: boolean}) {
-    const form = useForm<Settings>({...defaultAppearance, ...settings});
+    const form = useForm<Settings>({...defaultAppearance, ...settings, support_contacts: settings.support_contacts ?? []});
     const [resetNotice, setResetNotice] = useState(false);
     const errors = form.errors as Record<string, string>;
+    function updateContact(index: number, field: keyof SupportContact, value: string) {
+        form.setData('support_contacts', form.data.support_contacts.map((contact, item) => item === index ? {...contact, [field]: value} : contact));
+    }
     function palette(field: keyof Appearance, title: string, description: string, Icon: typeof Palette) {
         const colors = form.data[field];
         const setColors = (colors: string[]) => {setResetNotice(false); form.setData(field, colors);};
@@ -22,6 +26,21 @@ export default function ApplicationSettingsForm({settings, canEdit}: {settings: 
     return <form className="application-settings" onSubmit={event => {event.preventDefault(); form.put('/admin/settings/application', {preserveScroll: true, onSuccess: () => setResetNotice(false)});}}>
         <section className="panel"><div className="panel-heading"><div><h2><Clock3 size={20}/>Sesi login aplikasi</h2><p>Masa berlaku login Android dan iOS</p></div></div><div className="settings-content session-setting"><label className="settings-label">Masa berlaku (hari)<input type="number" min={1} max={3650} required disabled={!canEdit} value={form.data.token_days} onChange={event => form.setData('token_days', event.target.valueAsNumber || 0)}/>{errors.token_days && <small className="error">{errors.token_days}</small>}</label><p>Dihitung sejak pegawai login. Perubahan berlaku untuk sesi aktif dan login berikutnya. Setelah masa berlaku berakhir, pegawai masuk kembali dengan akun mereka.</p></div></section>
         <div className="appearance-grid">{palette('theme_colors', 'Tema aplikasi web', 'Pilih warna utama dashboard, satu hingga tiga warna.', Palette)}{palette('sidebar_colors', 'Warna sidebar', 'Atur latar menu dan gradasinya secara terpisah.', PanelLeft)}{palette('login_colors', 'Panel kiri halaman login', 'Atur latar panel ilustrasi secara terpisah.', PanelLeft)}</div>
+        <section className="panel">
+            <div className="panel-heading"><div><h2><Headset size={20}/>Call center WhatsApp</h2><p>Kontak ini tampil di menu Bantuan pada halaman masuk dan Profil pegawai.</p></div></div>
+            <div className="settings-content">
+                {form.data.support_contacts.length === 0 && <p>Belum ada kontak yang ditampilkan.</p>}
+                {form.data.support_contacts.map((contact, index) => (
+                    <div className="support-contact-row" key={index}>
+                        <label className="settings-label">Nama layanan<input required maxLength={80} disabled={!canEdit} placeholder="Contoh Admin SDM" value={contact.name} onChange={event => updateContact(index, 'name', event.target.value)}/>{errors[`support_contacts.${index}.name`] && <small className="error">{errors[`support_contacts.${index}.name`]}</small>}</label>
+                        <label className="settings-label">Nomor WhatsApp<input type="tel" required maxLength={30} disabled={!canEdit} placeholder="08… atau +62…" value={contact.phone} onChange={event => updateContact(index, 'phone', event.target.value)}/>{errors[`support_contacts.${index}.phone`] && <small className="error">{errors[`support_contacts.${index}.phone`]}</small>}</label>
+                        <button type="button" className="secondary" disabled={!canEdit || form.processing} onClick={() => {form.clearErrors(); form.setData('support_contacts', form.data.support_contacts.filter((_, item) => item !== index));}}><Trash2 size={16}/>Hapus kontak {index + 1}</button>
+                    </div>
+                ))}
+                {errors.support_contacts && <p className="error">{errors.support_contacts}</p>}
+                {canEdit && <div><button type="button" className="secondary" disabled={form.processing || form.data.support_contacts.length >= 10} onClick={() => form.setData('support_contacts', [...form.data.support_contacts, {name: '', phone: ''}])}><Plus size={16}/>Tambah kontak</button></div>}
+            </div>
+        </section>
         {resetNotice && <p className="settings-reset-note" role="status">Warna dikembalikan ke default. Klik Simpan pengaturan untuk menerapkannya.</p>}
         <div className="settings-save"><button type="button" className="secondary" disabled={!canEdit || form.processing} onClick={()=>{form.setData(current=>({...current, theme_colors:[...defaultAppearance.theme_colors], sidebar_colors:[...defaultAppearance.sidebar_colors], login_colors:[...defaultAppearance.login_colors]})); form.clearErrors(); setResetNotice(true);}}><RotateCcw size={16}/>Reset semua warna</button>{!canEdit && <p>Pengaturan global dikelola administrator dengan akses seluruh kantor.</p>}<button type="submit" className="primary" disabled={!canEdit || form.processing}><Save size={17}/>{form.processing ? 'Menyimpan...' : 'Simpan pengaturan'}</button></div>
     </form>;

@@ -100,4 +100,27 @@ class ApplicationSettingsTest extends TestCase
             ->component('Login')->where('applicationAppearance.theme_colors', ['#087D81'])
             ->missing('applicationAppearance.token_days'));
     }
+
+    public function test_public_support_contacts_reflect_saved_and_removed_whatsapp_numbers(): void
+    {
+        $contactsUrl = '/api/v1/support/contacts';
+        $this->getJson($contactsUrl)->assertOk()->assertExactJson(['data' => []]);
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $settingsUrl = '/admin/settings/application';
+        $contacts = [
+            ['name' => 'Admin SDM', 'phone' => '0812-3456-7890'],
+            ['name' => 'Helpdesk TI', 'phone' => '+62 811 2233 4455'],
+        ];
+        $this->actingAs($admin)->put($settingsUrl, [...ApplicationSettings::DEFAULTS, 'support_contacts' => $contacts])
+            ->assertSessionHasNoErrors();
+        $this->getJson($contactsUrl)->assertExactJson(['data' => [
+            ['name' => 'Admin SDM', 'phone' => '6281234567890'],
+            ['name' => 'Helpdesk TI', 'phone' => '6281122334455'],
+        ]]);
+        $this->put($settingsUrl, [...ApplicationSettings::DEFAULTS, 'support_contacts' => [
+            $contacts[0], ['name' => 'Kontak duplikat', 'phone' => '+6281234567890'],
+        ]])->assertSessionHasErrors('support_contacts.1.phone');
+        $this->put($settingsUrl, ApplicationSettings::DEFAULTS)->assertSessionHasNoErrors();
+        $this->getJson($contactsUrl)->assertExactJson(['data' => []]);
+    }
 }

@@ -13,6 +13,7 @@ use App\Models\EmployeeDevice;
 use App\Models\EmployeeRequest;
 use App\Services\AnnualLeaveService;
 use App\Services\ApiError;
+use App\Services\ApplicationSettings;
 use App\Services\AttendancePhotoStore;
 use App\Services\AttendanceService;
 use App\Services\EmployeeLocationService;
@@ -101,6 +102,27 @@ class MobileController extends Controller
         abort_unless($this->employee($r)->is($employee), 404);
 
         return $photos->response($employee);
+    }
+
+    public function supportContacts(ApplicationSettings $settings): array
+    {
+        return ['data' => $settings->values()['support_contacts']];
+    }
+
+    public function updatePhoto(Request $r, EmployeePhotos $photos, MobileProfile $profiles): array
+    {
+        $employee = $this->employee($r);
+        $r->validate([
+            'employee_id' => 'prohibited',
+            'attachment' => 'required|image|mimes:jpg,jpeg,png|max:5120|dimensions:min_width=64,min_height=64,max_width=4096,max_height=4096',
+        ], [
+            'attachment.max' => 'Ukuran foto maksimal 5 MB.',
+            'attachment.mimes' => 'Pilih foto berformat JPG atau PNG.',
+            'attachment.dimensions' => 'Ukuran sisi foto harus antara 64 dan 4096 piksel.',
+        ]);
+        $photos->updateProfilePhoto($employee, $r->file('attachment'));
+
+        return $profiles->forEmployee($employee, $r->user());
     }
 
     public function password(Request $r, EmployeeSso $sso): Response

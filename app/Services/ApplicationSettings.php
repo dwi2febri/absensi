@@ -14,6 +14,7 @@ class ApplicationSettings
         'theme_colors' => ['#087D81'],
         'login_colors' => ['#DFEDF7', '#E4F2ED', '#F3F3DF'],
         'sidebar_colors' => ['#FFFFFF'],
+        'support_contacts' => [],
     ];
 
     public function values(): array
@@ -37,7 +38,7 @@ class ApplicationSettings
         });
     }
 
-    /** @param array{token_days: int, theme_colors: array<int, string>, login_colors: array<int, string>, sidebar_colors?: array<int, string>} $values */
+    /** @param array{token_days: int, theme_colors: list<string>, login_colors: list<string>, sidebar_colors?: list<string>, support_contacts?: list<array{name: string, phone: string}>} $values */
     public function save(User $actor, array $values): void
     {
         DB::transaction(function () use ($actor, $values): void {

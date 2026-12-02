@@ -7,6 +7,7 @@ use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->group(function () {
     Route::post('auth/login', [AuthController::class, 'login'])->middleware('throttle:5,1');
+    Route::get('support/contacts', [MobileController::class, 'supportContacts'])->middleware('throttle:60,1');
     Route::prefix('auth/password')->middleware('throttle:20,1,sso-recovery:')->group(function () {
         Route::post('forgot', [EmployeePasswordRecoveryController::class, 'send']);
         Route::post('resend', [EmployeePasswordRecoveryController::class, 'resend']);
@@ -20,6 +21,7 @@ Route::prefix('v1')->group(function () {
         Route::post('face/registration-challenges', [MobileController::class, 'registrationChallenge'])->middleware('throttle:5,1,face-photo-challenge:');
         Route::post('face/registration-photos', [MobileController::class, 'registrationPhoto'])->middleware('throttle:5,1,face-photo:');
         Route::get('me/photo/{employee}', [MobileController::class, 'photo']);
+        Route::post('me/photo', [MobileController::class, 'updatePhoto'])->middleware('throttle:5,1,profile-photo:');
         Route::get('me', [MobileController::class, 'me']);
         Route::get('directory/employees', [MobileController::class, 'employeeDirectory']);
         Route::get('directory/filters', [MobileController::class, 'employeeDirectoryFilters']);

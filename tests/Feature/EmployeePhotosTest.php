@@ -88,6 +88,32 @@ class EmployeePhotosTest extends TestCase
         $this->get($photoUrl)->assertOk()->assertHeader('Content-Type', 'image/jpeg');
     }
 
+    public function test_employee_can_replace_their_profile_photo_without_overwriting_the_import(): void
+    {
+        $disk = Storage::fake('local');
+        $employee = Employee::factory()->create();
+        $other = Employee::factory()->create();
+        $imported = UploadedFile::fake()->image('import.jpg', 80, 100)->get();
+        $disk->put(EmployeePhotos::path($employee->id), $imported);
+        $this->postJson('/api/v1/me/photo')->assertUnauthorized();
+        $token = User::findOrFail($employee->user_id)->createToken('Android', ['mobile'])->plainTextToken;
+        $this->withToken($token)->post('/api/v1/me/photo', [
+            'employee_id' => $other->id,
+            'attachment' => UploadedFile::fake()->image('profile.png', 600, 800),
+        ], ['Accept' => 'application/json'])->assertUnprocessable()->assertJsonValidationErrors('employee_id');
+        $photoPath = $this->withToken($token)->post('/api/v1/me/photo', [
+            'attachment' => UploadedFile::fake()->image('profile.png', 600, 800),
+        ], ['Accept' => 'application/json'])->assertOk()->json('data.photo_path');
+
+        $this->assertStringStartsWith('me/photo/'.$employee->id.'?v=', $photoPath);
+        $this->getJson('/api/v1/me')->assertOk()->assertJsonPath('data.photo_path', $photoPath);
+        $photo = $this->get('/api/v1/'.$photoPath)->assertOk()->assertHeader('Content-Type', 'image/jpeg');
+        $size = getimagesizefromstring($photo->streamedContent());
+        $this->assertSame([384, 512], array_slice($size, 0, 2));
+        $this->assertSame($imported, $disk->get(EmployeePhotos::path($employee->id)));
+        $this->get('/api/v1/me/photo/'.$other->id)->assertNotFound();
+    }
+
     public function test_admin_cannot_read_photos_outside_office_scope(): void
     {
         $disk = Storage::fake('local');

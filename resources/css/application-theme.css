@@ -13,6 +13,9 @@ html .login-with-illustration .login-access-icon{color:var(--teal);background:va
 .settings-label input,.settings-label select{width:100%;min-height:44px;border:1px solid var(--border);border-radius:8px;padding:10px 12px;background:white;color:var(--navy)}
 .settings-label input:focus,.settings-label select:focus{outline:2px solid var(--teal);outline-offset:2px}
 .settings-colors{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:14px}
+.support-contact-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:14px;align-items:start;max-width:850px}
+.support-contact-row>button{justify-self:start;margin-top:29px}
+@media(max-width:700px){.support-contact-row{grid-template-columns:1fr}.support-contact-row>button{margin-top:0}}
 .settings-color-input{display:flex;border:1px solid var(--border);border-radius:8px;overflow:hidden;align-items:center;background:#fff}
 .settings-color-input input[type=color]{width:46px;min-width:46px;border:0;padding:6px;cursor:pointer}
 .settings-color-input input:not([type=color]){border:0;padding-left:4px;font-size:13px}

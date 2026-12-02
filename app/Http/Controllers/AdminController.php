@@ -246,6 +246,17 @@ class AdminController extends Controller
     {
         Access::manage($request->user());
         abort_unless(Access::global($request->user()), 403);
+        $contacts = $request->input('support_contacts');
+        if (is_array($contacts)) {
+            foreach ($contacts as &$contact) {
+                if (is_array($contact) && is_string($contact['phone'] ?? null)) {
+                    $number = preg_replace('/[\s()+-]/', '', $contact['phone']);
+                    $contact['phone'] = str_starts_with($number, '0') ? '62'.substr($number, 1) : $number;
+                }
+            }
+            unset($contact);
+            $request->merge(['support_contacts' => $contacts]);
+        }
         $values = $request->validate([
             'token_days' => 'required|integer|between:1,3650',
             'theme_colors' => 'required|array|list|min:1|max:3',
@@ -254,6 +265,14 @@ class AdminController extends Controller
             'login_colors.*' => ['required', 'string', 'regex:/^#[0-9a-fA-F]{6}$/'],
             'sidebar_colors' => 'sometimes|required|array|list|min:1|max:3',
             'sidebar_colors.*' => ['required', 'string', 'regex:/^#[0-9a-fA-F]{6}$/'],
+            'support_contacts' => 'sometimes|array|list|max:10',
+            'support_contacts.*' => 'required|array:name,phone',
+            'support_contacts.*.name' => 'required|string|max:80',
+            'support_contacts.*.phone' => ['required', 'string', 'regex:/^[1-9][0-9]{7,14}$/D', 'distinct'],
+        ], [
+            'support_contacts.*.name.required' => 'Isi nama layanan.',
+            'support_contacts.*.phone.regex' => 'Masukkan nomor WhatsApp yang valid, misalnya 0812… atau +62812…',
+            'support_contacts.*.phone.distinct' => 'Nomor WhatsApp sudah digunakan di daftar ini.',
         ]);
         $values['token_days'] = (int) $values['token_days'];
         $values['theme_colors'] = array_map('strtoupper', $values['theme_colors']);
