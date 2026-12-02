@@ -15,6 +15,13 @@
 /auth.json
 /node_modules
 /public/build
+/public/absen/.last_build_id
+/public/absen/flutter_service_worker.js
+/public/absen/**/*.symbols
+/public/absen/canvaskit/skwasm*
+/public/absen/canvaskit/wimp*
+/public/absen/icons/Icon-512.png
+/public/absen/icons/Icon-maskable-*.png
 /public/fonts-manifest.dev.json
 /public/hot
 /public/storage

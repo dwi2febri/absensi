@@ -34,13 +34,13 @@ class AdminManagementTest extends TestCase
         $this->assertStringNotContainsString('password', $audit->changes);
         $this->get('/admin/users')->assertInertia(fn (Assert $page) => $page->component('Admin')->where('data.rows.total', 2));
         $this->get('/admin/audit-logs')->assertInertia(fn (Assert $page) => $page->component('Admin')->where('data.rows.total', 1)->where('data.rows.data.0.action', 'user.create'));
-        $this->actingAs($monitor)->get('/')->assertOk();
+        $this->actingAs($monitor)->get('/admin')->assertOk();
         $this->get('/admin/users')->assertForbidden();
         $this->post('/admin/users', $payload)->assertForbidden();
         $this->post('/admin/offices', [])->assertForbidden();
         $this->post('/admin/leave-types', [])->assertForbidden();
         $this->actingAs($admin)->patch('/admin/users/'.$monitor->id.'/active')->assertRedirect();
-        $this->actingAs($monitor->fresh())->get('/')->assertForbidden();
+        $this->actingAs($monitor->fresh())->get('/admin')->assertForbidden();
     }
 
     public function test_scoped_admin_cannot_grant_more_offices_or_manage_another_admins_accounts(): void

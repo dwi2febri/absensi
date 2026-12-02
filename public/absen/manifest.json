@@ -1,0 +1,25 @@
+{
+  "name": "Ruang Hadir",
+  "short_name": "Ruang Hadir",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F7F8FA",
+  "theme_color": "#22469A",
+  "description": "Ruang Hadir untuk pegawai BKK Jateng.",
+  "orientation": "portrait-primary",
+  "prefer_related_applications": false,
+  "icons": [
+    {
+      "src": "/absen/icons/Icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/images/ruang-hadir-emblem.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ],
+  "id": "/",
+  "scope": "/"
+}

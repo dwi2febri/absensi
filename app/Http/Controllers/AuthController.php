@@ -32,7 +32,7 @@ class AuthController extends Controller
             'device' => 'sometimes|required|array:device_id,name,platform',
             'device.device_id' => 'required_with:device|string|max:100',
             'device.name' => 'required_with:device|string|max:100',
-            'device.platform' => 'required_with:device|in:ios,android',
+            'device.platform' => 'required_with:device|in:ios,android,web',
         ] : ['username' => 'required_without:email|string|max:255', 'email' => 'nullable|email', 'password' => 'required|string|max:128']);
         if ($mobile && ! empty($data['login']) && ! filter_var($data['login'], FILTER_VALIDATE_EMAIL)) {
             $employee = Employee::where('nip', trim($data['login']))->first();
@@ -74,7 +74,7 @@ class AuthController extends Controller
         Access::audit($user, 'auth.login', (string) $user->id);
         $r->session()->regenerate();
 
-        return redirect()->intended('/');
+        return redirect()->intended(route('dashboard'));
     }
 
     public function logout(Request $r): \Symfony\Component\HttpFoundation\Response

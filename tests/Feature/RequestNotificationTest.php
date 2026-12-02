@@ -30,7 +30,7 @@ class RequestNotificationTest extends TestCase
             ->where('data.rows.total', 1)->where('data.rows.data.0.id', $first->id));
         $scoped = User::factory()->create(['role' => 'admin_sdm', 'all_offices' => false]);
         DB::table('user_offices')->insert(['user_id' => $scoped->id, 'office_id' => $employee->office_id]);
-        $this->actingAs($scoped)->get('/')->assertInertia(fn (Assert $page) => $page
+        $this->actingAs($scoped)->get('/admin')->assertInertia(fn (Assert $page) => $page
             ->where('requestNotifications.total', 1)->has('requestNotifications.items', 1)
             ->where('requestNotifications.items.0.employee_name', 'Pegawai Satu')
             ->where('requestNotifications.items.0.leave_type_name', 'Cuti tahunan'));

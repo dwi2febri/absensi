@@ -7,13 +7,10 @@ use Tests\TestCase;
 
 class ExampleTest extends TestCase
 {
-    /**
-     * A basic test example.
-     */
-    public function test_the_application_returns_a_successful_response(): void
+    public function test_employee_pwa_and_admin_have_separate_entry_points(): void
     {
-        $response = $this->get('/');
-
-        $response->assertRedirect('/login');
+        $this->get('/')->assertOk()->assertHeader('Content-Type', 'text/html; charset=UTF-8');
+        $this->get('/absen')->assertRedirect('/');
+        $this->get('/admin')->assertRedirect('/login');
     }
 }

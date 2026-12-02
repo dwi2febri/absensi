@@ -5,6 +5,14 @@ use App\Http\Controllers\AuthController;
 use App\Http\Controllers\ReportController;
 use Illuminate\Support\Facades\Route;
 
+Route::get('/', function () {
+    $entry = public_path('absen/index.html');
+    abort_unless(is_file($entry), 404);
+
+    return response()->file($entry, ['Cache-Control' => 'no-cache']);
+})->name('employee.web');
+Route::redirect('/absen', '/');
+
 Route::middleware('guest')->group(function () {
     Route::get('/login', [AuthController::class, 'show'])->name('login');
     Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:5,1');
@@ -12,7 +20,7 @@ Route::middleware('guest')->group(function () {
 Route::middleware(['auth', 'active'])->group(function () {
     Route::put('/admin/settings/application', [AdminController::class, 'updateApplicationSettings'])->name('settings.application.update');
     Route::post('/logout', [AuthController::class, 'logout']);
-    Route::get('/', [AdminController::class, 'index']);
+    Route::get('/admin', [AdminController::class, 'index'])->name('dashboard');
     Route::get('/admin/attendance/{attendance}/detail', [AdminController::class, 'attendanceDetail'])->name('attendance.detail');
     Route::get('/admin/attendance-events/{event}/photo', [AdminController::class, 'attendancePhoto'])->name('attendance.photo');
     Route::get('/admin/location-assignment-options', [AdminController::class, 'locationAssignmentOptions'])->name('locations.options');

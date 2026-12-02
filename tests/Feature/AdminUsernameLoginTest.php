@@ -20,15 +20,15 @@ class AdminUsernameLoginTest extends TestCase
     public function test_admin_logs_in_with_username_and_reaches_dashboard(): void
     {
         $admin = User::factory()->create(['username' => 'admin', 'role' => 'super_admin', 'password' => 'Test-admin-secret-123', 'active' => true]);
-        $this->post('/login', ['username' => 'admin', 'password' => 'Test-admin-secret-123'])->assertRedirect('/');
+        $this->post('/login', ['username' => 'admin', 'password' => 'Test-admin-secret-123'])->assertRedirect('/admin');
         $this->assertAuthenticatedAs($admin);
-        $this->get('/')->assertOk();
+        $this->get('/admin')->assertOk();
     }
 
     public function test_email_login_still_works(): void
     {
         $admin = User::factory()->create(['role' => 'super_admin', 'password' => 'Test-admin-secret-123']);
-        $this->post('/login', ['email' => $admin->email, 'password' => 'Test-admin-secret-123'])->assertRedirect('/');
+        $this->post('/login', ['email' => $admin->email, 'password' => 'Test-admin-secret-123'])->assertRedirect('/admin');
         $this->assertAuthenticatedAs($admin);
     }
 

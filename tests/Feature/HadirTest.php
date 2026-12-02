@@ -440,7 +440,7 @@ class HadirTest extends TestCase
     {
         $admin = User::factory()->create(['role' => 'super_admin']);
         $this->withoutVite();
-        $this->actingAs($admin)->get('/')->assertOk();
+        $this->actingAs($admin)->get('/admin')->assertOk();
         foreach (['offices', 'employees', 'attendance', 'requests', 'claims', 'schedules', 'documents', 'reports', 'settings'] as $page) {
             $this->get('/admin/'.$page)->assertOk();
         }

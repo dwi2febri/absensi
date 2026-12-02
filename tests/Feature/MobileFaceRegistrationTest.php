@@ -72,6 +72,25 @@ class MobileFaceRegistrationTest extends TestCase
         $this->assertDatabaseCount('face_enrollments', 0);
     }
 
+    public function test_browser_can_log_in_and_register_its_face_photo(): void
+    {
+        Storage::fake('local');
+        $employee = Employee::factory()->create();
+        $user = User::findOrFail($employee->user_id);
+        $user->update(['password' => bcrypt('password-for-test')]);
+        $response = $this->postJson('/api/v1/auth/login', [
+            'login' => $employee->nip,
+            'password' => 'password-for-test',
+            'device_name' => 'Ruang Hadir Web',
+            'device' => ['device_id' => 'browser-one', 'platform' => 'web', 'name' => 'Web'],
+        ])->assertOk();
+        $this->withToken($response->json('token'));
+        $device = EmployeeDevice::where('employee_id', $employee->id)->where('platform', 'web')->sole();
+        $this->postJson('/api/v1/face/registration-photos', $this->payload($device))
+            ->assertOk()->assertJsonPath('data.registration_complete', true);
+        $this->assertDatabaseHas('face_registration_photos', ['employee_id' => $employee->id, 'platform' => 'web']);
+    }
+
     public function test_admin_can_correct_an_existing_photo_without_resetting_registration(): void
     {
         Storage::fake('local');

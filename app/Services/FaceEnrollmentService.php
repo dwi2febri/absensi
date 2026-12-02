@@ -87,7 +87,7 @@ class FaceEnrollmentService
                     ApiError::fail('ENROLLMENT_CHALLENGE_EXPIRED', 'Permintaan pendaftaran sudah dipakai atau kedaluwarsa. Ambil foto kembali.', 409);
                 }
                 $device = EmployeeDevice::where('employee_id', $employee->id)->where('device_id', $data['device_id'])->where('active', true)->first();
-                if (! $device || ! in_array($device->platform, ['android', 'ios'], true)) {
+                if (! $device || ! in_array($device->platform, ['android', 'ios', 'web'], true)) {
                     ApiError::fail('DEVICE_NOT_ALLOWED', 'Pendaftaran wajah dilakukan dari aplikasi Android atau iOS pada perangkat aktif.', 403);
                 }
                 $previousPath = DB::table('face_registration_photos')->where('employee_id', $employee->id)->value('encrypted_path');

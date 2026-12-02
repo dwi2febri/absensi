@@ -165,7 +165,7 @@ class MobileController extends Controller
         if ($r->isMethod('get')) {
             return ['data' => EmployeeDevice::where('employee_id', $employee->id)->get()];
         }
-        $data = $r->validate(['device_id' => 'required|string|max:100', 'name' => 'required|string|max:100', 'platform' => 'required|in:ios,android']);
+        $data = $r->validate(['device_id' => 'required|string|max:100', 'name' => 'required|string|max:100', 'platform' => 'required|in:ios,android,web']);
 
         return ['data' => EmployeeDevice::register($employee, $data)];
     }
