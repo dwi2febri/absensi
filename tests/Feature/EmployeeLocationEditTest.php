@@ -93,6 +93,21 @@ class EmployeeLocationEditTest extends TestCase
         $this->assertDatabaseCount('employee_attendance_locations', 0);
     }
 
+    public function test_edit_rejects_an_unreviewed_office_point_without_saving(): void
+    {
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $employee = Employee::factory()->create();
+        $point = AttendanceLocation::factory()->create(['office_id' => $employee->office_id, 'requires_review' => true]);
+
+        $this->actingAs($admin)->put('/admin/employees/'.$employee->id.'/location-assignments', [
+            'assignment_ids' => [], 'replace_defaults' => true, 'location_ids' => [(string) $point->id],
+            'valid_from' => today('Asia/Jakarta')->toDateString(), 'valid_until' => null,
+            'allow_check_in' => true, 'allow_check_out' => true, 'assignment_reason' => 'Perbarui titik absensi',
+        ])->assertSessionHasErrors(['location_ids' => 'Titik '.$point->name.' belum bisa dipakai. Pilih titik aktif yang sudah disetujui pada kantor aktif.']);
+
+        $this->assertDatabaseCount('employee_attendance_locations', 0);
+    }
+
     public function test_edit_rejects_other_employees_assignments_and_overlapping_periods_atomically(): void
     {
         $this->travelTo(now('Asia/Jakarta')->setDate(2026, 11, 30)->startOfDay());

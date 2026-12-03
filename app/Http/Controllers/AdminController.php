@@ -529,7 +529,16 @@ class AdminController extends Controller
             'location_ids' => 'required|array|min:1|max:100', 'location_ids.*' => 'required|integer|exists:attendance_locations,id|distinct',
             'valid_from' => 'required|date_format:Y-m-d', 'valid_until' => 'nullable|date_format:Y-m-d|after_or_equal:valid_from',
             'allow_check_in' => 'required|boolean', 'allow_check_out' => 'required|boolean', 'assignment_reason' => 'required|string|max:1000',
+        ], [
+            'location_ids.required' => 'Pilih minimal satu lokasi absensi.',
+            'location_ids.*.exists' => 'Salah satu lokasi sudah tidak tersedia. Pilih ulang lokasi absensi.',
+            'valid_from.required' => 'Pilih tanggal mulai penugasan.',
+            'valid_until.after_or_equal' => 'Tanggal berakhir harus sama dengan atau sesudah tanggal mulai.',
+            'assignment_reason.required' => 'Isi alasan penugasan.',
         ]);
+        if (! $data['allow_check_in'] && ! $data['allow_check_out']) {
+            throw ValidationException::withMessages(['allow_check_in' => 'Pilih izin Clock In atau Clock Out.']);
+        }
         DB::transaction(function () use ($r, $employee, $data): void {
             $locked = Employee::whereKey($employee->id)->lockForUpdate()->firstOrFail();
             Access::office($r->user(), $locked->office_id);
@@ -542,12 +551,22 @@ class AdminController extends Controller
                     throw ValidationException::withMessages(['assignment_ids' => 'Penugasan sudah berakhir. Muat ulang data pegawai.']);
                 }
             }
-            $defaultIds = ! empty($data['replace_defaults'])
+            $selectedIds = array_map('intval', $data['location_ids']);
+            $defaultIds = ! empty($data['replace_defaults']) && $locked->office_id !== null
                 ? AttendanceLocation::where('office_id', $locked->office_id)->where('assignment_only', false)->pluck('id')->all()
                 : [];
-            $targetIds = array_values(array_unique([...$data['location_ids'], ...$defaultIds]));
+            $targetIds = array_values(array_unique([...$selectedIds, ...$defaultIds]));
+            $points = AttendanceLocation::whereIn('id', $targetIds)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+            $activeOfficeIds = Office::whereIn('id', $points->pluck('office_id')->unique())->where('active', true)->pluck('id');
             foreach ($targetIds as $id) {
-                Access::office($r->user(), AttendanceLocation::findOrFail($id)->office_id);
+                $point = $points->get($id);
+                if ($point === null) {
+                    throw ValidationException::withMessages(['location_ids' => 'Daftar lokasi berubah. Muat ulang dan pilih kembali titik absensi.']);
+                }
+                Access::office($r->user(), $point->office_id);
+                if (in_array($id, $selectedIds, true) && (! $point->active || $point->requires_review || ! $activeOfficeIds->contains($point->office_id))) {
+                    throw ValidationException::withMessages(['location_ids' => 'Titik '.$point->name.' belum bisa dipakai. Pilih titik aktif yang sudah disetujui pada kantor aktif.']);
+                }
                 $overlap = LocationAssignment::where('employee_id', $locked->id)->whereNotIn('id', $data['assignment_ids'])
                     ->where('attendance_location_id', $id)->where('valid_from', '<=', $data['valid_until'] ?? '9999-12-31')
                     ->where(fn ($q) => $q->whereNull('valid_until')->orWhere('valid_until', '>=', $data['valid_from']))->exists();
@@ -559,7 +578,7 @@ class AdminController extends Controller
             $values['valid_until'] ??= null;
             foreach ($targetIds as $id) {
                 $assignment = $assignments->firstWhere('attendance_location_id', $id);
-                $selected = in_array((int) $id, array_map('intval', $data['location_ids']), true);
+                $selected = in_array($id, $selectedIds, true);
                 $pointValues = $selected ? $values : [...$values, 'allow_check_in' => false, 'allow_check_out' => false];
                 if ($assignment) {
                     $assignment->update($pointValues);
