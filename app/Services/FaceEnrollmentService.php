@@ -8,7 +8,6 @@ use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Http\Exceptions\HttpResponseException;
-use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -72,7 +71,7 @@ class FaceEnrollmentService
     }
 
     /** @param array{device_id: string, challenge_id: string, current_password?: string} $data */
-    public function registerPhoto(User $actor, Employee $employee, int $tokenId, array $data, UploadedFile $photo): array
+    public function registerPhoto(User $actor, Employee $employee, int $tokenId, array $data, string $bytes): array
     {
         $currentPassword = $data['current_password'] ?? null;
         $useSso = $currentPassword !== null && $this->sso->enabled();
@@ -83,7 +82,7 @@ class FaceEnrollmentService
         $storedPath = null;
         $previousPath = null;
         try {
-            $result = DB::transaction(function () use ($actor, $employee, $tokenId, $data, $photo, $currentPassword, $useSso, &$storedPath, &$previousPath): array {
+            $result = DB::transaction(function () use ($actor, $employee, $tokenId, $data, $bytes, $currentPassword, $useSso, &$storedPath, &$previousPath): array {
                 Employee::whereKey($employee->id)->lockForUpdate()->firstOrFail();
                 $challenge = DB::table('face_enrollment_challenges')->where('id', $data['challenge_id'])->lockForUpdate()->first();
                 if (! $challenge || $challenge->employee_id !== $employee->id || $challenge->token_id !== $tokenId || $challenge->device_id !== $data['device_id']) {
@@ -111,8 +110,7 @@ class FaceEnrollmentService
                         ApiError::fail('CURRENT_PASSWORD_INVALID', 'Kata sandi saat ini tidak sesuai.', 422);
                     }
                 }
-                $bytes = $photo->getContent();
-                $image = imagecreatefromstring($bytes);
+                $image = @imagecreatefromstring($bytes);
                 if ($image === false) {
                     ApiError::fail('FACE_PHOTO_INVALID', 'Foto tidak dapat dibaca. Ambil ulang foto melalui kamera.', 422);
                 }

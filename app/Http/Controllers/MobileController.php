@@ -77,10 +77,25 @@ class MobileController extends Controller
             'employee_id' => 'prohibited', 'device_id' => 'required|string|max:100',
             'challenge_id' => 'required|uuid', 'consent' => 'required|accepted',
             'current_password' => 'sometimes|required|string|max:128',
-            'attachment' => 'required|image|mimes:jpg,jpeg|extensions:jpg,jpeg|max:3072|dimensions:min_width=240,min_height=240,max_width=4096,max_height=4096',
+            'attachment' => 'required_without:capture|image|mimes:jpg,jpeg|extensions:jpg,jpeg|max:3072|dimensions:min_width=240,min_height=240,max_width=4096,max_height=4096',
+            'capture' => 'sometimes|required|string|prohibits:attachment|max:4194304',
+        ], [
+            'attachment.required_without' => 'Foto wajah belum diterima server. Ambil ulang foto dan coba lagi.',
+            'attachment.uploaded' => 'Server gagal menerima unggahan foto wajah. Ambil ulang foto dan coba lagi.',
         ]);
 
-        return $faces->registerPhoto($r->user(), $this->employee($r), $r->user()->currentAccessToken()->id, $data, $r->file('attachment'));
+        if (isset($data['capture'])) {
+            $bytes = base64_decode($data['capture'], strict: true);
+            $size = $bytes === false ? false : @getimagesizefromstring($bytes);
+            if (! $size || $size[2] !== IMAGETYPE_JPEG || min($size[0], $size[1]) < 240 || max($size[0], $size[1]) > 4096) {
+                ApiError::fail('FACE_PHOTO_INVALID', 'Foto wajah harus berupa JPEG dengan ukuran yang didukung. Ambil ulang foto melalui kamera.');
+            }
+        } else {
+            $bytes = $r->file('attachment')->getContent();
+        }
+        unset($data['capture'], $data['attachment']);
+
+        return $faces->registerPhoto($r->user(), $this->employee($r), $r->user()->currentAccessToken()->id, $data, $bytes);
     }
 
     public function leaveBalance(Request $r): array

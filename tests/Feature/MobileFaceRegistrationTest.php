@@ -72,6 +72,24 @@ class MobileFaceRegistrationTest extends TestCase
         $this->assertDatabaseCount('face_enrollments', 0);
     }
 
+    public function test_registration_accepts_a_json_photo_after_rejecting_missing_or_invalid_uploads(): void
+    {
+        Storage::fake('local');
+        [$employee, $device] = $this->client();
+        $payload = $this->payload($device);
+        $photo = $payload['attachment']->getContent();
+        unset($payload['attachment']);
+
+        $this->postJson('/api/v1/face/registration-photos', $payload)
+            ->assertUnprocessable()->assertJsonValidationErrors(['attachment' => 'Foto wajah belum diterima server. Ambil ulang foto dan coba lagi.']);
+        $this->postJson('/api/v1/face/registration-photos', [...$payload, 'capture' => base64_encode('bukan foto')])
+            ->assertUnprocessable()->assertJsonPath('error.code', 'FACE_PHOTO_INVALID');
+        $this->postJson('/api/v1/face/registration-photos', [...$payload, 'capture' => base64_encode($photo)])
+            ->assertOk()->assertJsonPath('data.registration_complete', true);
+
+        $this->assertDatabaseHas('face_registration_photos', ['employee_id' => $employee->id, 'platform' => 'android']);
+    }
+
     public function test_browser_can_log_in_and_register_its_face_photo(): void
     {
         Storage::fake('local');

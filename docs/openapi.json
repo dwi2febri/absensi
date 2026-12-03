@@ -2410,6 +2410,24 @@
         "requestBody": {
           "required": true,
           "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["device_id", "challenge_id", "consent", "capture"],
+                "properties": {
+                  "device_id": {"type": "string", "maxLength": 100},
+                  "challenge_id": {"type": "string", "format": "uuid"},
+                  "consent": {"type": "string", "enum": ["1"]},
+                  "capture": {
+                    "type": "string",
+                    "contentEncoding": "base64",
+                    "contentMediaType": "image/jpeg",
+                    "maxLength": 4194304
+                  },
+                  "current_password": {"type": "string", "maxLength": 128}
+                }
+              }
+            },
             "multipart/form-data": {
               "schema": {
                 "type": "object",
