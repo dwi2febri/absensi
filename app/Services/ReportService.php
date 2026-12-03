@@ -309,6 +309,30 @@ class ReportService
             return ['id' => $office->id, 'name' => $office->name, 'total' => $staff->count(), 'present' => $attended->count(), 'leave' => $leave->count(), 'missing' => $staff->pluck('id')->diff($attended)->diff($leave)->count()];
         });
 
-        return ['total' => $employees->count(), 'present' => $presentIds->count(), 'late' => $sessions->where('status', 'terlambat')->count(), 'leave' => $absentIds->count(), 'missing' => $employees->pluck('id')->diff($presentIds)->diff($absentIds)->count(), 'branches' => $rows->values(), 'pending' => $pending, 'activity' => $sessions->sortByDesc('check_in_at')->take(10)->values()];
+        return ['total' => $employees->count(), 'present' => $presentIds->count(), 'late' => $sessions->where('status', 'terlambat')->count(), 'leave' => $absentIds->count(), 'missing' => $employees->pluck('id')->diff($presentIds)->diff($absentIds)->count(), 'branches' => $rows->values(), 'pending' => $pending, 'activity' => $sessions->sortByDesc('check_in_at')->take(10)->values(), 'trend' => $this->dashboardTrend($user, $filters)];
+    }
+
+    /** @return list<array{date: string, clock_ins: int, late: int}> */
+    private function dashboardTrend(User $user, array $filters): array
+    {
+        $end = CarbonImmutable::parse($filters['from'], 'Asia/Jakarta');
+        $start = $end->subDays(6);
+        $counts = $this->sessions($user, [...$filters, 'from' => $start->toDateString(), 'to' => $end->toDateString()])
+            ->toBase()
+            ->whereNotNull('check_in_at')
+            ->select('work_date')
+            ->selectRaw('COUNT(*) AS clock_ins, COUNT(CASE WHEN status = ? THEN 1 END) AS late', ['terlambat'])
+            ->groupBy('work_date')
+            ->get()
+            ->keyBy('work_date');
+
+        $trend = [];
+        for ($day = $start; $day->lte($end); $day = $day->addDay()) {
+            $date = $day->toDateString();
+            $countsForDay = $counts->get($date);
+            $trend[] = ['date' => $date, 'clock_ins' => (int) ($countsForDay->clock_ins ?? 0), 'late' => (int) ($countsForDay->late ?? 0)];
+        }
+
+        return $trend;
     }
 }

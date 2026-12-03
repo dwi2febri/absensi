@@ -177,9 +177,23 @@ export default function Admin() {
 </div>;
 }
 
-function BranchTable({rows}:{rows:any[]}) {
-    const [page,setPage]=useState(1); const total=Math.ceil(rows.length/5); useEffect(()=>setPage(1),[rows.length]);
-    return <><DataTable headers={['Cabang','Pegawai','Hadir','Cuti / sakit / izin','Belum absen']} empty={!rows.length}>{rows.slice((page-1)*5,page*5).map(r=><tr key={r.id}><td><strong>{r.name.replace(/^Kc\.\s*/i,'')}</strong></td><td>{r.total}</td><td>{r.present}</td><td>{r.leave}</td><td>{r.missing}</td></tr>)}</DataTable><div className="pagination"><span>{rows.length?`${(page-1)*5+1}–${Math.min(page*5,rows.length)}`:'0'} dari {rows.length} cabang</span><div><button className="page-link" disabled={page===1} onClick={()=>setPage(page-1)} aria-label="Sebelumnya"><ChevronRight size={16} style={{transform:'rotate(180deg)'}}/></button>{Array.from({length:total},(_,i)=><button className={`page-link ${page===i+1?'active':''}`} key={i} onClick={()=>setPage(i+1)}>{i+1}</button>)}<button className="page-link" disabled={page>=total} onClick={()=>setPage(page+1)} aria-label="Berikutnya"><ChevronRight size={16}/></button></div></div></>;
+function BranchTable({rows}: {rows: {id: number; name: string; total: number; present: number; leave: number; missing: number}[]}) {
+    return (
+        <div className="dashboard-branch-table">
+            <DataTable headers={['Cabang','Pegawai','Hadir','Cuti / sakit / izin','Belum absen']}
+                scrollLabel="Tabel kehadiran per cabang" empty={!rows.length}>
+                {rows.map(row => (
+                    <tr key={row.id}>
+                        <td><strong>{row.name.replace(/^Kc\.\s*/i, '')}</strong></td>
+                        <td>{row.total}</td>
+                        <td>{row.present}</td>
+                        <td>{row.leave}</td>
+                        <td>{row.missing}</td>
+                    </tr>
+                ))}
+            </DataTable>
+        </div>
+    );
 }
 function FaceSimilarity({label, score, source}: {label: string; score?: number | null; source?: string | null}) {
     if (score == null && source) {

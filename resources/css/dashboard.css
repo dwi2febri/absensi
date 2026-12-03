@@ -154,6 +154,85 @@
     padding: 4px 22px 24px;
 }
 
+.dashboard-overview .dashboard-trend {
+    border-radius: 14px;
+    box-shadow: 0 3px 10px #243c5710;
+}
+
+.dashboard-trend-content {
+    padding: 0 clamp(12px, 2vw, 24px) 20px;
+}
+
+.dashboard-trend-legend,
+.dashboard-trend-legend li {
+    align-items: center;
+    display: flex;
+    gap: 8px;
+}
+
+.dashboard-trend-legend {
+    color: #526075;
+    font-size: .8rem;
+    gap: 18px;
+    margin-bottom: 10px;
+}
+
+.dashboard-trend-grid {
+    display: grid;
+    grid-template-columns: minmax(24px, max-content) minmax(0, 1fr);
+    column-gap: 8px;
+}
+
+.dashboard-trend-axis {
+    color: #526075;
+    display: flex;
+    flex-direction: column;
+    font-size: .72rem;
+    justify-content: space-between;
+    padding: 1px 0;
+    text-align: right;
+}
+
+.dashboard-trend-plot {
+    display: block;
+    height: 160px;
+    width: 100%;
+}
+
+.dashboard-trend-gridline {
+    stroke: #dce5ec;
+    stroke-dasharray: 3 4;
+    vector-effect: non-scaling-stroke;
+}
+
+.dashboard-trend-line {
+    fill: none;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    stroke-width: 2;
+    vector-effect: non-scaling-stroke;
+}
+
+.dashboard-trend-dates {
+    color: #526075;
+    display: grid;
+    font-size: clamp(.58rem, 1.5vw, .73rem);
+    grid-column: 2;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    text-align: center;
+}
+
+.dashboard-branch-table > .table-scroll {
+    max-height: 24rem;
+    overflow: auto;
+}
+
+.dashboard-branch-table th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+}
+
 @container (min-width: 750px) {
     .dashboard-charts {
         grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -170,6 +249,11 @@
     .dashboard-bar-value {
         animation: dashboard-bar-enter 550ms cubic-bezier(.2, .7, .25, 1) both;
     }
+
+    .dashboard-trend-line {
+        animation: dashboard-line-draw 650ms ease-out both;
+        stroke-dasharray: 1;
+    }
 }
 
 @keyframes dashboard-enter {
@@ -180,4 +264,9 @@
 @keyframes dashboard-bar-enter {
     from { transform: scaleX(0); }
     to { transform: scaleX(1); }
+}
+
+@keyframes dashboard-line-draw {
+    from { stroke-dashoffset: 1; }
+    to { stroke-dashoffset: 0; }
 }
