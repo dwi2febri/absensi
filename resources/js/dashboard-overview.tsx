@@ -1,5 +1,5 @@
 import { CalendarDays, ChartNoAxesCombined, CheckCircle2, Clock3, TrendingUp, Users } from 'lucide-react';
-import { type CSSProperties } from 'react';
+import { type CSSProperties, useState } from 'react';
 import '../css/dashboard.css';
 
 type AttendanceTotals = {
@@ -24,6 +24,7 @@ const trendSeries = [
 
 const number = new Intl.NumberFormat('id-ID');
 const shortDate = new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+const fullDate = new Intl.DateTimeFormat('id-ID', { dateStyle: 'full', timeZone: 'UTC' });
 const colors = ['#087d81', '#ca8b28', '#617ab0', '#a9b7c6'];
 
 const formatCount = (value: number) => number.format(value);
@@ -121,6 +122,10 @@ export default function DashboardOverview({ data }: { data: AttendanceTotals }) 
 }
 
 function AttendanceTrend({ days }: { days: AttendanceDay[] }) {
+    const [hoveredDate, setHoveredDate] = useState<string | null>(null);
+    const [focusedDate, setFocusedDate] = useState<string | null>(null);
+    const activeIndex = days.findIndex(day => day.date === (hoveredDate ?? focusedDate));
+    const activeDay = days[activeIndex];
     const peak = Math.max(...days.flatMap(day => trendSeries.map(({ key }) => day[key])), 1);
     const unit = 10 ** Math.floor(Math.log10(Math.max(1, peak / 4)));
     const step = Math.ceil(peak / (4 * unit)) * unit;
@@ -128,7 +133,7 @@ function AttendanceTrend({ days }: { days: AttendanceDay[] }) {
     const coordinate = (count: number) => 150 - (count / (4 * step)) * 140;
     const dateLabel = (date: string) => shortDate.format(new Date(date));
     const describeDay = (day: AttendanceDay) => [
-        dateLabel(day.date),
+        fullDate.format(new Date(day.date)),
         ...trendSeries.map(({ key, label }) => `${label} ${formatCount(day[key])}`),
     ].join(' · ');
 
@@ -147,33 +152,69 @@ function AttendanceTrend({ days }: { days: AttendanceDay[] }) {
                         <li key={key}><span className="dashboard-swatch" style={{ backgroundColor: color }} />{label}</li>
                     ))}
                 </ul>
-                <div className="dashboard-trend-grid" aria-hidden="true">
-                    <div className="dashboard-trend-axis">
+                <div className="dashboard-trend-grid">
+                    <div className="dashboard-trend-axis" aria-hidden="true">
                         {ticks.map(tick => <span key={tick}>{formatCount(tick)}</span>)}
                     </div>
-                    <svg className="dashboard-trend-plot" viewBox="0 0 700 160" preserveAspectRatio="none">
-                        {ticks.map(tick => <line className="dashboard-trend-gridline" key={tick} x1="0" x2="700" y1={coordinate(tick)} y2={coordinate(tick)} />)}
-                        <g className="dashboard-trend-lines">
-                            {trendSeries.map(({ key, color }) => (
-                                <polyline key={key} className="dashboard-trend-line" stroke={color}
-                                    points={days.map((day, index) => `${50 + index * 100},${coordinate(day[key])}`).join(' ')} />
+                    <div className="dashboard-trend-interactive">
+                        <svg className="dashboard-trend-plot" viewBox="0 0 700 160" preserveAspectRatio="none" aria-hidden="true">
+                            {ticks.map(tick => <line className="dashboard-trend-gridline" key={tick} x1="0" x2="700" y1={coordinate(tick)} y2={coordinate(tick)} />)}
+                            <g className="dashboard-trend-lines">
+                                {trendSeries.map(({ key, color }) => (
+                                    <polyline key={key} className="dashboard-trend-line" stroke={color}
+                                        points={days.map((day, index) => `${50 + index * 100},${coordinate(day[key])}`).join(' ')} />
+                                ))}
+                            </g>
+                        </svg>
+                        <div className="dashboard-trend-dates" onPointerLeave={() => setHoveredDate(null)}>
+                            {days.map(day => (
+                                <button
+                                    key={day.date}
+                                    type="button"
+                                    aria-label={describeDay(day)}
+                                    data-active={day === activeDay}
+                                    onPointerEnter={event => {
+                                        if (event.pointerType !== 'touch') setHoveredDate(day.date);
+                                    }}
+                                    onPointerDown={event => {
+                                        if (event.pointerType === 'mouse') event.preventDefault();
+                                    }}
+                                    onFocus={() => setFocusedDate(day.date)}
+                                    onBlur={() => setFocusedDate(null)}
+                                    onClick={event => {
+                                        if (event.detail === 0 || !hoveredDate) {
+                                            event.currentTarget.focus();
+                                            setFocusedDate(day.date);
+                                        }
+                                    }}
+                                    onKeyDown={event => {
+                                        if (event.key === 'Escape') {
+                                            setFocusedDate(null);
+                                            setHoveredDate(null);
+                                        }
+                                    }}
+                                >
+                                    <span>{dateLabel(day.date)}</span>
+                                </button>
                             ))}
-                        </g>
-                        {days.map((day, index) => (
-                            <rect key={day.date} x={index * 100} y="0" width="100" height="160" fill="transparent">
-                                <title>{describeDay(day)}</title>
-                            </rect>
-                        ))}
-                    </svg>
-                    <div className="dashboard-trend-dates">
-                        {days.map(({ date }) => <span key={date}>{dateLabel(date)}</span>)}
+                        </div>
+                        {activeDay && (
+                            <div className="dashboard-trend-popup" aria-hidden="true"
+                                style={{ '--trend-point': `${(activeIndex + .5) / days.length * 100}%` } as CSSProperties}>
+                                <strong>{fullDate.format(new Date(activeDay.date))}</strong>
+                                <ul>
+                                    {trendSeries.map(({ key, label, color }) => (
+                                        <li key={key}>
+                                            <span className="dashboard-swatch" style={{ backgroundColor: color }} />
+                                            <span>{label}</span>
+                                            <b>{formatCount(activeDay[key])}</b>
+                                        </li>
+                                    ))}
+                                </ul>
+                            </div>
+                        )}
                     </div>
                 </div>
-                <ul className="sr-only" aria-label="Data tren kehadiran">
-                    {days.map(day => (
-                        <li key={day.date}>{describeDay(day)}</li>
-                    ))}
-                </ul>
             </div>
         </section>
     );
