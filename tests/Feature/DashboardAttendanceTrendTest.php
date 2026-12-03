@@ -4,8 +4,12 @@ namespace Tests\Feature;
 
 use App\Models\AttendanceSession;
 use App\Models\Employee;
+use App\Models\EmployeeRequest;
 use App\Models\Office;
+use App\Models\Shift;
 use App\Models\User;
+use App\Models\WorkSchedule;
+use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Inertia\Testing\AssertableInertia as Assert;
@@ -15,9 +19,10 @@ class DashboardAttendanceTrendTest extends TestCase
 {
     use LazilyRefreshDatabase;
 
-    public function test_dashboard_trend_counts_clock_ins_within_seven_days_and_office_scope(): void
+    public function test_dashboard_trend_counts_attendance_exceptions_within_seven_days_and_office_scope(): void
     {
         $this->withoutVite();
+        $this->travelTo(CarbonImmutable::parse('2026-11-20 10:00:00', 'Asia/Jakarta'));
         $admin = User::factory()->create(['role' => 'admin', 'all_offices' => false]);
         $office = Office::factory()->create();
         $otherOffice = Office::factory()->create();
@@ -26,11 +31,11 @@ class DashboardAttendanceTrendTest extends TestCase
         $otherEmployee = Employee::factory()->create(['office_id' => $otherOffice->id]);
 
         foreach ([
-            [$employee, '2026-11-26', 'hadir', true],
+            [$employee, '2026-11-26', 'terlambat', true],
             [$employee, '2026-11-27', 'terlambat', true],
             [$employee, '2026-11-30', 'hadir', false],
             [$employee, '2026-12-03', 'hadir', true],
-            [$employee, '2026-12-04', 'hadir', true],
+            [$employee, '2026-12-04', 'terlambat', true],
             [$otherEmployee, '2026-12-03', 'terlambat', true],
         ] as [$staff, $date, $status, $clockedIn]) {
             AttendanceSession::create([
@@ -44,16 +49,40 @@ class DashboardAttendanceTrendTest extends TestCase
             ]);
         }
 
+        $shift = Shift::create(['name' => 'Pagi', 'start_time' => '08:00', 'end_time' => '16:00', 'grace_minutes' => 0]);
+        $absentEmployee = Employee::factory()->create(['office_id' => $office->id]);
+        foreach ([
+            [$employee, '2026-11-30'],
+            [$employee, '2026-12-01'],
+            [$employee, '2026-12-02'],
+            [$absentEmployee, '2026-12-02'],
+            [$absentEmployee, '2026-12-03'],
+        ] as [$staff, $date]) {
+            WorkSchedule::create(['employee_id' => $staff->id, 'shift_id' => $shift->id, 'work_date' => $date]);
+        }
+        foreach ([
+            [$employee, 'cuti', 'approved', '2026-11-29', '2026-11-30'],
+            [$employee, 'sakit', 'approved', '2026-12-01', '2026-12-01'],
+            [$employee, 'izin', 'approved', '2026-12-02', '2026-12-02'],
+            [$absentEmployee, 'izin', 'submitted', '2026-12-02', '2026-12-02'],
+        ] as [$staff, $type, $status, $from, $to]) {
+            EmployeeRequest::create([
+                'employee_id' => $staff->id, 'office_id' => $office->id, 'approver_id' => $admin->id, 'type' => $type, 'status' => $status,
+                'start_date' => $from, 'end_date' => $to, 'reason' => 'Pengajuan tes',
+            ]);
+        }
+        $this->travelTo(CarbonImmutable::parse('2026-12-03 10:00:00', 'Asia/Jakarta'));
+
         $response = $this->actingAs($admin)->get('/admin?from=2026-12-03');
 
         $response->assertOk()->assertInertia(fn (Assert $page) => $page->where('data.trend', [
-            ['date' => '2026-11-27', 'clock_ins' => 1, 'late' => 1],
-            ['date' => '2026-11-28', 'clock_ins' => 0, 'late' => 0],
-            ['date' => '2026-11-29', 'clock_ins' => 0, 'late' => 0],
-            ['date' => '2026-11-30', 'clock_ins' => 0, 'late' => 0],
-            ['date' => '2026-12-01', 'clock_ins' => 0, 'late' => 0],
-            ['date' => '2026-12-02', 'clock_ins' => 0, 'late' => 0],
-            ['date' => '2026-12-03', 'clock_ins' => 1, 'late' => 0],
+            ['date' => '2026-11-27', 'late' => 1, 'cuti' => 0, 'sakit' => 0, 'izin' => 0, 'alpha' => 0],
+            ['date' => '2026-11-28', 'late' => 0, 'cuti' => 0, 'sakit' => 0, 'izin' => 0, 'alpha' => 0],
+            ['date' => '2026-11-29', 'late' => 0, 'cuti' => 0, 'sakit' => 0, 'izin' => 0, 'alpha' => 0],
+            ['date' => '2026-11-30', 'late' => 0, 'cuti' => 1, 'sakit' => 0, 'izin' => 0, 'alpha' => 0],
+            ['date' => '2026-12-01', 'late' => 0, 'cuti' => 0, 'sakit' => 1, 'izin' => 0, 'alpha' => 0],
+            ['date' => '2026-12-02', 'late' => 0, 'cuti' => 0, 'sakit' => 0, 'izin' => 1, 'alpha' => 1],
+            ['date' => '2026-12-03', 'late' => 0, 'cuti' => 0, 'sakit' => 0, 'izin' => 0, 'alpha' => 0],
         ]));
     }
 }

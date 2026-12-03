@@ -172,6 +172,7 @@
 
 .dashboard-trend-legend {
     color: #526075;
+    flex-wrap: wrap;
     font-size: .8rem;
     gap: 18px;
     margin-bottom: 10px;
@@ -250,9 +251,8 @@
         animation: dashboard-bar-enter 550ms cubic-bezier(.2, .7, .25, 1) both;
     }
 
-    .dashboard-trend-line {
+    .dashboard-trend-lines {
         animation: dashboard-line-draw 650ms ease-out both;
-        stroke-dasharray: 1;
     }
 }
 
@@ -267,6 +267,6 @@
 }
 
 @keyframes dashboard-line-draw {
-    from { stroke-dashoffset: 1; }
-    to { stroke-dashoffset: 0; }
+    from { clip-path: inset(0 100% 0 0); }
+    to { clip-path: inset(0); }
 }

@@ -183,15 +183,9 @@ class ReportService
         $to = min($filters['to'], today('Asia/Jakarta')->toDateString());
         if ($to >= $filters['from']) {
             foreach ($this->calendar->workingDates($filters['from'], $to) as $date => $weekly) {
-                $approved = EmployeeRequest::query()->join('employees', 'employees.id', '=', 'employee_requests.employee_id')
+                $approved = $this->approvedAbsencesOn($date, $weekly, $officeIds, $filters)
                     ->join('offices', 'offices.id', '=', 'employee_requests.office_id')
-                    ->whereIn('employee_requests.office_id', $officeIds)
-                    ->when(trim($filters['q'] ?? ''), fn ($query, $search) => $query->where('employees.name', 'like', '%'.$search.'%'))
-                    ->where('employee_requests.status', 'approved')->whereIn('employee_requests.type', ['sakit', 'cuti'])
-                    ->where('start_date', '<=', $date)->where('end_date', '>=', $date)
-                    ->when($filters['employee_id'] ?? null, fn ($query, $id) => $query->where('employee_requests.employee_id', $id))
-                    ->when($weekly === null, fn ($query) => $query->whereExists(DB::table('work_schedules')
-                        ->whereColumn('employee_id', 'employee_requests.employee_id')->where('work_date', $date)))
+                    ->whereIn('employee_requests.type', ['sakit', 'cuti'])
                     ->select('employee_requests.employee_id', 'employees.name', 'employees.nip')
                     ->selectRaw("MAX(offices.name) AS office_name, MAX(CASE WHEN employee_requests.type = 'sakit' THEN 1 ELSE 0 END) AS sakit, MAX(CASE WHEN employee_requests.type = 'cuti' THEN 1 ELSE 0 END) AS cuti")
                     ->groupBy('employee_requests.employee_id', 'employees.name', 'employees.nip')->get();
@@ -204,6 +198,18 @@ class ReportService
         }
 
         return collect($rows)->sortBy([['name', 'asc'], ['employee_id', 'asc']])->values();
+    }
+
+    private function approvedAbsencesOn(string $date, ?array $weekly, array $officeIds, array $filters): Builder
+    {
+        return EmployeeRequest::query()->join('employees', 'employees.id', '=', 'employee_requests.employee_id')
+            ->whereIn('employee_requests.office_id', $officeIds)
+            ->when(trim($filters['q'] ?? ''), fn ($query, $search) => $query->where('employees.name', 'like', '%'.$search.'%'))
+            ->where('employee_requests.status', 'approved')
+            ->where('start_date', '<=', $date)->where('end_date', '>=', $date)
+            ->when($filters['employee_id'] ?? null, fn ($query, $id) => $query->where('employee_requests.employee_id', $id))
+            ->when($weekly === null, fn ($query) => $query->whereExists(DB::table('work_schedules')
+                ->whereColumn('employee_id', 'employee_requests.employee_id')->where('work_date', $date)));
     }
 
     public function attendanceExceeds(User $user, array $filters, int $limit): bool
@@ -309,30 +315,48 @@ class ReportService
             return ['id' => $office->id, 'name' => $office->name, 'total' => $staff->count(), 'present' => $attended->count(), 'leave' => $leave->count(), 'missing' => $staff->pluck('id')->diff($attended)->diff($leave)->count()];
         });
 
-        return ['total' => $employees->count(), 'present' => $presentIds->count(), 'late' => $sessions->where('status', 'terlambat')->count(), 'leave' => $absentIds->count(), 'missing' => $employees->pluck('id')->diff($presentIds)->diff($absentIds)->count(), 'branches' => $rows->values(), 'pending' => $pending, 'activity' => $sessions->sortByDesc('check_in_at')->take(10)->values(), 'trend' => $this->dashboardTrend($user, $filters)];
+        return ['total' => $employees->count(), 'present' => $presentIds->count(), 'late' => $sessions->where('status', 'terlambat')->count(), 'leave' => $absentIds->count(), 'missing' => $employees->pluck('id')->diff($presentIds)->diff($absentIds)->count(), 'branches' => $rows->values(), 'pending' => $pending, 'activity' => $sessions->sortByDesc('check_in_at')->take(10)->values(), 'trend' => $this->dashboardTrend($user, $filters, $ids)];
     }
 
-    /** @return list<array{date: string, clock_ins: int, late: int}> */
-    private function dashboardTrend(User $user, array $filters): array
+    /** @return list<array{date: string, late: int, cuti: int, sakit: int, izin: int, alpha: int}> */
+    private function dashboardTrend(User $user, array $filters, array $officeIds): array
     {
         $end = CarbonImmutable::parse($filters['from'], 'Asia/Jakarta');
         $start = $end->subDays(6);
-        $counts = $this->sessions($user, [...$filters, 'from' => $start->toDateString(), 'to' => $end->toDateString()])
-            ->toBase()
-            ->whereNotNull('check_in_at')
-            ->select('work_date')
-            ->selectRaw('COUNT(*) AS clock_ins, COUNT(CASE WHEN status = ? THEN 1 END) AS late', ['terlambat'])
-            ->groupBy('work_date')
-            ->get()
-            ->keyBy('work_date');
-
+        $filters = [...$filters, 'from' => $start->toDateString(), 'to' => $end->toDateString()];
+        unset($filters['status'], $filters['similarity_range']);
         $trend = [];
         for ($day = $start; $day->lte($end); $day = $day->addDay()) {
             $date = $day->toDateString();
-            $countsForDay = $counts->get($date);
-            $trend[] = ['date' => $date, 'clock_ins' => (int) ($countsForDay->clock_ins ?? 0), 'late' => (int) ($countsForDay->late ?? 0)];
+            $trend[$date] = ['date' => $date, 'late' => 0, 'cuti' => 0, 'sakit' => 0, 'izin' => 0, 'alpha' => 0];
         }
 
-        return $trend;
+        foreach ($this->attendanceQueries($user, $filters) as $query) {
+            $counts = DB::query()->fromSub($query->reorder(), 'trend_rows')
+                ->select('work_date')
+                ->selectRaw("COUNT(CASE WHEN status = 'terlambat' AND check_in_at IS NOT NULL THEN 1 END) AS late")
+                ->selectRaw("COUNT(CASE WHEN status = 'alpha' THEN 1 END) AS alpha")
+                ->groupBy('work_date')->get();
+            foreach ($counts as $day) {
+                $trend[$day->work_date]['late'] = (int) $day->late;
+                $trend[$day->work_date]['alpha'] = (int) $day->alpha;
+            }
+        }
+
+        $lastDay = min($filters['to'], today('Asia/Jakarta')->toDateString());
+        if ($lastDay >= $filters['from']) {
+            foreach ($this->calendar->workingDates($filters['from'], $lastDay) as $date => $weekly) {
+                $counts = $this->approvedAbsencesOn($date, $weekly, $officeIds, $filters)
+                    ->whereIn('employee_requests.type', ['cuti', 'sakit', 'izin'])
+                    ->toBase()->select('employee_requests.type')
+                    ->selectRaw('COUNT(DISTINCT employee_requests.employee_id) AS total')
+                    ->groupBy('employee_requests.type')->pluck('total', 'type');
+                foreach ($counts as $type => $total) {
+                    $trend[$date][$type] = (int) $total;
+                }
+            }
+        }
+
+        return array_values($trend);
     }
 }

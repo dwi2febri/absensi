@@ -12,7 +12,15 @@ type AttendanceTotals = {
     trend?: AttendanceDay[];
 };
 
-type AttendanceDay = { date: string; clock_ins: number; late: number };
+type AttendanceDay = { date: string; late: number; cuti: number; sakit: number; izin: number; alpha: number };
+
+const trendSeries = [
+    { key: 'late', label: 'Terlambat', color: '#b36d15' },
+    { key: 'cuti', label: 'Cuti', color: '#087d81' },
+    { key: 'sakit', label: 'Sakit', color: '#8856b6' },
+    { key: 'izin', label: 'Izin', color: '#386bb3' },
+    { key: 'alpha', label: 'Alpha', color: '#c13d4e' },
+] as const;
 
 const number = new Intl.NumberFormat('id-ID');
 const shortDate = new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'short', timeZone: 'UTC' });
@@ -113,16 +121,16 @@ export default function DashboardOverview({ data }: { data: AttendanceTotals }) 
 }
 
 function AttendanceTrend({ days }: { days: AttendanceDay[] }) {
-    const peak = Math.max(...days.map(({ clock_ins }) => clock_ins), 1);
+    const peak = Math.max(...days.flatMap(day => trendSeries.map(({ key }) => day[key])), 1);
     const unit = 10 ** Math.floor(Math.log10(Math.max(1, peak / 4)));
     const step = Math.ceil(peak / (4 * unit)) * unit;
     const ticks = [4, 3, 2, 1, 0].map(index => index * step);
-    const series = [
-        { key: 'clock_ins', label: 'Clock In', color: colors[0] },
-        { key: 'late', label: 'Terlambat', color: colors[1] },
-    ] as const;
     const coordinate = (count: number) => 150 - (count / (4 * step)) * 140;
     const dateLabel = (date: string) => shortDate.format(new Date(date));
+    const describeDay = (day: AttendanceDay) => [
+        dateLabel(day.date),
+        ...trendSeries.map(({ key, label }) => `${label} ${formatCount(day[key])}`),
+    ].join(' · ');
 
     return (
         <section className="panel dashboard-chart dashboard-trend" aria-labelledby="attendance-trend-title">
@@ -135,7 +143,7 @@ function AttendanceTrend({ days }: { days: AttendanceDay[] }) {
             </div>
             <div className="dashboard-trend-content">
                 <ul className="dashboard-trend-legend">
-                    {series.map(({ key, label, color }) => (
+                    {trendSeries.map(({ key, label, color }) => (
                         <li key={key}><span className="dashboard-swatch" style={{ backgroundColor: color }} />{label}</li>
                     ))}
                 </ul>
@@ -145,13 +153,15 @@ function AttendanceTrend({ days }: { days: AttendanceDay[] }) {
                     </div>
                     <svg className="dashboard-trend-plot" viewBox="0 0 700 160" preserveAspectRatio="none">
                         {ticks.map(tick => <line className="dashboard-trend-gridline" key={tick} x1="0" x2="700" y1={coordinate(tick)} y2={coordinate(tick)} />)}
-                        {series.map(({ key, color }) => (
-                            <polyline key={key} className="dashboard-trend-line" stroke={color} pathLength={1}
-                                points={days.map((day, index) => `${50 + index * 100},${coordinate(day[key])}`).join(' ')} />
-                        ))}
+                        <g className="dashboard-trend-lines">
+                            {trendSeries.map(({ key, color }) => (
+                                <polyline key={key} className="dashboard-trend-line" stroke={color}
+                                    points={days.map((day, index) => `${50 + index * 100},${coordinate(day[key])}`).join(' ')} />
+                            ))}
+                        </g>
                         {days.map((day, index) => (
                             <rect key={day.date} x={index * 100} y="0" width="100" height="160" fill="transparent">
-                                <title>{`${dateLabel(day.date)} · ${formatCount(day.clock_ins)} Clock In · ${formatCount(day.late)} terlambat`}</title>
+                                <title>{describeDay(day)}</title>
                             </rect>
                         ))}
                     </svg>
@@ -160,8 +170,8 @@ function AttendanceTrend({ days }: { days: AttendanceDay[] }) {
                     </div>
                 </div>
                 <ul className="sr-only" aria-label="Data tren kehadiran">
-                    {days.map(({ date, clock_ins, late }) => (
-                        <li key={date}>{dateLabel(date)}, {formatCount(clock_ins)} Clock In, {formatCount(late)} terlambat</li>
+                    {days.map(day => (
+                        <li key={day.date}>{describeDay(day)}</li>
                     ))}
                 </ul>
             </div>
