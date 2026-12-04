@@ -33,6 +33,7 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::put('/admin/settings/application', [AdminController::class, 'updateApplicationSettings'])->name('settings.application.update');
     Route::post('/logout', [AuthController::class, 'logout']);
     Route::get('/admin', [AdminController::class, 'index'])->name('dashboard');
+    Route::get('/admin/offices/export', [ReportController::class, 'exportOffices'])->name('offices.export');
     Route::get('/admin/attendance/{attendance}/detail', [AdminController::class, 'attendanceDetail'])->name('attendance.detail');
     Route::put('/admin/attendance/{attendance}/times', [AdminController::class, 'updateAttendanceTimes'])->name('attendance.times.update');
     Route::get('/admin/attendance-events/{event}/photo', [AdminController::class, 'attendancePhoto'])->name('attendance.photo');

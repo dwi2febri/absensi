@@ -3,6 +3,9 @@
 namespace App\Http\Controllers;
 
 use App\Jobs\GenerateReport;
+use App\Models\AttendanceLocation;
+use App\Models\Branch;
+use App\Models\Office;
 use App\Services\Access;
 use App\Services\ReportService;
 use App\Services\ReportWriter;
@@ -10,11 +13,59 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use PhpOffice\PhpSpreadsheet\Cell\DataType;
+use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class ReportController extends Controller
 {
+    public function exportOffices(Request $request): StreamedResponse
+    {
+        abort_if($request->user()->role === 'pegawai', 403);
+        $filters = $request->validate(['q' => 'nullable|string|max:255', 'location_status' => 'nullable|in:ready,missing,review,inactive']);
+        $offices = Access::scope(Office::query(), $request->user(), 'id')->orderBy('code')->get();
+        $locations = AttendanceLocation::whereIn('office_id', $offices->modelKeys())->where('assignment_only', false)->orderBy('id')->get()->groupBy('office_id');
+        $branches = Branch::whereIn('id', $offices->pluck('branch_id')->filter())->pluck('name', 'id');
+        $rows = [['Kode kantor', 'Nama kantor', 'Jenis kantor', 'Cabang induk', 'Alamat', 'Status kantor', 'Status titik absensi', 'Nama titik', 'Latitude', 'Longitude', 'Radius (meter)', 'Status lokasi']];
+        $types = ['KP' => 'Kantor pusat', 'KW' => 'Kantor wilayah', 'KC' => 'Kantor cabang', 'KK' => 'Kantor kas'];
+        $statuses = ['ready' => 'Titik tersedia', 'missing' => 'Belum ditentukan', 'review' => 'Perlu ditinjau', 'inactive' => 'Lokasi nonaktif'];
+        foreach ($offices as $office) {
+            $points = $locations->get($office->id, collect());
+            $status = ! $office->active ? 'inactive' : ($points->isEmpty() ? 'missing' : ($points->contains('requires_review', true) ? 'review' : ($points->contains('active', true) ? 'ready' : 'inactive')));
+            if (! str_contains(mb_strtolower($office->name.' '.$office->code.' '.$office->address), mb_strtolower($filters['q'] ?? '')) || (! empty($filters['location_status']) && $status !== $filters['location_status'])) {
+                continue;
+            }
+            foreach ($points->isEmpty() ? [null] : $points as $point) {
+                $rows[] = [$office->code, $office->name, $types[$office->type] ?? $office->type, $office->type === 'KK' ? ($branches[$office->branch_id] ?? '') : '', $office->address, $office->active ? 'Aktif' : 'Nonaktif', $statuses[$status], $point?->name, $point?->latitude, $point?->longitude, $point?->radius_m, $point ? ($point->active ? 'Aktif' : 'Nonaktif') : ''];
+            }
+        }
+        Access::audit($request->user(), 'office.export', 'xlsx', $filters);
+
+        return response()->streamDownload(function () use ($rows): void {
+            $spreadsheet = new Spreadsheet;
+            try {
+                $sheet = $spreadsheet->getActiveSheet()->setTitle('Cabang dan kantor');
+                foreach ($rows as $index => $row) {
+                    foreach ($row as $column => $value) {
+                        $sheet->setCellValueExplicit([$column + 1, $index + 1], (string) $value, DataType::TYPE_STRING);
+                    }
+                }
+                $sheet->getStyle('A1:L1')->getFont()->setBold(true)->getColor()->setARGB('FFFFFFFF');
+                $sheet->getStyle('A1:L1')->getFill()->setFillType('solid')->getStartColor()->setARGB('FF124684');
+                $sheet->freezePane('A2');
+                $sheet->setAutoFilter('A1:L'.count($rows));
+                foreach (range('A', 'L') as $column) {
+                    $sheet->getColumnDimension($column)->setAutoSize(true);
+                }
+                (new Xlsx($spreadsheet))->save('php://output');
+            } finally {
+                $spreadsheet->disconnectWorksheets();
+            }
+        }, 'cabang-dan-kantor.xlsx', ['Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Cache-Control' => 'private, no-store']);
+    }
+
     public function export(Request $r, ReportService $reports, ReportWriter $writer): Response
     {
         abort_if($r->user()->role === 'pegawai', 403);
