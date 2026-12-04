@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Crosshair, LoaderCircle, MapPin } from 'lucide-react';
 import { GoogleCircle, GoogleMap, GoogleMarker, MarkerLibrary, PlaceSelection, loadGoogleMaps, loadGooglePlaces, mapPoint, onGoogleMapsAuthFailure } from './google-maps-loader';
 const OpenStreetLocationMap = lazy(() => import('./openstreet-location-map'));
@@ -32,7 +32,7 @@ export default function GoogleLocationMap({ apiKey, mapId = 'DEMO_MAP_ID', latit
         ? `https://www.google.com/maps/search/?api=1&query=${selected.lat},${selected.lng}`
         : 'https://www.google.com/maps/';
 
-    useEffect(() => {
+    useLayoutEffect(() => {
         active.current = true;
         setGpsMessage('');
         setError('');
@@ -72,7 +72,7 @@ export default function GoogleLocationMap({ apiKey, mapId = 'DEMO_MAP_ID', latit
         };
     }, [apiKey, mapId]);
 
-    useEffect(() => {
+    useLayoutEffect(() => {
         const host = searchHost.current;
         const map = instance.current?.map;
         if (!canSearch || !host || !map) return;

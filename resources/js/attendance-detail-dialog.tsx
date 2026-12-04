@@ -25,15 +25,17 @@ export default function AttendanceDetailDialog({id, onClose}: {id: number; onClo
     const [data, setData] = useState<Detail | null>(null);
     const [error, setError] = useState('');
     const [reload, setReload] = useState(0);
+    const close = useRef(onClose);
+    close.current = onClose;
     useEffect(() => {
         const previous = document.activeElement as HTMLElement;
         const overflow = document.body.style.overflow;
         document.body.style.overflow = 'hidden';
         ref.current?.querySelector<HTMLButtonElement>('button')?.focus();
-        const escape = (event: KeyboardEvent) => {if (event.key === 'Escape') onClose();};
+        const escape = (event: KeyboardEvent) => {if (event.key === 'Escape') close.current();};
         document.addEventListener('keydown', escape);
-        return () => {document.body.style.overflow = overflow; document.removeEventListener('keydown', escape); previous?.focus();};
-    }, [onClose]);
+        return () => {document.body.style.overflow = overflow; document.removeEventListener('keydown', escape); if (previous?.isConnected) previous.focus({preventScroll: true});};
+    }, []);
     useEffect(() => {
         const controller = new AbortController();
         setData(null); setError('');
