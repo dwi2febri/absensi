@@ -65,7 +65,7 @@ export default function EmployeePasswordResetDialog({employee, onClose}: {employ
                 {result.temporary_password
                     ? <p>Password sementara <strong><code>{result.temporary_password}</code></strong>. Sampaikan secara pribadi kepada pegawai dan minta untuk segera menggantinya.</p>
                     : <p>SSO mengatur password sementara dalam format tanggal lahir DDMMYY.</p>}
-            </div> : <p>SSO akan mengatur password sementara berdasarkan tanggal lahir (DDMMYY). Perubahan berlaku pada aplikasi yang memakai akun SSO ini. Sesi Ruang Hadir pegawai akan diakhiri.</p>}
+            </div> : <p>SSO akan mengatur password sementara berdasarkan tanggal lahir (DDMMYY). Perubahan berlaku pada aplikasi yang memakai akun SSO ini. Sesi SEMAR pegawai akan diakhiri.</p>}
             {error && <p className="field-error" role="alert">{error}</p>}
             <footer>
                 <button type="button" className="secondary" onClick={onClose} disabled={reset.processing} autoFocus>{result ? 'Tutup' : 'Batal'}</button>

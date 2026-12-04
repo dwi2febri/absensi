@@ -44,8 +44,8 @@ export default function Login() {
     const [showHelp, setShowHelp] = useState(false);
     return <div className="login-screen login-with-illustration">
         <ApplicationTheme/><Head title="Masuk"/>
-        <section className="login-story" aria-label="Ruang Hadir BKK Jawa Tengah">
-            <div className="brand"><img className="brand-logo" src="/images/ruang-hadir-bkk-jateng.svg" alt="Ruang Hadir BKK Jawa Tengah" width="2056" height="526" decoding="async"/></div>
+        <section className="login-story" aria-label="SEMAR BKK Jawa Tengah">
+            <div className="brand"><img className="brand-logo" src="/images/semar-logo.svg" alt="SEMAR BKK Jawa Tengah" width="353" height="96" decoding="async"/></div>
             <div className="login-story-content">
                 <div className="login-story-copy">
                     <span className="eyebrow">SISTEM KEHADIRAN PEGAWAI</span>
@@ -56,12 +56,12 @@ export default function Login() {
                     <img src="/images/siabsen-login-team.webp" alt="Ilustrasi tim pegawai mengelola absensi, kalender, dan verifikasi lokasi" width="1000" height="750" fetchPriority="high" decoding="async"/>
                 </div>
             </div>
-            <small>Ruang Hadir BKK Jateng · Administrasi SDM</small>
+            <small>SEMAR BKK Jateng · Administrasi SDM</small>
         </section>
         <main className="login-form" aria-labelledby="login-title"><div className="login-form-inner">
             <div className="login-access-header">
                 <span className="login-access-icon"><ShieldCheck size={26} aria-hidden="true"/></span>
-                <div><strong>AKSES ADMINISTRATOR</strong><span>Ruang Hadir · BKK Jawa Tengah</span></div>
+                <div><strong>AKSES ADMINISTRATOR</strong><span>SEMAR · BKK Jawa Tengah</span></div>
             </div>
             <h2 id="login-title">Selamat datang<br/>kembali</h2>
             <p className="muted">Masuk untuk mengelola kehadiran pegawai.</p>
@@ -78,7 +78,7 @@ export default function Login() {
                     <p className="login-account-hint" id="login-account-hint"><ShieldCheck size={16} aria-hidden="true"/><span>Gunakan akun yang diberikan Admin SDM.</span></p>
                 </div>
                 {Object.entries(form.errors).filter(([key])=>!['username','password'].includes(key)).map(([key,error])=><div className="error" role="alert" key={key}>{error}</div>)}
-                <button className="primary full login-submit" disabled={form.processing}><span>{form.processing?'Memproses…':'Masuk ke Ruang Hadir'}</span><ArrowRight size={21} aria-hidden="true"/></button>
+                <button className="primary full login-submit" disabled={form.processing}><span>{form.processing?'Memproses…':'Masuk ke SEMAR'}</span><ArrowRight size={21} aria-hidden="true"/></button>
             </form>
             <div className="login-support">
                 <CircleHelp size={26} aria-hidden="true"/>
