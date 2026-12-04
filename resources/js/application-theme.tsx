@@ -1,7 +1,7 @@
 import React, { useEffect } from 'react';
 import { usePage } from '@inertiajs/react';
 
-export type Appearance = {theme_colors: string[]; login_colors: string[]; sidebar_colors: string[]};
+export type Appearance = {theme_colors: string[]; login_colors: string[]; sidebar_colors: string[]; sidebar_icon_color?: string | null};
 export const defaultAppearance: Appearance = {theme_colors: ['#087D81'], login_colors: ['#DFEDF7', '#E4F2ED', '#F3F3DF'], sidebar_colors: ['#FFFFFF']};
 export function colorFill(colors: string[]) {
     const safe = colors.filter(color => /^#[0-9a-f]{6}$/i.test(color)).slice(0, 3);
@@ -39,6 +39,12 @@ export default function ApplicationTheme() {
         style.setProperty('--sidebar-active-ink', accentReadable ? accent : ink);
         style.setProperty('--sidebar-active-fill', accentReadable ? 'var(--soft)' : `color-mix(in srgb, ${ink} 16%, transparent)`);
         style.setProperty('--sidebar-logo-surface', sidebar.some(color => luminance(color) < .5) ? '#FFFFFF' : 'transparent');
+        const iconColor = appearance.sidebar_icon_color;
+        if (iconColor && /^#[0-9a-f]{6}$/i.test(iconColor)) {
+            style.setProperty('--sidebar-icon-color', iconColor);
+        } else {
+            style.removeProperty('--sidebar-icon-color');
+        }
     }, [JSON.stringify(appearance)]);
     return null;
 }

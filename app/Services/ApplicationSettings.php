@@ -14,6 +14,7 @@ class ApplicationSettings
         'theme_colors' => ['#087D81'],
         'login_colors' => ['#DFEDF7', '#E4F2ED', '#F3F3DF'],
         'sidebar_colors' => ['#FFFFFF'],
+        'sidebar_icon_color' => null,
         'support_contacts' => [],
     ];
 
@@ -26,7 +27,7 @@ class ApplicationSettings
 
     public function appearance(): array
     {
-        return array_intersect_key($this->values(), array_flip(['theme_colors', 'login_colors', 'sidebar_colors']));
+        return array_intersect_key($this->values(), array_flip(['theme_colors', 'login_colors', 'sidebar_colors', 'sidebar_icon_color']));
     }
 
     public function issueMobileToken(User $user, string $name): NewAccessToken

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import L from 'leaflet';
 import markerIcon from 'leaflet/dist/images/marker-icon.png';
 import markerIconRetina from 'leaflet/dist/images/marker-icon-2x.png';
@@ -27,10 +27,14 @@ export default function OpenStreetLocationMap({ initialView, selected, radius, o
     const latitude = selected?.lat;
     const longitude = selected?.lng;
 
-    useEffect(() => {
+    useLayoutEffect(() => {
         if (!canvas.current) return;
         const center = L.latLng(initialView.lat, initialView.lng);
-        const map = L.map(canvas.current, { scrollWheelZoom: false, maxZoom: 19 }).setView(center, 11);
+        const map = L.map(canvas.current, {
+            scrollWheelZoom: false, maxZoom: 19,
+            zoomAnimation: false, fadeAnimation: false, markerZoomAnimation: false,
+        }).setView(center, 11);
+        map.attributionControl.setPrefix(false);
         L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
             attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
         }).addTo(map);
@@ -48,12 +52,15 @@ export default function OpenStreetLocationMap({ initialView, selected, radius, o
         }
 
         return () => {
-            map.remove();
             instance.current = null;
+            map.stop();
+            marker.off();
+            map.off('click');
+            map.remove();
         };
     }, [editable, initialView]);
 
-    useEffect(() => {
+    useLayoutEffect(() => {
         const layers = instance.current;
         if (!layers) return;
         const { map, circle, marker } = layers;
@@ -67,10 +74,10 @@ export default function OpenStreetLocationMap({ initialView, selected, radius, o
         marker.setLatLng(point).addTo(map);
         if (radius > 0) {
             circle.setLatLng(point).setRadius(radius).addTo(map);
-            map.fitBounds(circle.getBounds(), { padding: [35, 35], maxZoom: 18 });
+            map.fitBounds(circle.getBounds(), { padding: [35, 35], maxZoom: 18, animate: false });
         } else {
             circle.remove();
-            map.setView(point, 17);
+            map.setView(point, 17, { animate: false });
         }
     }, [latitude, longitude, radius, editable, initialView]);
 

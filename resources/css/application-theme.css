@@ -45,10 +45,11 @@ html .calendar-period-grid .is-current-period{background:var(--soft)}
 
 html .sidebar{background:var(--sidebar-fill,#fff);color:var(--sidebar-ink,#10213b);border-right-color:color-mix(in srgb,var(--sidebar-ink,#10213b) 14%,transparent)}
 html .sidebar .nav-item,html .sidebar .sidebar-bottom strong{color:var(--sidebar-ink,#10213b)}
-html .sidebar .nav-item svg,html .sidebar .sidebar-label,html .sidebar .sidebar-bottom{color:color-mix(in srgb,var(--sidebar-ink,#10213b) 74%,transparent)}
+html .sidebar .sidebar-label,html .sidebar .sidebar-bottom{color:color-mix(in srgb,var(--sidebar-ink,#10213b) 74%,transparent)}
 html .sidebar .nav-item:hover{background:color-mix(in srgb,var(--sidebar-ink,#10213b) 7%,transparent)}
 html .sidebar .nav-item.active{background:var(--sidebar-active-fill,var(--soft));color:var(--sidebar-active-ink,var(--teal))}
-html .sidebar .nav-item.active svg{color:var(--sidebar-active-ink,var(--teal))}
+html .sidebar .nav-item > svg{color:var(--sidebar-icon-color,color-mix(in srgb,var(--sidebar-ink,#10213b) 74%,transparent))}
+html .sidebar .nav-item.active > svg{color:var(--sidebar-icon-color,var(--sidebar-active-ink,var(--teal)))}
 html .sidebar .sidebar-bottom{border-top-color:color-mix(in srgb,var(--sidebar-ink,#10213b) 14%,transparent)}
 html .sidebar .brand-logo,html .sidebar .brand-emblem{background:var(--sidebar-logo-surface,transparent);border-radius:8px}
 .appearance-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px;align-items:start}

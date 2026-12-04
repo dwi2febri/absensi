@@ -333,6 +333,7 @@ class AdminController extends Controller
             'login_colors.*' => ['required', 'string', 'regex:/^#[0-9a-fA-F]{6}$/'],
             'sidebar_colors' => 'sometimes|required|array|list|min:1|max:3',
             'sidebar_colors.*' => ['required', 'string', 'regex:/^#[0-9a-fA-F]{6}$/'],
+            'sidebar_icon_color' => ['sometimes', 'nullable', 'string', 'regex:/^#[0-9a-fA-F]{6}$/'],
             'support_contacts' => 'sometimes|array|list|max:10',
             'support_contacts.*' => 'required|array:name,phone',
             'support_contacts.*.name' => 'required|string|max:80',
