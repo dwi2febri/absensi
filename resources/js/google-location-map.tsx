@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Crosshair, LoaderCircle, MapPin } from 'lucide-react';
 import { GoogleCircle, GoogleMap, GoogleMarker, MarkerLibrary, PlaceSelection, loadGoogleMaps, loadGooglePlaces, mapPoint, onGoogleMapsAuthFailure } from './google-maps-loader';
+const OpenStreetLocationMap = lazy(() => import('./openstreet-location-map'));
 
 type Props = {
     apiKey: string; mapId?: string; latitude: number | null; longitude: number | null;
@@ -25,7 +26,11 @@ export default function GoogleLocationMap({ apiKey, mapId = 'DEMO_MAP_ID', latit
     const [searchMessage, setSearchMessage] = useState('');
     const pointRevision = useRef(0);
     const active = useRef(true);
+    const useFallback = !apiKey || !!error;
     const canSearch = !!onMove && ready && !error;
+    const openInGoogle = selected
+        ? `https://www.google.com/maps/search/?api=1&query=${selected.lat},${selected.lng}`
+        : 'https://www.google.com/maps/';
 
     useEffect(() => {
         active.current = true;
@@ -35,7 +40,7 @@ export default function GoogleLocationMap({ apiKey, mapId = 'DEMO_MAP_ID', latit
         if (!apiKey) return () => { active.current = false; };
         let cancelled = false;
         const removeAuthListener = onGoogleMapsAuthFailure(() => {
-            if (!cancelled) setError('Google Maps menolak akses. Periksa Maps JavaScript API, billing, dan pembatasan domain pada API key.');
+            if (!cancelled) setError('Google Maps menolak akses. Periksa kuota, billing, dan pembatasan domain API key.');
         });
         loadGoogleMaps(apiKey).then(({maps, marker}) => {
             if (cancelled || !canvas.current) return;
@@ -123,7 +128,7 @@ export default function GoogleLocationMap({ apiKey, mapId = 'DEMO_MAP_ID', latit
     useEffect(() => {
         pointRevision.current++;
         const map = instance.current;
-        if (!map || !ready) return;
+        if (!map || !ready || useFallback) return;
         if (!selected) {
             map.circle.setMap(null);
             if (map.marker) map.marker.map = null;
@@ -149,7 +154,7 @@ export default function GoogleLocationMap({ apiKey, mapId = 'DEMO_MAP_ID', latit
         map.circle.setMap(map.map);
         const bounds = map.circle.getBounds();
         if (bounds) map.map.fitBounds(bounds, 35);
-    }, [ready, latitude, longitude, radius]);
+    }, [ready, latitude, longitude, radius, useFallback]);
 
     const locate = () => {
         if (!navigator.geolocation) { setGpsMessage('Browser ini tidak mendukung lokasi perangkat. Pilih titik di peta.'); return; }
@@ -175,9 +180,18 @@ export default function GoogleLocationMap({ apiKey, mapId = 'DEMO_MAP_ID', latit
             {!searchReady && !searchMessage && <p role="status">Memuat pencarian tempat…</p>}
             {searchMessage && <p role="status">{searchMessage}</p>}
         </div>}
+        {useFallback && <div className="map-place-search">
+            <p role="status">{error || 'Google Maps belum dikonfigurasi.'} Peta cadangan OpenStreetMap aktif. <a href={openInGoogle} target="_blank" rel="noopener noreferrer">Buka Google Maps di tab baru</a></p>
+        </div>}
         <div className="google-map-frame">
-            <div ref={canvas} className="google-map-canvas" role="region" aria-label="Google Maps untuk memilih titik dan radius absensi"/>
-            {(!apiKey || !ready || error) && <div className="map-load-state" role={error ? 'alert' : 'status'}><MapPin size={26}/><strong>{!apiKey ? 'Google Maps belum dikonfigurasi' : error ? 'Peta belum dapat ditampilkan' : 'Memuat Google Maps…'}</strong><p>{!apiKey ? 'Koordinat tetap dapat diisi secara manual.' : error || 'Tunggu sebentar hingga peta selesai dimuat.'}</p></div>}
+            {useFallback
+                ? <Suspense fallback={<div className="map-load-state" role="status"><MapPin size={26}/><strong>Memuat peta cadangan…</strong></div>}>
+                    <OpenStreetLocationMap initialView={initialView} selected={selected} radius={radius} onMove={onMove}/>
+                </Suspense>
+                : <>
+                    <div ref={canvas} className="google-map-canvas" role="region" aria-label="Google Maps untuk memilih titik dan radius absensi"/>
+                    {!ready && <div className="map-load-state" role="status"><MapPin size={26}/><strong>Memuat Google Maps…</strong></div>}
+                </>}
         </div>
         {gpsMessage && <p className="map-gps-message" role="status">{gpsMessage}</p>}
         {!selected && ready && !error && <p className="map-gps-message">Peta awal berpusat di Semarang sebagai area pencarian. Koordinat baru terisi setelah Anda memilih titik.</p>}

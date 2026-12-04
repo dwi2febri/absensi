@@ -63,17 +63,20 @@ declare global {
 let pending: Promise<{ maps: MapsLibrary; marker: MarkerLibrary }> | null = null;
 const authFailureListeners = new Set<() => void>();
 let authHookInstalled = false;
+let authenticationFailed = false;
 
 export function onGoogleMapsAuthFailure(listener: () => void): () => void {
     authFailureListeners.add(listener);
     if (!authHookInstalled) {
         const previous = window.gm_authFailure;
         window.gm_authFailure = () => {
+            authenticationFailed = true;
             previous?.();
             authFailureListeners.forEach(callback => callback());
         };
         authHookInstalled = true;
     }
+    if (authenticationFailed) listener();
     return () => { authFailureListeners.delete(listener); };
 }
 
