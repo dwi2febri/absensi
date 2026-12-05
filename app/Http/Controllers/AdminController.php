@@ -37,6 +37,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Validation\Rule;
@@ -630,6 +631,9 @@ class AdminController extends Controller
             'daily_times.*.grace_minutes' => 'required|integer|min:0|max:120',
         ]);
         $data = [...$data, ...$daily];
+        if (array_key_exists('daily_times', $data) && ! Schema::hasColumn('shifts', 'daily_times')) {
+            throw ValidationException::withMessages(['daily_times' => 'Jam harian belum dapat disimpan. Jalankan php artisan migrate --force pada server, lalu simpan kembali.']);
+        }
         if (! empty($data['daily_times'])) {
             foreach ($data['weekdays'] ?? [1, 2, 3, 4, 5] as $weekday) {
                 if (! isset($data['daily_times'][$weekday])) {

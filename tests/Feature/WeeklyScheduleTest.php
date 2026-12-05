@@ -12,6 +12,8 @@ use App\Services\WorkCalendarService;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Inertia\Testing\AssertableInertia as Assert;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
@@ -154,5 +156,30 @@ class WeeklyScheduleTest extends TestCase
         $this->post('/admin/shifts', $payload)->assertSessionHasErrors('daily_times.1.end_time');
         $payload['daily_times'][1]['end_time'] = '25:00';
         $this->post('/admin/shifts', $payload)->assertSessionHasErrors('daily_times.1.end_time');
+    }
+
+    public function test_editing_saturday_is_persisted_and_returned_when_settings_are_reopened(): void
+    {
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $shift = Shift::create(['name' => 'Jam Kerja', 'start_time' => '07:45', 'end_time' => '16:00', 'grace_minutes' => 0, 'weekdays' => [6]]);
+        $this->actingAs($admin)->put('/admin/shifts/'.$shift->id, [
+            'name' => $shift->name, 'start_time' => '07:45', 'end_time' => '16:00', 'grace_minutes' => 0, 'weekdays' => [6], 'activate_all' => true,
+            'daily_times' => [6 => ['start_time' => '07:45', 'end_time' => '12:00', 'grace_minutes' => 0]],
+        ])->assertSessionHasNoErrors();
+        $this->assertSame('12:00', $shift->fresh()->daily_times[6]['end_time']);
+        $this->get('/admin/schedules')->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->where('data.shifts.0.daily_times.6.end_time', '12:00')
+            ->where('data.activePattern.shift_snapshot', fn ($snapshot) => json_decode($snapshot, true)['daily_times'][6]['end_time'] === '12:00'));
+    }
+
+    public function test_missing_daily_times_migration_shows_actionable_error(): void
+    {
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        Schema::shouldReceive('hasColumn')->once()->with('shifts', 'daily_times')->andReturn(false);
+        $this->actingAs($admin)->post('/admin/shifts', [
+            'name' => 'Jam Kerja', 'start_time' => '07:45', 'end_time' => '16:00', 'grace_minutes' => 0, 'weekdays' => [6],
+            'daily_times' => [6 => ['start_time' => '07:45', 'end_time' => '12:00', 'grace_minutes' => 0]],
+        ])->assertSessionHasErrors(['daily_times' => 'Jam harian belum dapat disimpan. Jalankan php artisan migrate --force pada server, lalu simpan kembali.']);
+        $this->assertDatabaseCount('shifts', 0);
     }
 }

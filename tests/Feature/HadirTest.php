@@ -17,6 +17,7 @@ use App\Services\FacePhotoMatcher;
 use App\Services\ReadOnlySimpegSource;
 use App\Services\ReportWriter;
 use App\Services\SimpegService;
+use App\Services\WorkCalendarService;
 use Carbon\CarbonImmutable;
 use Database\Seeders\OfficeSeeder;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
@@ -525,6 +526,37 @@ class HadirTest extends TestCase
         $this->withHeader('Authorization', '')->actingAs($admin)->get('/admin/attendance?from=2026-11-30&to=2026-11-30')
             ->assertOk()->assertInertia(fn (Assert $page) => $page->where('data.rows.data.0.check_in_similarity_percent', 90.5)
             ->where('data.rows.data.0.check_out_similarity_percent', 98.1));
+    }
+
+    public function test_saturday_repeated_checkout_after_noon_clears_early_exit(): void
+    {
+        [$employee, $user, $admin] = $this->staff();
+        $token = $user->createToken('Saturday', ['mobile'], now()->addDays(10))->plainTextToken;
+        $this->location($employee, $admin);
+        $this->face();
+        $shift = Shift::create([
+            'name' => 'BKK harian', 'start_time' => '07:45', 'end_time' => '17:00', 'grace_minutes' => 0,
+            'weekdays' => [1, 2, 3, 4, 5, 6],
+            'daily_times' => [6 => ['start_time' => '07:45', 'end_time' => '12:00', 'grace_minutes' => 0]],
+        ]);
+        app(WorkCalendarService::class)->activate($admin, $shift);
+        foreach ([['07:40', 'check-in', 0], ['11:00', 'check-out', 60], ['12:05', 'check-out', 0]] as $index => [$time, $action, $early]) {
+            $this->travelTo(CarbonImmutable::parse('2026-12-05 '.$time, 'Asia/Jakarta'));
+            $response = $this->withToken($token)->withHeader('Idempotency-Key', 'saturday-'.$index)
+                ->postJson('/api/v1/attendance/'.$action, $this->capture($token, $action))->assertOk();
+            if ($action === 'check-out') {
+                $response->assertJsonPath('attendance_session.early_minutes', $early);
+            }
+        }
+        $session = AttendanceSession::sole();
+        $this->assertSame('12:05', $session->check_out_at->setTimezone('Asia/Jakarta')->format('H:i'));
+        $this->assertSame(0, $session->early_minutes);
+        $this->assertDatabaseCount('attendance_events', 3);
+        $this->getJson('/api/v1/attendance/summary?from=2026-12-05&to=2026-12-05')->assertOk()->assertJsonPath('data.early_clock_out', 0);
+        $this->getJson('/api/v1/attendance/history?from=2026-12-05&to=2026-12-05')->assertOk()->assertJsonPath('data.0.early_minutes', 0);
+        auth()->forgetGuards();
+        $this->withHeader('Authorization', '')->actingAs($admin)->get('/admin/attendance?from=2026-12-05&to=2026-12-05')
+            ->assertOk()->assertInertia(fn (Assert $page) => $page->where('data.rows.data.0.early_minutes', 0));
     }
 
     public function test_checkout_without_checkin_records_only_exit_and_can_be_repeated(): void

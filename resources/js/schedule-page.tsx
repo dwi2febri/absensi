@@ -11,15 +11,15 @@ const decode = (value: any) => typeof value === 'string' ? JSON.parse(value) : v
 
 type DayTimes = {start_time:string;end_time:string;grace_minutes:number};
 const patternSummary = (shift:any, weekdays:number[]) => shift.daily_times
-    ? weekdays.map(day=>`${days[day-1].slice(0,3)} ${shift.daily_times[day]?.start_time?.slice(0,5)??shift.start_time.slice(0,5)}?${shift.daily_times[day]?.end_time?.slice(0,5)??shift.end_time.slice(0,5)}`).join(' | ')
-    : `${weekdays.map(day=>days[day-1].slice(0,3)).join(', ')} | ${shift.start_time.slice(0,5)}?${shift.end_time.slice(0,5)}`;
+    ? weekdays.map(day=>`${days[day-1].slice(0,3)} ${shift.daily_times[day]?.start_time?.slice(0,5)??shift.start_time.slice(0,5)} - ${shift.daily_times[day]?.end_time?.slice(0,5)??shift.end_time.slice(0,5)}`).join(' | ')
+    : `${weekdays.map(day=>days[day-1].slice(0,3)).join(', ')} | ${shift.start_time.slice(0,5)} - ${shift.end_time.slice(0,5)}`;
 
 function PatternForm({shift, canActivate, employeeCount}:any) {
     const form = useForm({name:shift.name, start_time:shift.start_time.slice(0,5), end_time:shift.end_time.slice(0,5), grace_minutes:shift.grace_minutes, weekdays:shift.weekdays ?? [1,2,3,4,5], daily_times:Object.fromEntries(days.map((_,index)=>[index+1,{start_time:shift.daily_times?.[index+1]?.start_time?.slice(0,5)??shift.start_time.slice(0,5),end_time:shift.daily_times?.[index+1]?.end_time?.slice(0,5)??shift.end_time.slice(0,5),grace_minutes:Number(shift.daily_times?.[index+1]?.grace_minutes??shift.grace_minutes)}])) as Record<string,DayTimes>, activate_all:canActivate});
     const selected: number[] = form.data.weekdays;
-    const changeDay = (day:number,field:keyof DayTimes,value:string|number) => form.setData('daily_times',{...form.data.daily_times,[day]:{...form.data.daily_times[day],[field]:value}});
+    const changeDay = (day:number,field:keyof DayTimes,value:string|number) => form.setData(current=>({...current,daily_times:{...current.daily_times,[day]:{...current.daily_times[day],[field]:value}}}));
     const applyBkkHours = () => form.setData({...form.data,start_time:'07:45',end_time:'17:00',weekdays:[1,2,3,4,5,6],daily_times:Object.fromEntries(days.map((_,index)=>[index+1,{start_time:'07:45',end_time:index===5?'12:00':'17:00',grace_minutes:form.data.grace_minutes}]))});
-    return <form className="weekly-pattern-form" onSubmit={event=>{event.preventDefault();form.put(`/admin/shifts/${shift.id}`,{preserveScroll:true});}}>
+    return <form className="weekly-pattern-form" onSubmit={event=>{event.preventDefault();form.put(`/admin/shifts/${shift.id}`,{preserveScroll:true,preserveState:'errors'});}}>
         <label>Nama pola<input required maxLength={100} value={form.data.name} onChange={event=>form.setData('name',event.target.value)}/></label>
         <div className="weekly-days-heading"><span>Hari kerja</span><div><button type="button" onClick={()=>form.setData('weekdays',[1,2,3,4,5])}>Senin-Jumat</button><button type="button" onClick={()=>form.setData('weekdays',[1,2,3,4,5,6])}>Senin-Sabtu</button></div></div>
         <div className="weekly-days" role="group" aria-label="Pilih hari kerja">{days.map((day,index)=><label key={day} className={selected.includes(index+1)?'checked':''}><input type="checkbox" checked={selected.includes(index+1)} onChange={event=>form.setData('weekdays',event.target.checked?[...selected,index+1].sort((a,b)=>a-b):selected.filter(item=>item!==index+1))}/><span>{day.slice(0,3)}</span></label>)}</div>
