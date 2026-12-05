@@ -182,4 +182,18 @@ class WeeklyScheduleTest extends TestCase
         ])->assertSessionHasErrors(['daily_times' => 'Jam harian belum dapat disimpan. Jalankan php artisan migrate --force pada server, lalu simpan kembali.']);
         $this->assertDatabaseCount('shifts', 0);
     }
+
+    public function test_edit_without_daily_times_cannot_silently_save_fallback_hours(): void
+    {
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $shift = Shift::create(['name' => 'Jam Kerja', 'start_time' => '07:45', 'end_time' => '16:00', 'grace_minutes' => 0, 'weekdays' => [6]]);
+
+        $this->actingAs($admin)->put('/admin/shifts/'.$shift->id, [
+            'name' => 'Perubahan tidak lengkap', 'start_time' => '07:45', 'end_time' => '16:00',
+            'grace_minutes' => 0, 'weekdays' => [6], 'activate_all' => true,
+        ])->assertSessionHasErrors('daily_times');
+
+        $this->assertSame('Jam Kerja', $shift->fresh()->name);
+        $this->assertDatabaseCount('weekly_schedule_activations', 0);
+    }
 }

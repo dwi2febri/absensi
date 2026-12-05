@@ -37,6 +37,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\URL;
@@ -622,6 +623,17 @@ class AdminController extends Controller
     public function shift(Request $r, ?Shift $shift = null): RedirectResponse
     {
         Access::manage($r->user());
+        if ($shift && ! $r->filled('daily_times')) {
+            Log::warning('Penyimpanan jadwal ditolak: jam harian tidak terkirim.', [
+                'shift_id' => $shift->id,
+                'user_id' => $r->user()->id,
+                'method' => $r->method(),
+                'content_type' => $r->header('Content-Type'),
+            ]);
+            throw ValidationException::withMessages([
+                'daily_times' => 'Jam harian tidak terkirim. Muat ulang halaman dengan Ctrl + Shift + R, lalu simpan kembali. Jika masih gagal, hubungi administrator untuk memeriksa request jadwal.',
+            ]);
+        }
         $data = $r->validate(['name' => 'required|string|max:100', 'start_time' => 'required|date_format:H:i', 'end_time' => 'required|date_format:H:i|different:start_time', 'grace_minutes' => 'required|integer|min:0|max:120', 'weekdays' => 'sometimes|required|array|min:1|max:7', 'weekdays.*' => 'required|integer|between:1,7|distinct', 'activate_all' => 'sometimes|boolean']);
         $daily = $r->validate([
             'daily_times' => 'sometimes|nullable|array:1,2,3,4,5,6,7',
