@@ -116,4 +116,43 @@ class WeeklyScheduleTest extends TestCase
         $this->assertEquals(5, $request->duration);
         $this->getJson('/api/v1/me/schedule?from=2026-01-01&to=2028-01-01')->assertUnprocessable();
     }
+
+    public function test_daily_times_are_used_by_mobile_and_attendance_without_changing_history(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-11-30 08:00', 'Asia/Jakarta'));
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $daily = [];
+        foreach (range(1, 6) as $day) {
+            $daily[$day] = ['start_time' => '07:45', 'end_time' => $day === 6 ? '12:00' : '17:00', 'grace_minutes' => 0];
+        }
+        $payload = ['name' => 'BKK harian', 'start_time' => '07:45', 'end_time' => '17:00', 'grace_minutes' => 0, 'weekdays' => range(1, 6), 'daily_times' => $daily, 'activate_all' => true];
+        $this->actingAs($admin)->post('/admin/shifts', $payload)->assertSessionHasNoErrors();
+        $shift = Shift::firstOrFail();
+        $employee = Employee::factory()->create();
+        Sanctum::actingAs(User::findOrFail($employee->user_id), ['mobile']);
+        $this->getJson('/api/v1/me/schedule?from=2026-12-04&to=2026-12-06')->assertOk()
+            ->assertJsonCount(2, 'data')->assertJsonPath('data.0.end_time', '17:00')->assertJsonPath('data.1.end_time', '12:00');
+        $this->travelTo(CarbonImmutable::parse('2026-12-05 11:00', 'Asia/Jakarta'));
+        $snapshot = app(AttendanceService::class)->schedule($employee, 'check-out');
+        $this->assertSame('2026-12-05T05:00:00+00:00', $snapshot['end']);
+        $this->travelTo(CarbonImmutable::parse('2026-12-07 08:00', 'Asia/Jakarta'));
+        $daily[6]['end_time'] = '13:00';
+        $this->actingAs($admin)->put('/admin/shifts/'.$shift->id, [...$payload, 'daily_times' => $daily])->assertSessionHasNoErrors();
+        $old = app(WorkCalendarService::class)->range($employee, '2026-12-05', '2026-12-05');
+        $this->assertSame('12:00', $old[0]['end_time']);
+        $new = app(WorkCalendarService::class)->range($employee, '2026-12-12', '2026-12-12');
+        $this->assertSame('13:00', $new[0]['end_time']);
+    }
+
+    public function test_daily_times_require_valid_hours_for_every_selected_day(): void
+    {
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $payload = ['name' => 'Harian', 'start_time' => '07:45', 'end_time' => '17:00', 'grace_minutes' => 0, 'weekdays' => [1, 6], 'daily_times' => [1 => ['start_time' => '07:45', 'end_time' => '17:00', 'grace_minutes' => 0]]];
+        $this->actingAs($admin)->post('/admin/shifts', $payload)->assertSessionHasErrors('daily_times');
+        $payload['weekdays'] = [1];
+        $payload['daily_times'][1]['end_time'] = '07:45';
+        $this->post('/admin/shifts', $payload)->assertSessionHasErrors('daily_times.1.end_time');
+        $payload['daily_times'][1]['end_time'] = '25:00';
+        $this->post('/admin/shifts', $payload)->assertSessionHasErrors('daily_times.1.end_time');
+    }
 }

@@ -622,6 +622,21 @@ class AdminController extends Controller
     {
         Access::manage($r->user());
         $data = $r->validate(['name' => 'required|string|max:100', 'start_time' => 'required|date_format:H:i', 'end_time' => 'required|date_format:H:i|different:start_time', 'grace_minutes' => 'required|integer|min:0|max:120', 'weekdays' => 'sometimes|required|array|min:1|max:7', 'weekdays.*' => 'required|integer|between:1,7|distinct', 'activate_all' => 'sometimes|boolean']);
+        $daily = $r->validate([
+            'daily_times' => 'sometimes|nullable|array:1,2,3,4,5,6,7',
+            'daily_times.*' => 'required|array:start_time,end_time,grace_minutes',
+            'daily_times.*.start_time' => 'required|date_format:H:i',
+            'daily_times.*.end_time' => 'required|date_format:H:i|different:daily_times.*.start_time',
+            'daily_times.*.grace_minutes' => 'required|integer|min:0|max:120',
+        ]);
+        $data = [...$data, ...$daily];
+        if (! empty($data['daily_times'])) {
+            foreach ($data['weekdays'] ?? [1, 2, 3, 4, 5] as $weekday) {
+                if (! isset($data['daily_times'][$weekday])) {
+                    throw ValidationException::withMessages(['daily_times' => 'Isi jam kerja untuk setiap hari yang dipilih.']);
+                }
+            }
+        }
         if ($r->boolean('activate_all')) {
             abort_unless(Access::global($r->user()), 403);
         }

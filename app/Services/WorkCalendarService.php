@@ -37,7 +37,7 @@ class WorkCalendarService
             abort_if($shift->trashed(), 404);
             DB::table('weekly_schedule_activations')->updateOrInsert(
                 ['effective_from' => today('Asia/Jakarta')->toDateString()],
-                ['shift_id' => $shift->id, 'shift_snapshot' => json_encode($shift->only(['name', 'start_time', 'end_time', 'grace_minutes'])),
+                ['shift_id' => $shift->id, 'shift_snapshot' => json_encode($shift->only(['name', 'start_time', 'end_time', 'grace_minutes', 'daily_times'])),
                     'weekdays' => json_encode($shift->weekdays ?? [1, 2, 3, 4, 5]), 'activated_by' => $actor->id,
                     'created_at' => now(), 'updated_at' => now()]
             );
@@ -49,11 +49,13 @@ class WorkCalendarService
     {
         $manual = DB::table('work_schedules')->join('shifts', 'shifts.id', '=', 'work_schedules.shift_id')
             ->where('employee_id', $employee->id)->whereBetween('work_date', [$from, $to])
-            ->select('work_schedules.id', 'work_date', 'shift_id', 'shifts.name', 'start_time', 'end_time', 'grace_minutes')->get()->keyBy('work_date');
+            ->select('work_schedules.id', 'work_date', 'shift_id', 'shifts.name', 'start_time', 'end_time', 'grace_minutes', 'daily_times')->get()->keyBy('work_date');
         $result = [];
         foreach ($this->workingDates($from, $to) as $date => $weekly) {
             if (isset($manual[$date])) {
-                $result[] = (array) $manual[$date];
+                $schedule = (array) $manual[$date];
+                $schedule['daily_times'] = json_decode($schedule['daily_times'] ?? 'null', true);
+                $result[] = $this->forDay($schedule, CarbonImmutable::parse($date)->isoWeekday());
             } elseif ($weekly !== null) {
                 $result[] = $weekly;
             }
@@ -79,7 +81,15 @@ class WorkCalendarService
 
                 continue;
             }
-            yield $date => [...json_decode($prior->shift_snapshot, true), 'id' => null, 'shift_id' => $prior->shift_id, 'work_date' => $date];
+            yield $date => $this->forDay([...json_decode($prior->shift_snapshot, true), 'id' => null, 'shift_id' => $prior->shift_id, 'work_date' => $date], $day->isoWeekday());
         }
+    }
+
+    private function forDay(array $schedule, int $weekday): array
+    {
+        $times = $schedule['daily_times'][$weekday] ?? [];
+        unset($schedule['daily_times']);
+
+        return [...$schedule, ...$times];
     }
 }

@@ -12,6 +12,6 @@ class Shift extends Record
 
     protected function casts(): array
     {
-        return ['weekdays' => 'array'];
+        return ['weekdays' => 'array', 'daily_times' => 'array'];
     }
 }
