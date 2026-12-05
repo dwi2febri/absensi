@@ -162,10 +162,12 @@ class WeeklyScheduleTest extends TestCase
     {
         $admin = User::factory()->create(['role' => 'super_admin']);
         $shift = Shift::create(['name' => 'Jam Kerja', 'start_time' => '07:45', 'end_time' => '16:00', 'grace_minutes' => 0, 'weekdays' => [6]]);
-        $this->actingAs($admin)->put('/admin/shifts/'.$shift->id, [
+        $daily = array_fill(1, 7, ['start_time' => '07:45', 'end_time' => '16:00', 'grace_minutes' => 0]);
+        $daily[6]['end_time'] = '12:00';
+        $this->actingAs($admin)->putJson('/admin/shifts/'.$shift->id, [
             'name' => $shift->name, 'start_time' => '07:45', 'end_time' => '16:00', 'grace_minutes' => 0, 'weekdays' => [6], 'activate_all' => true,
-            'daily_times' => [6 => ['start_time' => '07:45', 'end_time' => '12:00', 'grace_minutes' => 0]],
-        ])->assertSessionHasNoErrors();
+            'daily_times' => $daily,
+        ])->assertRedirect()->assertSessionHasNoErrors();
         $this->assertSame('12:00', $shift->fresh()->daily_times[6]['end_time']);
         $this->get('/admin/schedules')->assertOk()->assertInertia(fn (Assert $page) => $page
             ->where('data.shifts.0.daily_times.6.end_time', '12:00')

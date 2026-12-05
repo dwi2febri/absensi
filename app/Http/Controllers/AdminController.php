@@ -634,15 +634,20 @@ class AdminController extends Controller
                 'daily_times' => 'Jam harian tidak terkirim. Muat ulang halaman dengan Ctrl + Shift + R, lalu simpan kembali. Jika masih gagal, hubungi administrator untuk memeriksa request jadwal.',
             ]);
         }
-        $data = $r->validate(['name' => 'required|string|max:100', 'start_time' => 'required|date_format:H:i', 'end_time' => 'required|date_format:H:i|different:start_time', 'grace_minutes' => 'required|integer|min:0|max:120', 'weekdays' => 'sometimes|required|array|min:1|max:7', 'weekdays.*' => 'required|integer|between:1,7|distinct', 'activate_all' => 'sometimes|boolean']);
-        $daily = $r->validate([
-            'daily_times' => 'sometimes|nullable|array:1,2,3,4,5,6,7',
-            'daily_times.*' => 'required|array:start_time,end_time,grace_minutes',
-            'daily_times.*.start_time' => 'required|date_format:H:i',
-            'daily_times.*.end_time' => 'required|date_format:H:i|different:daily_times.*.start_time',
-            'daily_times.*.grace_minutes' => 'required|integer|min:0|max:120',
-        ]);
-        $data = [...$data, ...$daily];
+        try {
+            $data = $r->validate(['name' => 'required|string|max:100', 'start_time' => 'required|date_format:H:i', 'end_time' => 'required|date_format:H:i|different:start_time', 'grace_minutes' => 'required|integer|min:0|max:120', 'weekdays' => 'sometimes|required|array|min:1|max:7', 'weekdays.*' => 'required|integer|between:1,7|distinct', 'activate_all' => 'sometimes|boolean']);
+            $daily = $r->validate([
+                'daily_times' => 'sometimes|nullable|array:1,2,3,4,5,6,7',
+                'daily_times.*' => 'required|array:start_time,end_time,grace_minutes',
+                'daily_times.*.start_time' => 'required|date_format:H:i',
+                'daily_times.*.end_time' => 'required|date_format:H:i|different:daily_times.*.start_time',
+                'daily_times.*.grace_minutes' => 'required|integer|min:0|max:120',
+            ]);
+            $data = [...$data, ...$daily];
+        } catch (ValidationException $exception) {
+            Log::warning('Penyimpanan jadwal ditolak: validasi jam kerja gagal.', ['shift_id' => $shift?->id, 'errors' => $exception->errors()]);
+            throw $exception;
+        }
         if (array_key_exists('daily_times', $data) && ! Schema::hasColumn('shifts', 'daily_times')) {
             throw ValidationException::withMessages(['daily_times' => 'Jam harian belum dapat disimpan. Jalankan php artisan migrate --force pada server, lalu simpan kembali.']);
         }
@@ -661,6 +666,11 @@ class AdminController extends Controller
         $data['weekdays'] = array_map('intval', $data['weekdays'] ?? [1, 2, 3, 4, 5]);
         DB::transaction(function () use ($r, $shift, $data, $activate) {
             $shift ? $shift->update($data) : $shift = Shift::create($data);
+            $shift->refresh();
+            if (isset($data['daily_times']) && $shift->daily_times != $data['daily_times']) {
+                Log::error('Penyimpanan jadwal gagal: jam harian berbeda setelah dibaca ulang.', ['shift_id' => $shift->id]);
+                throw ValidationException::withMessages(['daily_times' => 'Jam harian gagal tersimpan. Periksa konfigurasi database dan log server.']);
+            }
             if ($activate) {
                 app(WorkCalendarService::class)->activate($r->user(), $shift);
             }
