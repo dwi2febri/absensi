@@ -29,6 +29,7 @@ use App\Services\NationalHolidayService;
 use App\Services\ReportService;
 use App\Services\RequestService;
 use App\Services\SimpegService;
+use App\Services\StorageManager;
 use App\Services\WorkCalendarService;
 use Carbon\Carbon;
 use Carbon\CarbonImmutable;
@@ -54,7 +55,7 @@ class AdminController extends Controller
     {
         abort_if($r->user()->role === 'pegawai', 403);
         $page = $page === 'reports' ? 'attendance' : $page;
-        if ($page === 'users') {
+        if (in_array($page, ['users', 'storage'], true)) {
             Access::manage($r->user());
         }
         if ($page === 'audit-logs') {
@@ -64,11 +65,11 @@ class AdminController extends Controller
             abort_unless(Access::global($r->user()), 403);
         }
         $validated = $r->validate(['from' => 'nullable|date_format:Y-m-d', 'to' => 'nullable|date_format:Y-m-d'.($r->filled('from') ? '|after_or_equal:from' : ''), 'similarity_range' => 'nullable|integer|in:0,25,50,75', 'branch_id' => 'nullable|integer', 'office_id' => 'nullable|integer', 'q' => 'nullable|string|max:100', 'status' => 'nullable|string|max:30', 'work_unit' => 'nullable|string|max:255', 'position' => 'nullable|string|max:255', 'job_level' => 'nullable|string|max:255', 'job_group' => 'nullable|string|max:255', 'employee_status' => 'nullable|in:active,inactive,all', 'per_page' => 'nullable|integer|in:15,25,50,100', 'leave_year' => 'nullable|integer|between:2020,2100', 'calendar_year' => 'nullable|integer|between:2020,2100',
-            'view' => 'nullable|in:recap', 'location_status' => 'nullable|in:available,missing', 'face_status' => 'nullable|in:registered,missing',
+            'storage_tab' => 'nullable|in:documents,recycle', 'view' => 'nullable|in:recap', 'location_status' => 'nullable|in:available,missing', 'face_status' => 'nullable|in:registered,missing',
             'selected_request' => 'nullable|integer|min:1', 'request_type' => 'nullable|in:cuti,koreksi', 'audit_action' => 'nullable|string|max:100',
         ]);
         $filters = [...$validated, 'from' => $r->input('from') ?: today('Asia/Jakarta')->toDateString(), 'to' => $r->input('to') ?: ($r->input('from') ?: today('Asia/Jakarta')->toDateString())];
-        if (in_array($page, ['requests', 'claims', 'overtime'], true)) {
+        if (in_array($page, ['requests', 'claims', 'overtime', 'storage'], true)) {
             $filters['from'] = $validated['from'] ?? null;
             $filters['to'] = $validated['to'] ?? null;
         }
@@ -90,6 +91,7 @@ class AdminController extends Controller
             'documents' => ['rows' => Document::where(fn ($q) => $q->where(fn ($q) => $q->whereNull('employee_id')->where(fn ($q) => $q->whereNull('office_id')->orWhereIn('office_id', $ids)))->orWhereIn('employee_id', Employee::whereIn('office_id', $ids)->select('id')))->orderByDesc('id')->paginate(15), 'employees' => Employee::whereIn('office_id', $ids)->where('active', true)->orderBy('name')->get(['id', 'name']), 'announcements' => Announcement::where(fn ($q) => $q->whereNull('office_id')->orWhereIn('office_id', $ids))->orderByDesc('id')->get()],
             'users' => ['rows' => User::whereIn('role', ['super_admin', 'admin_sdm', 'admin'])->when(! Access::global($user), fn ($q) => $q->where(fn ($q) => $q->whereIn('id', DB::table('audit_logs')->where('user_id', $user->id)->where('action', 'user.create')->select('subject'))->orWhere('id', $user->id)))->when(! empty($filters['q']), fn ($q) => $q->where(fn ($q) => $q->where('name', 'like', '%'.$filters['q'].'%')->orWhere('username', 'like', '%'.$filters['q'].'%')->orWhere('email', 'like', '%'.$filters['q'].'%')))->orderBy('name')->paginate(20)->withQueryString()],
             'audit-logs' => ['rows' => DB::table('audit_logs')->leftJoin('users', 'users.id', '=', 'audit_logs.user_id')->when(! Access::global($user), fn ($q) => $q->where('audit_logs.user_id', $user->id))->when(! empty($filters['q']), fn ($q) => $q->where(fn ($q) => $q->where('users.name', 'like', '%'.$filters['q'].'%')->orWhere('audit_logs.subject', 'like', '%'.$filters['q'].'%')))->when(! empty($filters['audit_action']), fn ($q) => $q->where('audit_logs.action', $filters['audit_action']))->whereBetween('audit_logs.created_at', [Carbon::parse($filters['from'], 'Asia/Jakarta')->startOfDay()->setTimezone(config('app.timezone')), Carbon::parse($filters['to'], 'Asia/Jakarta')->endOfDay()->setTimezone(config('app.timezone'))])->orderByDesc('audit_logs.id')->select('audit_logs.id', 'audit_logs.action', 'audit_logs.subject', 'audit_logs.created_at', 'users.name as user_name')->paginate(25)->withQueryString(), 'actions' => AuditLog::when(! Access::global($user), fn ($q) => $q->where('user_id', $user->id))->distinct()->orderBy('action')->pluck('action')],
+            'storage' => app(StorageManager::class)->data($user, $filters),
             'settings' => $this->settings($r),
             default => abort(404),
         };
@@ -155,7 +157,7 @@ class AdminController extends Controller
         abort_if($r->user()->role === 'pegawai', 403);
         abort_unless(Access::scope(Office::withTrashed(), $r->user(), 'id')->whereKey($attendance->employee_snapshot['office_id'] ?? 0)->exists(), 404);
         $events = AttendanceEvent::where('attendance_session_id', $attendance->id)->orderBy('id')->get();
-        $photoIds = DB::table('attendance_event_photos')->whereIn('attendance_event_id', $events->modelKeys())->pluck('attendance_event_id')->flip();
+        $photoIds = DB::table('attendance_event_photos')->whereNull('deleted_at')->whereIn('attendance_event_id', $events->modelKeys())->pluck('attendance_event_id')->flip();
         $effectiveIds = collect(['check-in', 'check-out'])->map(fn ($action) => $attendance->effectiveEvent($events, $action)?->id)->filter();
         $audits = AuditLog::where('action', 'attendance.correct')->where('subject', (string) $attendance->id)->orderByDesc('id')->get(['changes']);
 
@@ -591,6 +593,7 @@ class AdminController extends Controller
             }
             foreach ($assignments->whereNotIn('attendance_location_id', $targetIds) as $removed) {
                 if ($removed->valid_from > $today) {
+                    app(StorageManager::class)->archiveAssignment($removed, (int) $locked->office_id, $locked->name);
                     $removed->delete();
                 } else {
                     $removed->update(['valid_until' => today('Asia/Jakarta')->subDay()->toDateString()]);

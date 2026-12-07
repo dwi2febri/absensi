@@ -1,0 +1,148 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\LocationAssignment;
+use App\Models\Office;
+use App\Models\Shift;
+use App\Models\User;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+class StorageManager
+{
+    private function photoQuery(User $user): Builder
+    {
+        return DB::table('attendance_event_photos as p')
+            ->join('attendance_events as e', 'e.id', '=', 'p.attendance_event_id')
+            ->join('attendance_sessions as s', 's.id', '=', 'e.attendance_session_id')
+            ->join('employees as employee', 'employee.id', '=', 's.employee_id')
+            ->when(! Access::global($user), fn (Builder $query) => $query->whereIn('s.employee_snapshot->office_id', Access::officeIds($user)));
+    }
+
+    private function recycleQuery(User $user): Builder
+    {
+        $photos = $this->photoQuery($user)->whereNotNull('p.deleted_at')->selectRaw("p.attendance_event_id as id, 'photo' as kind, employee.name as title, employee.nip as subtitle, p.deleted_at, LENGTH(p.encrypted_photo) as bytes");
+        $offices = DB::table('offices')->whereNotNull('deleted_at')
+            ->when(! Access::global($user), fn (Builder $query) => $query->whereIn('id', Access::officeIds($user)))
+            ->selectRaw("id, 'office' as kind, name as title, code as subtitle, deleted_at, 0 as bytes");
+        $shifts = DB::table('shifts')->whereNotNull('deleted_at')
+            ->when(! Access::global($user), fn (Builder $query) => $query->whereRaw('1 = 0'))
+            ->selectRaw("id, 'shift' as kind, name as title, '' as subtitle, deleted_at, 0 as bytes");
+        $records = DB::table('recycled_records')->when(! Access::global($user), fn (Builder $query) => $query->whereIn('office_id', Access::officeIds($user)))
+            ->selectRaw("id, kind, title, '' as subtitle, deleted_at, LENGTH(payload) as bytes");
+
+        return DB::query()->fromSub($photos->unionAll($offices)->unionAll($shifts)->unionAll($records), 'recycled');
+    }
+
+    /** @param array<string, mixed> $filters */
+    public function data(User $user, array $filters): array
+    {
+        Access::manage($user);
+        $isBin = ($filters['storage_tab'] ?? '') === 'recycle';
+        $live = $this->photoQuery($user)->whereNull('p.deleted_at');
+        $bin = $this->recycleQuery($user);
+        $summary = [
+            'photos' => (clone $live)->count(),
+            'photo_bytes' => (int) (clone $live)->sum(DB::raw('LENGTH(p.encrypted_photo)')),
+            'recycled' => (clone $bin)->count(),
+            'recycled_bytes' => (int) (clone $bin)->sum('bytes'),
+        ];
+        $query = $isBin ? $bin : $live->selectRaw("p.attendance_event_id as id, 'photo' as kind, employee.name as title, employee.nip as subtitle, e.action, e.server_time as captured_at, LENGTH(p.encrypted_photo) as bytes");
+        $nameColumn = $isBin ? 'title' : 'employee.name';
+        $dateColumn = $isBin ? 'deleted_at' : 's.work_date';
+        $rows = $query->when(! empty($filters['q']), fn (Builder $q) => $q->where($nameColumn, 'like', '%'.$filters['q'].'%'))
+            ->when(! empty($filters['from']), fn (Builder $q) => $q->whereDate($dateColumn, '>=', $filters['from']))
+            ->when(! empty($filters['to']), fn (Builder $q) => $q->whereDate($dateColumn, '<=', $filters['to']))
+            ->orderByDesc($isBin ? 'deleted_at' : 'e.server_time')->orderByDesc('id')->paginate(24)->withQueryString();
+        $rows->through(function (object $row) use ($isBin): array {
+            return [...(array) $row, 'key' => $row->kind.':'.$row->id,
+                'photo_url' => $row->kind !== 'photo' ? null : ($isBin
+                    ? route('storage.photo', ['event' => $row->id])
+                    : route('attendance.photo', ['event' => $row->id])),
+            ];
+        });
+
+        return ['rows' => $rows, 'summary' => $summary, 'tab' => $isBin ? 'recycle' : 'documents'];
+    }
+
+    public function archiveAssignment(LocationAssignment $assignment, int $officeId, string $name): void
+    {
+        DB::table('recycled_records')->insert([
+            'kind' => 'assignment', 'source_id' => $assignment->id, 'office_id' => $officeId,
+            'title' => 'Penugasan lokasi '.$name, 'payload' => json_encode($assignment->getAttributes(), JSON_THROW_ON_ERROR), 'deleted_at' => now(),
+        ]);
+    }
+
+    /** @param list<string> $keys */
+    public function mutate(User $user, string $operation, array $keys): void
+    {
+        Access::manage($user);
+        DB::transaction(function () use ($user, $operation, $keys): void {
+            foreach ($keys as $key) {
+                [$kind, $id] = explode(':', $key);
+                $id = (int) $id;
+                if ($kind === 'photo') {
+                    $query = $this->photoQuery($user)->where('p.attendance_event_id', $id);
+                    $record = $query->lockForUpdate()->first(['p.attendance_event_id', 'p.deleted_at']);
+                    abort_unless($record, 404);
+                    $target = DB::table('attendance_event_photos')->where('attendance_event_id', $id);
+                    if ($operation === 'trash') {
+                        abort_if($record->deleted_at !== null, 404);
+                        $target->update(['deleted_at' => now()]);
+                    } else {
+                        abort_if($record->deleted_at === null, 404);
+                        $operation === 'restore' ? $target->update(['deleted_at' => null]) : $target->delete();
+                    }
+                } elseif (in_array($kind, ['office', 'shift'], true)) {
+                    abort_if($operation === 'trash', 422);
+                    if ($kind === 'office') {
+                        Access::office($user, $id);
+                    } else {
+                        abort_unless(Access::global($user), 403);
+                    }
+                    $model = ($kind === 'office' ? Office::onlyTrashed() : Shift::onlyTrashed())->lockForUpdate()->findOrFail($id);
+                    if ($operation === 'restore') {
+                        $model->restore();
+                    } else {
+                        $this->ensureUnreferenced($kind, $id);
+                        $model->forceDelete();
+                    }
+                } else {
+                    abort_if($operation === 'trash', 422);
+                    $record = DB::table('recycled_records')->where('id', $id)->where('kind', $kind)->lockForUpdate()->first();
+                    abort_unless($record, 404);
+                    Access::office($user, $record->office_id);
+                    if ($operation === 'restore') {
+                        $payload = json_decode($record->payload, true, 512, JSON_THROW_ON_ERROR);
+                        if (DB::table('employee_attendance_locations')->where('id', $payload['id'])->exists()
+                            || DB::table('employee_attendance_locations')->where('employee_id', $payload['employee_id'])->where('attendance_location_id', $payload['attendance_location_id'])->where('valid_from', $payload['valid_from'])->exists()) {
+                            throw ValidationException::withMessages(['items' => 'Penugasan pengganti sudah tersedia. Hapus permanen arsip ini jika tidak diperlukan.']);
+                        }
+                        Access::office($user, (int) DB::table('employees')->where('id', $payload['employee_id'])->value('office_id'));
+                        DB::table('employee_attendance_locations')->insert($payload);
+                    }
+                    DB::table('recycled_records')->where('id', $id)->delete();
+                }
+                Access::audit($user, 'storage.'.$operation, $key);
+            }
+        });
+    }
+
+    private function ensureUnreferenced(string $kind, int $id): void
+    {
+        $tables = $kind === 'office'
+            ? ['employees', 'attendance_locations', 'employee_assignments', 'employee_requests', 'documents', 'announcements', 'user_offices']
+            : ['work_schedules', 'weekly_schedule_activations'];
+        $column = $kind === 'office' ? 'office_id' : 'shift_id';
+        foreach ($tables as $table) {
+            if (DB::table($table)->where($column, $id)->exists()) {
+                throw ValidationException::withMessages(['items' => 'Data masih terhubung dengan penempatan atau riwayat. Pulihkan data ini atau biarkan di recycle bin.']);
+            }
+        }
+        if ($kind === 'office' && DB::table('attendance_sessions')->where('employee_snapshot->office_id', $id)->exists()) {
+            throw ValidationException::withMessages(['items' => 'Kantor masih digunakan dalam riwayat absensi dan tidak dapat dihapus permanen.']);
+        }
+    }
+}

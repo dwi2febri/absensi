@@ -1,0 +1,162 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\AttendanceEvent;
+use App\Models\AttendanceLocation;
+use App\Models\AttendanceSession;
+use App\Models\Employee;
+use App\Models\LocationAssignment;
+use App\Models\Office;
+use App\Models\Shift;
+use App\Models\User;
+use App\Services\AttendancePhotoStore;
+use App\Services\StorageManager;
+use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Testing\TestResponse;
+use Inertia\Testing\AssertableInertia as Assert;
+use Tests\TestCase;
+
+class StorageManagementTest extends TestCase
+{
+    use LazilyRefreshDatabase;
+
+    private function photo(): AttendanceEvent
+    {
+        $employee = Employee::factory()->create();
+        $location = AttendanceLocation::factory()->create(['office_id' => $employee->office_id]);
+        $session = AttendanceSession::create([
+            'employee_id' => $employee->id, 'work_date' => '2026-12-07', 'status' => 'hadir',
+            'check_in_at' => '2026-12-07 00:45:00', 'schedule_snapshot' => [],
+            'employee_snapshot' => ['office_id' => $employee->office_id, 'name' => $employee->name, 'nip' => $employee->nip],
+        ]);
+        $event = AttendanceEvent::create([
+            'attendance_session_id' => $session->id, 'attendance_location_id' => $location->id,
+            'action' => 'check-in', 'server_time' => $session->check_in_at,
+            'location_snapshot' => $location->toArray(), 'latitude' => -7, 'longitude' => 110,
+            'accuracy_m' => 10, 'distance_m' => 5, 'face_result' => ['similarity_percent' => 95], 'device_id' => 'phone',
+        ]);
+        app(AttendancePhotoStore::class)->store($event->id, base64_encode(UploadedFile::fake()->image('selfie.jpg')->getContent()));
+
+        return $event;
+    }
+
+    private function action(string $operation, array $items): TestResponse
+    {
+        return $this->from('/admin/storage')->post('/admin/storage/actions', ['operation' => $operation, 'items' => $items, 'confirmed' => true]);
+    }
+
+    public function test_photo_can_be_recycled_previewed_and_restored_without_changing_attendance(): void
+    {
+        $this->withoutVite();
+        $event = $this->photo();
+        $this->actingAs(User::factory()->create(['role' => 'super_admin']));
+        $this->get('/admin/storage')->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->where('page', 'storage')->where('data.summary.photos', 1)->where('data.rows.data.0.id', $event->id)
+            ->missing('data.rows.data.0.encrypted_photo'));
+        $original = app(AttendancePhotoStore::class)->read($event->id);
+        $this->action('trash', ['photo:'.$event->id])->assertSessionHasNoErrors()->assertRedirect('/admin/storage');
+        $this->assertNull(app(AttendancePhotoStore::class)->read($event->id));
+        $this->assertDatabaseHas('attendance_events', ['id' => $event->id]);
+        $this->assertDatabaseHas('attendance_sessions', ['id' => $event->attendance_session_id, 'check_in_at' => '2026-12-07 00:45:00']);
+        $this->get('/admin/attendance-events/'.$event->id.'/photo')->assertNotFound();
+        $this->get('/admin/storage/photos/'.$event->id)->assertOk()->assertHeader('Cache-Control', 'no-store, private');
+        $this->get('/admin/storage?storage_tab=recycle')->assertInertia(fn (Assert $page) => $page
+            ->where('data.summary.photos', 0)->where('data.summary.recycled', 1)->where('data.rows.data.0.kind', 'photo'));
+        $this->action('restore', ['photo:'.$event->id])->assertSessionHasNoErrors();
+        $this->assertSame($original, app(AttendancePhotoStore::class)->read($event->id));
+        $this->get('/admin/storage/photos/'.$event->id)->assertNotFound();
+    }
+
+    public function test_multiple_photos_can_be_permanently_deleted_only_after_recycling(): void
+    {
+        $one = $this->photo();
+        $two = $this->photo();
+        $keys = ['photo:'.$one->id, 'photo:'.$two->id];
+        $this->actingAs(User::factory()->create(['role' => 'super_admin']));
+        $this->action('purge', $keys)->assertNotFound();
+        $this->assertDatabaseCount('attendance_event_photos', 2);
+        $this->action('trash', $keys)->assertSessionHasNoErrors();
+        $this->action('purge', $keys)->assertSessionHasNoErrors();
+        $this->assertDatabaseCount('attendance_event_photos', 0);
+        $this->assertDatabaseCount('attendance_events', 2);
+        $this->assertDatabaseCount('attendance_sessions', 2);
+        $this->assertDatabaseHas('audit_logs', ['action' => 'storage.purge', 'subject' => $keys[0]]);
+        $this->action('restore', $keys)->assertNotFound();
+    }
+
+    public function test_storage_is_admin_only_and_bulk_mutations_are_scoped_and_atomic(): void
+    {
+        $this->withoutVite();
+        $one = $this->photo();
+        $two = $this->photo();
+        $this->get('/admin/storage')->assertRedirect('/login');
+        foreach (['pegawai', 'admin'] as $role) {
+            $this->actingAs(User::factory()->create(['role' => $role, 'all_offices' => true]));
+            $this->get('/admin/storage')->assertForbidden();
+            $this->action('trash', ['photo:'.$one->id])->assertForbidden();
+            $this->get('/admin/storage/photos/'.$one->id)->assertForbidden();
+        }
+        $admin = User::factory()->create(['role' => 'admin_sdm', 'all_offices' => false]);
+        $officeId = AttendanceSession::findOrFail($one->attendance_session_id)->employee_snapshot['office_id'];
+        DB::table('user_offices')->insert(['user_id' => $admin->id, 'office_id' => $officeId]);
+        $this->actingAs($admin)->get('/admin/storage')->assertInertia(fn (Assert $page) => $page->where('data.summary.photos', 1)->where('data.rows.total', 1));
+        $this->action('trash', ['photo:'.$one->id, 'photo:'.$two->id])->assertNotFound();
+        $this->assertDatabaseHas('attendance_event_photos', ['attendance_event_id' => $one->id, 'deleted_at' => null]);
+        $this->actingAs(User::factory()->create(['role' => 'super_admin']));
+        $this->action('trash', ['photo:'.$two->id]);
+        $this->actingAs($admin)->get('/admin/storage/photos/'.$two->id)->assertNotFound();
+        $this->action('restore', ['photo:'.$two->id])->assertNotFound();
+        $this->action('purge', ['photo:'.$two->id])->assertNotFound();
+    }
+
+    public function test_existing_deleted_offices_and_patterns_are_available_and_can_be_restored(): void
+    {
+        $this->withoutVite();
+        $office = Office::factory()->create();
+        $this->actingAs(User::factory()->create(['role' => 'super_admin']));
+        $this->delete('/admin/offices/'.$office->id)->assertSessionHasNoErrors();
+        $shift = Shift::create(['name' => 'Jadwal lama', 'start_time' => '07:45', 'end_time' => '17:00', 'grace_minutes' => 0]);
+        $this->delete('/admin/shifts/'.$shift->id)->assertSessionHasNoErrors();
+        $this->get('/admin/storage?storage_tab=recycle')->assertInertia(fn (Assert $page) => $page->where('data.rows.total', 2));
+        $this->action('restore', ['office:'.$office->id, 'shift:'.$shift->id])->assertSessionHasNoErrors();
+        $this->assertNotNull(Office::find($office->id));
+        $this->assertFalse($office->fresh()->active);
+        $this->assertNotNull(Shift::find($shift->id));
+    }
+
+    public function test_permanent_deletion_of_a_referenced_office_is_blocked(): void
+    {
+        $event = $this->photo();
+        $office = Office::findOrFail(AttendanceSession::findOrFail($event->attendance_session_id)->employee_snapshot['office_id']);
+        $office->delete();
+        $this->actingAs(User::factory()->create(['role' => 'super_admin']));
+        $this->action('purge', ['office:'.$office->id])->assertSessionHasErrors('items');
+        $this->assertSoftDeleted($office);
+        $this->assertDatabaseHas('attendance_events', ['id' => $event->id]);
+    }
+
+    public function test_actions_require_confirmation_and_allowlisted_ids(): void
+    {
+        $this->actingAs(User::factory()->create(['role' => 'super_admin']));
+        $this->post('/admin/storage/actions', ['operation' => 'purge', 'items' => ['users:1']])->assertSessionHasErrors(['confirmed', 'items.0']);
+        $this->action('trash', [])->assertSessionHasErrors('items');
+    }
+
+    public function test_archived_location_assignment_can_be_restored(): void
+    {
+        $employee = Employee::factory()->create();
+        $location = AttendanceLocation::factory()->create(['office_id' => $employee->office_id]);
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $assignment = LocationAssignment::create(['employee_id' => $employee->id, 'attendance_location_id' => $location->id, 'valid_from' => '2026-12-10', 'allow_check_in' => true, 'allow_check_out' => true, 'assigned_by' => $admin->id, 'assignment_reason' => 'Acara']);
+        app(StorageManager::class)->archiveAssignment($assignment, $employee->office_id, $employee->name);
+        $id = DB::table('recycled_records')->value('id');
+        $assignment->delete();
+        $this->actingAs($admin);
+        $this->action('restore', ['assignment:'.$id])->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('employee_attendance_locations', ['id' => $assignment->id, 'employee_id' => $employee->id]);
+        $this->assertDatabaseCount('recycled_records', 0);
+    }
+}

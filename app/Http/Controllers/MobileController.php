@@ -319,7 +319,7 @@ class MobileController extends Controller
         $events = AttendanceEvent::where('attendance_session_id', $session->id)
             ->whereIn('action', ['check-in', 'check-out'])->orderBy('id')
             ->get(['id', 'action', 'server_time', 'latitude', 'longitude', 'accuracy_m', 'location_snapshot']);
-        $photos = DB::table('attendance_event_photos')->whereIn('attendance_event_id', $events->modelKeys())->pluck('attendance_event_id')->flip();
+        $photos = DB::table('attendance_event_photos')->whereNull('deleted_at')->whereIn('attendance_event_id', $events->modelKeys())->pluck('attendance_event_id')->flip();
         $effective = [
             'check-in' => $session->effectiveEvent($events, 'check-in')?->id,
             'check-out' => $session->effectiveEvent($events, 'check-out')?->id,

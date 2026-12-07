@@ -49,7 +49,7 @@ class AttendancePhotoStore
 
     public function read(int $eventId): ?string
     {
-        $value = DB::table('attendance_event_photos')->where('attendance_event_id', $eventId)->value('encrypted_photo');
+        $value = DB::table('attendance_event_photos')->where('attendance_event_id', $eventId)->whereNull('deleted_at')->value('encrypted_photo');
         try {
             return $value === null ? null : Crypt::decryptString($value);
         } catch (DecryptException) {

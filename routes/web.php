@@ -3,6 +3,7 @@
 use App\Http\Controllers\AdminController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\ReportController;
+use App\Http\Controllers\StorageController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', function () {
@@ -39,6 +40,8 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::get('/admin/attendance-events/{event}/photo', [AdminController::class, 'attendancePhoto'])->name('attendance.photo');
     Route::get('/admin/location-assignment-options', [AdminController::class, 'locationAssignmentOptions'])->name('locations.options');
     Route::post('/admin/location-assignments/bulk', [AdminController::class, 'assign'])->name('locations.bulk');
+    Route::post('/admin/storage/actions', [StorageController::class, 'update'])->name('storage.actions');
+    Route::get('/admin/storage/photos/{event}', [StorageController::class, 'photo'])->name('storage.photo');
     Route::get('/admin/{page}', [AdminController::class, 'index'])->name('admin.page');
     Route::get('/admin/offices/{office}/locations', [AdminController::class, 'officeLocations'])->name('offices.locations');
     Route::post('/admin/offices', [AdminController::class, 'office']);
