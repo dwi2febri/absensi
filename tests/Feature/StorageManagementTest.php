@@ -12,6 +12,7 @@ use App\Models\Shift;
 use App\Models\User;
 use App\Services\AttendancePhotoStore;
 use App\Services\StorageManager;
+use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
@@ -55,6 +56,7 @@ class StorageManagementTest extends TestCase
         $this->actingAs(User::factory()->create(['role' => 'super_admin']));
         $this->get('/admin/storage')->assertOk()->assertInertia(fn (Assert $page) => $page
             ->where('page', 'storage')->where('data.summary.photos', 1)->where('data.rows.data.0.id', $event->id)
+            ->where('data.rows.data.0.captured_at', '2026-12-07T00:45:00.000000Z')
             ->missing('data.rows.data.0.encrypted_photo'));
         $original = app(AttendancePhotoStore::class)->read($event->id);
         $this->action('trash', ['photo:'.$event->id])->assertSessionHasNoErrors()->assertRedirect('/admin/storage');
@@ -68,6 +70,24 @@ class StorageManagementTest extends TestCase
         $this->action('restore', ['photo:'.$event->id])->assertSessionHasNoErrors();
         $this->assertSame($original, app(AttendancePhotoStore::class)->read($event->id));
         $this->get('/admin/storage/photos/'.$event->id)->assertNotFound();
+    }
+
+    public function test_photo_and_recycle_dates_remain_correct_at_midnight_in_wib(): void
+    {
+        $this->withoutVite();
+        $event = $this->photo();
+        $event->update(['server_time' => '2026-12-06 17:36:00']);
+        $this->actingAs(User::factory()->create(['role' => 'super_admin']));
+        $this->get('/admin/storage?from=2026-12-07&to=2026-12-07')->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->where('data.rows.total', 1)->where('data.rows.data.0.captured_at', '2026-12-06T17:36:00.000000Z'));
+
+        $this->travelTo(CarbonImmutable::parse('2026-12-06 18:00:00', 'UTC'));
+        $this->action('trash', ['photo:'.$event->id])->assertSessionHasNoErrors();
+        $this->get('/admin/storage?storage_tab=recycle&from=2026-12-07&to=2026-12-07')->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->where('data.rows.total', 1)->where('data.rows.data.0.deleted_at', '2026-12-06T18:00:00.000000Z'));
+        $this->get('/admin/storage?storage_tab=recycle&from=2026-12-06&to=2026-12-06')->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->where('data.rows.total', 0));
+        $this->travelBack();
     }
 
     public function test_multiple_photos_can_be_permanently_deleted_only_after_recycling(): void

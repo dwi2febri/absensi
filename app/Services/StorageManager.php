@@ -6,6 +6,7 @@ use App\Models\LocationAssignment;
 use App\Models\Office;
 use App\Models\Shift;
 use App\Models\User;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -53,10 +54,17 @@ class StorageManager
         $nameColumn = $isBin ? 'title' : 'employee.name';
         $dateColumn = $isBin ? 'deleted_at' : 's.work_date';
         $rows = $query->when(! empty($filters['q']), fn (Builder $q) => $q->where($nameColumn, 'like', '%'.$filters['q'].'%'))
-            ->when(! empty($filters['from']), fn (Builder $q) => $q->whereDate($dateColumn, '>=', $filters['from']))
-            ->when(! empty($filters['to']), fn (Builder $q) => $q->whereDate($dateColumn, '<=', $filters['to']))
+            ->when(! empty($filters['from']), fn (Builder $q) => $isBin
+                ? $q->where($dateColumn, '>=', CarbonImmutable::parse($filters['from'], 'Asia/Jakarta')->startOfDay()->setTimezone(config('app.timezone')))
+                : $q->whereDate($dateColumn, '>=', $filters['from']))
+            ->when(! empty($filters['to']), fn (Builder $q) => $isBin
+                ? $q->where($dateColumn, '<', CarbonImmutable::parse($filters['to'], 'Asia/Jakarta')->addDay()->startOfDay()->setTimezone(config('app.timezone')))
+                : $q->whereDate($dateColumn, '<=', $filters['to']))
             ->orderByDesc($isBin ? 'deleted_at' : 'e.server_time')->orderByDesc('id')->paginate(24)->withQueryString();
         $rows->through(function (object $row) use ($isBin): array {
+            $dateColumn = $isBin ? 'deleted_at' : 'captured_at';
+            $row->{$dateColumn} = CarbonImmutable::parse($row->{$dateColumn}, config('app.timezone'))->toISOString();
+
             return [...(array) $row, 'key' => $row->kind.':'.$row->id,
                 'photo_url' => $row->kind !== 'photo' ? null : ($isBin
                     ? route('storage.photo', ['event' => $row->id])
