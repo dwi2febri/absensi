@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, router } from '@inertiajs/react';
-import { Folder, Image, RotateCcw, Trash2, X } from 'lucide-react';
+import { Folder, Image, LayoutGrid, List, RotateCcw, Trash2, X } from 'lucide-react';
 import { DataTable, Empty, Pagination, dateTime } from './components';
 import { DateControl } from './controls';
 
@@ -30,6 +30,20 @@ export default function StoragePage({ data, filters }: { data: any; filters: any
     const isBin = data.tab === 'recycle';
     const averagePhotoBytes = data.summary.photos > 0 ? data.summary.photo_bytes / data.summary.photos : 0;
     const items: Item[] = data.rows.data;
+    const [layout, setLayout] = useState<'grid' | 'list'>(() => {
+        try {
+            return typeof window !== 'undefined' && window.localStorage.getItem('siabsen.storage.layout') === 'list' ? 'list' : 'grid';
+        } catch {
+            return 'grid';
+        }
+    });
+    useEffect(() => {
+        try {
+            window.localStorage.setItem('siabsen.storage.layout', layout);
+        } catch {
+            // Keep the view usable when browser storage is unavailable.
+        }
+    }, [layout]);
     const [selected, setSelected] = useState<string[]>([]);
     const [preview, setPreview] = useState<Item | null>(null);
     const [confirmation, setConfirmation] = useState<{ operation: Operation; keys: string[] } | null>(null);
@@ -75,12 +89,27 @@ export default function StoragePage({ data, filters }: { data: any; filters: any
         </form>
         <div className="flex flex-wrap items-center justify-between gap-3">
             <label className="flex items-center gap-2"><input type="checkbox" checked={allChecked} disabled={!items.length} onChange={() => setSelected(allChecked ? [] : items.map(item => item.key))}/>Pilih halaman ini <span className="muted">({selected.length} dipilih)</span></label>
-            <div className="flex gap-2">{isBin && <button type="button" className="secondary" disabled={!selected.length} onClick={() => ask('restore', selected)}><RotateCcw size={16}/>Pulihkan</button>}<button type="button" className="secondary" disabled={!selected.length} onClick={() => ask(isBin ? 'purge' : 'trash', selected)}><Trash2 size={16}/>{isBin ? 'Hapus permanen' : 'Hapus foto'}</button></div>
+            <div className="flex flex-wrap items-center gap-3">
+                {!isBin && <div role="group" aria-label="Tampilan foto" className="flex gap-1 rounded-lg border border-slate-200 p-1">
+                    <button type="button" className={layout === 'grid' ? 'primary' : 'secondary'} aria-pressed={layout === 'grid'} onClick={() => setLayout('grid')}><LayoutGrid size={16}/>Grid</button>
+                    <button type="button" className={layout === 'list' ? 'primary' : 'secondary'} aria-pressed={layout === 'list'} onClick={() => setLayout('list')}><List size={16}/>Daftar</button>
+                </div>}
+                {isBin && <button type="button" className="secondary" disabled={!selected.length} onClick={() => ask('restore', selected)}><RotateCcw size={16}/>Pulihkan</button>}<button type="button" className="secondary" disabled={!selected.length} onClick={() => ask(isBin ? 'purge' : 'trash', selected)}><Trash2 size={16}/>{isBin ? 'Hapus permanen' : 'Hapus foto'}</button>
+            </div>
         </div>
         {isBin ? <section className="panel"><DataTable headers={['Pilih', 'Nama data', 'Jenis', 'Dihapus pada', 'Ukuran', 'Tindakan']} empty={!items.length} emptyTitle="Recycle bin kosong" emptyDescription="Data yang dihapus akan ditampilkan di sini.">
             {items.map(item => <tr key={item.key}><td><input type="checkbox" aria-label={`Pilih ${item.title}`} checked={selected.includes(item.key)} onChange={() => toggle(item.key)}/></td><td><strong>{item.title}</strong><small className="cell-sub">{item.subtitle}</small></td><td>{kinds[item.kind] || item.kind}</td><td>{dateTime(item.deleted_at)}</td><td>{size(item.bytes)}</td><td><div className="flex flex-wrap gap-2">{item.photo_url && <button type="button" className="text-button" onClick={() => setPreview(item)}>Preview</button>}<button type="button" className="text-button" onClick={() => ask('restore', [item.key])}>Pulihkan</button><button type="button" className="text-button" onClick={() => ask('purge', [item.key])}>Hapus permanen</button></div></td></tr>)}
         </DataTable><Pagination rows={data.rows}/></section> : <section>
-            {!items.length ? <div className="panel"><Empty title="Belum ada foto absensi" description="Coba ubah pencarian atau rentang tanggal."/></div> : <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">{items.map(item => <article key={item.key} className="panel overflow-hidden">
+            {!items.length ? <div className="panel"><Empty title="Belum ada foto absensi" description="Coba ubah pencarian atau rentang tanggal."/></div> : layout === 'list' ? <div className="panel"><DataTable headers={['Pilih', 'Foto', 'Pegawai / NIP', 'Presensi', 'Waktu (WIB)', 'Ukuran', 'Tindakan']}>
+                {items.map(item => <tr key={item.key}>
+                    <td><input type="checkbox" aria-label={`Pilih ${item.title}`} checked={selected.includes(item.key)} onChange={() => toggle(item.key)}/></td>
+                    <td><button type="button" className="block rounded-lg bg-slate-100" onClick={() => setPreview(item)} aria-label={`Preview foto ${item.title}`}><img loading="lazy" src={item.photo_url!} alt={`Foto absensi ${item.title}`} className="h-16 w-16 rounded-lg object-contain"/></button></td>
+                    <td><strong>{item.title}</strong><small className="cell-sub">{item.subtitle}</small></td>
+                    <td className="whitespace-nowrap">{item.action === 'check-in' ? 'Clock In' : 'Clock Out'}</td>
+                    <td className="whitespace-nowrap">{dateTime(item.captured_at)}</td><td className="whitespace-nowrap">{size(item.bytes)}</td>
+                    <td><div className="flex gap-3 whitespace-nowrap"><button type="button" className="text-button" onClick={() => setPreview(item)}>Preview</button><button type="button" className="text-button" onClick={() => ask('trash', [item.key])}>Hapus foto</button></div></td>
+                </tr>)}
+            </DataTable></div> : <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">{items.map(item => <article key={item.key} className="panel overflow-hidden">
                 <div className="relative bg-slate-100"><button type="button" className="block w-full" onClick={() => setPreview(item)} aria-label={`Preview foto ${item.title}`}><img loading="lazy" src={item.photo_url!} alt={`Foto absensi ${item.title}`} className="h-48 w-full object-contain"/></button><input type="checkbox" className="absolute top-3 left-3" aria-label={`Pilih ${item.title}`} checked={selected.includes(item.key)} onChange={() => toggle(item.key)}/></div>
                 <div className="space-y-2 p-4"><strong>{item.title}</strong><p className="muted text-sm">{item.subtitle} · {item.action === 'check-in' ? 'Clock In' : 'Clock Out'}</p><p className="text-sm">{dateTime(item.captured_at)}</p><div className="flex items-center justify-between"><small className="muted">{size(item.bytes)}</small><button type="button" className="text-button" onClick={() => ask('trash', [item.key])}>Hapus foto</button></div></div>
             </article>)}</div>}
