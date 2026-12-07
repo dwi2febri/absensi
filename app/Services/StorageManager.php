@@ -75,11 +75,17 @@ class StorageManager
         ]);
     }
 
-    /** @param list<string> $keys */
-    public function mutate(User $user, string $operation, array $keys): void
+    /**
+     * @param  list<string>  $keys
+     * @return array{processed: int, skipped: list<string>}
+     */
+    public function mutate(User $user, string $operation, array $keys): array
     {
         Access::manage($user);
-        DB::transaction(function () use ($user, $operation, $keys): void {
+
+        return DB::transaction(function () use ($user, $operation, $keys): array {
+            $processed = 0;
+            $skipped = [];
             foreach ($keys as $key) {
                 [$kind, $id] = explode(':', $key);
                 $id = (int) $id;
@@ -106,7 +112,16 @@ class StorageManager
                     if ($operation === 'restore') {
                         $model->restore();
                     } else {
-                        $this->ensureUnreferenced($kind, $id);
+                        try {
+                            $this->ensureUnreferenced($kind, $id);
+                        } catch (ValidationException $exception) {
+                            $skipped[] = $model->name.': '.implode(' ', $exception->errors()['items']);
+
+                            continue;
+                        }
+                        if ($kind === 'office') {
+                            DB::table('attendance_locations')->where('office_id', $id)->delete();
+                        }
                         $model->forceDelete();
                     }
                 } else {
@@ -126,14 +141,20 @@ class StorageManager
                     DB::table('recycled_records')->where('id', $id)->delete();
                 }
                 Access::audit($user, 'storage.'.$operation, $key);
+                $processed++;
             }
+            if ($processed === 0 && $skipped !== []) {
+                throw ValidationException::withMessages(['items' => implode(' ', $skipped)]);
+            }
+
+            return ['processed' => $processed, 'skipped' => $skipped];
         });
     }
 
     private function ensureUnreferenced(string $kind, int $id): void
     {
         $tables = $kind === 'office'
-            ? ['employees', 'attendance_locations', 'employee_assignments', 'employee_requests', 'documents', 'announcements', 'user_offices']
+            ? ['employees', 'employee_assignments', 'employee_requests', 'documents', 'announcements', 'user_offices', 'recycled_records']
             : ['work_schedules', 'weekly_schedule_activations'];
         $column = $kind === 'office' ? 'office_id' : 'shift_id';
         foreach ($tables as $table) {
@@ -143,6 +164,17 @@ class StorageManager
         }
         if ($kind === 'office' && DB::table('attendance_sessions')->where('employee_snapshot->office_id', $id)->exists()) {
             throw ValidationException::withMessages(['items' => 'Kantor masih digunakan dalam riwayat absensi dan tidak dapat dihapus permanen.']);
+        }
+        if ($kind === 'office') {
+            $locations = DB::table('attendance_locations')->where('office_id', $id)->lockForUpdate()->pluck('id');
+            foreach (['attendance_events', 'employee_attendance_locations'] as $table) {
+                if (DB::table($table)->whereIn('attendance_location_id', $locations)->exists()) {
+                    throw ValidationException::withMessages(['items' => 'Titik absensi kantor masih digunakan dalam riwayat atau penugasan lokasi.']);
+                }
+            }
+            if (DB::table('recycled_records')->where('kind', 'assignment')->whereIn('payload->attendance_location_id', $locations)->exists()) {
+                throw ValidationException::withMessages(['items' => 'Titik absensi kantor masih terhubung dengan penugasan di recycle bin.']);
+            }
         }
     }
 }

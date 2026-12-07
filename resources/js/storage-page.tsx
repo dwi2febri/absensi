@@ -28,6 +28,7 @@ function StorageDialog({ title, close, children }: { title: string; close: () =>
 
 export default function StoragePage({ data, filters }: { data: any; filters: any }) {
     const isBin = data.tab === 'recycle';
+    const averagePhotoBytes = data.summary.photos > 0 ? data.summary.photo_bytes / data.summary.photos : 0;
     const items: Item[] = data.rows.data;
     const [selected, setSelected] = useState<string[]>([]);
     const [preview, setPreview] = useState<Item | null>(null);
@@ -58,7 +59,7 @@ export default function StoragePage({ data, filters }: { data: any; filters: any
     const allChecked = items.length > 0 && items.every(item => selected.includes(item.key));
     return <div className="space-y-5">
         <div className="grid gap-4 sm:grid-cols-3">
-            <section className="panel p-5"><div className="flex items-center gap-2 text-slate-500"><Image size={18}/>Foto absensi</div><p className="mt-3 text-2xl font-semibold">{data.summary.photos.toLocaleString('id-ID')}</p><small>{size(data.summary.photo_bytes)} tersimpan</small></section>
+            <section className="panel p-5"><div className="flex items-center gap-2 text-slate-500"><Image size={18}/>Foto absensi</div><p className="mt-3 text-2xl font-semibold">{data.summary.photos.toLocaleString('id-ID')}</p><small>{size(data.summary.photo_bytes)} tersimpan</small><p className="mt-2 text-sm text-slate-500">Rata-rata {size(averagePhotoBytes)} / foto tersimpan</p></section>
             <section className="panel p-5"><div className="flex items-center gap-2 text-slate-500"><Trash2 size={18}/>Recycle bin</div><p className="mt-3 text-2xl font-semibold">{data.summary.recycled.toLocaleString('id-ID')}</p><small>{size(data.summary.recycled_bytes)} masih tersimpan</small></section>
             <section className="panel p-5"><div className="flex items-center gap-2 font-semibold"><Folder size={18}/>Kelola penyimpanan</div><p className="mt-3 text-sm text-slate-500">Foto yang dihapus masuk ke recycle bin. Hapus permanen untuk membersihkan data; transaksi absensi tetap tersimpan.</p></section>
         </div>
@@ -89,7 +90,7 @@ export default function StoragePage({ data, filters }: { data: any; filters: any
         {preview && <StorageDialog title="Preview foto absensi" close={() => setPreview(null)}><img src={preview.photo_url!} alt={`Foto absensi ${preview.title}`} className="max-h-[65dvh] w-full object-contain"/><p className="mt-3 font-semibold">{preview.title}</p></StorageDialog>}
         {confirmation && <StorageDialog title={confirmation.operation === 'restore' ? 'Pulihkan data' : confirmation.operation === 'purge' ? 'Hapus permanen' : 'Hapus foto'} close={() => { if (!busy) { setConfirmation(null); } }}>
             <p>{confirmation.keys.length} data akan {confirmation.operation === 'restore' ? 'dipulihkan' : confirmation.operation === 'purge' ? 'dihapus permanen' : 'dipindahkan ke recycle bin'}.</p>
-            <p className="mt-3 text-sm text-slate-500">{confirmation.operation === 'purge' ? 'Data yang dihapus permanen tidak dapat dipulihkan. Proses ini langsung dilakukan oleh aplikasi tanpa melalui recycle bin aaPanel.' : confirmation.operation === 'restore' ? 'Kantor yang dipulihkan tetap nonaktif sampai diaktifkan kembali.' : 'Foto dapat dipulihkan dari recycle bin. Transaksi dan jam absensi tetap tersimpan.'}</p>
+            <p className="mt-3 text-sm text-slate-500">{confirmation.operation === 'purge' ? 'Data yang dihapus permanen tidak dapat dipulihkan. Data yang masih terkait riwayat atau penugasan akan dilewati; data lainnya tetap dihapus. Proses ini langsung dilakukan oleh aplikasi tanpa melalui recycle bin aaPanel.' : confirmation.operation === 'restore' ? 'Kantor yang dipulihkan tetap nonaktif sampai diaktifkan kembali.' : 'Foto dapat dipulihkan dari recycle bin. Transaksi dan jam absensi tetap tersimpan.'}</p>
             {error && <p role="alert" className="mt-4 text-red-600">{error}</p>}
             <div className="mt-6 flex justify-end gap-3"><button type="button" className="secondary" disabled={busy} onClick={() => setConfirmation(null)}>Batal</button><button type="button" className="primary" disabled={busy} onClick={submit}>{busy ? 'Memproses…' : confirmation.operation === 'restore' ? 'Pulihkan' : confirmation.operation === 'purge' ? 'Hapus permanen' : 'Hapus foto'}</button></div>
         </StorageDialog>}

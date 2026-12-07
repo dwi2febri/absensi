@@ -24,14 +24,19 @@ class StorageController extends Controller
             'items.*' => ['required', 'string', 'distinct', 'regex:/^(photo|office|shift|assignment):[1-9][0-9]*$/'],
             'confirmed' => 'required|accepted',
         ]);
-        $storage->mutate($request->user(), $data['operation'], $data['items']);
+        $result = $storage->mutate($request->user(), $data['operation'], $data['items']);
         $message = match ($data['operation']) {
             'trash' => 'Foto dipindahkan ke recycle bin. Catatan absensi tetap tersimpan.',
             'restore' => 'Data berhasil dipulihkan. Kantor yang dipulihkan tetap nonaktif sampai diaktifkan kembali.',
             'purge' => 'Data berhasil dihapus permanen dari aplikasi.',
         };
 
-        return back()->with('success', $message);
+        $response = back()->with('success', $message);
+        if ($result['skipped'] !== []) {
+            $response->with('warning', $result['processed'].' data dihapus permanen; '.count($result['skipped']).' data dilewati. '.implode(' ', $result['skipped']));
+        }
+
+        return $response;
     }
 
     public function photo(Request $request, AttendanceEvent $event): Response

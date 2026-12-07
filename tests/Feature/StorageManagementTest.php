@@ -145,6 +145,75 @@ class StorageManagementTest extends TestCase
         $this->action('trash', [])->assertSessionHasErrors('items');
     }
 
+    public function test_bulk_purge_deletes_eligible_data_and_reports_protected_records(): void
+    {
+        $event = $this->photo();
+        $office = Office::findOrFail(AttendanceSession::findOrFail($event->attendance_session_id)->employee_snapshot['office_id']);
+        $office->delete();
+        $unusedOffice = Office::factory()->create();
+        $unusedLocation = AttendanceLocation::factory()->create(['office_id' => $unusedOffice->id]);
+        $unusedOffice->delete();
+        $unusedShift = Shift::create(['name' => 'Jadwal percobaan', 'start_time' => '07:45', 'end_time' => '12:00', 'grace_minutes' => 0]);
+        $unusedShift->delete();
+        $usedShift = Shift::create(['name' => 'Jadwal dalam riwayat', 'start_time' => '07:45', 'end_time' => '17:00', 'grace_minutes' => 0]);
+        DB::table('work_schedules')->insert(['employee_id' => AttendanceSession::findOrFail($event->attendance_session_id)->employee_id, 'shift_id' => $usedShift->id, 'work_date' => '2026-12-07']);
+        $usedShift->delete();
+        $this->actingAs(User::factory()->create(['role' => 'super_admin']));
+        $this->action('trash', ['photo:'.$event->id])->assertSessionHasNoErrors();
+
+        $this->action('purge', ['office:'.$office->id, 'photo:'.$event->id, 'shift:'.$usedShift->id, 'office:'.$unusedOffice->id, 'shift:'.$unusedShift->id])
+            ->assertRedirect('/admin/storage')->assertSessionHasNoErrors()
+            ->assertSessionHas('warning', fn (string $message) => str_contains($message, '3 data dihapus permanen; 2 data dilewati.') && str_contains($message, $office->name) && str_contains($message, $usedShift->name));
+
+        $this->assertDatabaseMissing('attendance_event_photos', ['attendance_event_id' => $event->id]);
+        $this->assertDatabaseMissing('offices', ['id' => $unusedOffice->id]);
+        $this->assertDatabaseMissing('attendance_locations', ['id' => $unusedLocation->id]);
+        $this->assertDatabaseMissing('shifts', ['id' => $unusedShift->id]);
+        $this->assertSoftDeleted($office);
+        $this->assertSoftDeleted($usedShift);
+        $this->assertDatabaseHas('attendance_events', ['id' => $event->id]);
+        $this->assertDatabaseHas('attendance_sessions', ['id' => $event->attendance_session_id, 'check_in_at' => '2026-12-07 00:45:00']);
+        $this->assertDatabaseHas('work_schedules', ['shift_id' => $usedShift->id]);
+        $this->assertDatabaseHas('audit_logs', ['action' => 'storage.purge', 'subject' => 'photo:'.$event->id]);
+        $this->assertDatabaseMissing('audit_logs', ['action' => 'storage.purge', 'subject' => 'office:'.$office->id]);
+    }
+
+    public function test_office_with_a_location_assigned_to_another_office_employee_cannot_be_purged(): void
+    {
+        $office = Office::factory()->create();
+        $location = AttendanceLocation::factory()->create(['office_id' => $office->id]);
+        $employee = Employee::factory()->create();
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $assignment = LocationAssignment::create(['employee_id' => $employee->id, 'attendance_location_id' => $location->id, 'valid_from' => '2026-12-10', 'allow_check_in' => true, 'allow_check_out' => true, 'assigned_by' => $admin->id, 'assignment_reason' => 'Acara']);
+        $office->delete();
+        $this->actingAs($admin);
+
+        $this->action('purge', ['office:'.$office->id])->assertSessionHasErrors('items');
+        $this->assertSoftDeleted($office);
+        $this->assertDatabaseHas('attendance_locations', ['id' => $location->id]);
+
+        app(StorageManager::class)->archiveAssignment($assignment, $employee->office_id, $employee->name);
+        $assignment->delete();
+        $this->action('purge', ['office:'.$office->id])->assertSessionHasErrors('items');
+        $this->assertSoftDeleted($office);
+        $this->assertDatabaseHas('attendance_locations', ['id' => $location->id]);
+    }
+
+    public function test_out_of_scope_purge_rolls_back_other_selected_deletions(): void
+    {
+        $one = $this->photo();
+        $two = $this->photo();
+        $this->actingAs(User::factory()->create(['role' => 'super_admin']));
+        $this->action('trash', ['photo:'.$one->id, 'photo:'.$two->id])->assertSessionHasNoErrors();
+        $admin = User::factory()->create(['role' => 'admin_sdm', 'all_offices' => false]);
+        DB::table('user_offices')->insert(['user_id' => $admin->id, 'office_id' => AttendanceSession::findOrFail($one->attendance_session_id)->employee_snapshot['office_id']]);
+        $this->actingAs($admin);
+
+        $this->action('purge', ['photo:'.$one->id, 'photo:'.$two->id])->assertNotFound();
+        $this->assertDatabaseCount('attendance_event_photos', 2);
+        $this->assertDatabaseMissing('audit_logs', ['action' => 'storage.purge', 'subject' => 'photo:'.$one->id]);
+    }
+
     public function test_archived_location_assignment_can_be_restored(): void
     {
         $employee = Employee::factory()->create();
