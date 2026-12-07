@@ -34,7 +34,7 @@ class DashboardAttendanceTrendTest extends TestCase
             [$employee, '2026-11-26', 'terlambat', true],
             [$employee, '2026-11-27', 'terlambat', true],
             [$employee, '2026-11-30', 'hadir', false],
-            [$employee, '2026-12-03', 'hadir', true],
+            [$employee, '2026-12-03', 'terlambat', true],
             [$employee, '2026-12-04', 'terlambat', true],
             [$otherEmployee, '2026-12-03', 'terlambat', true],
         ] as [$staff, $date, $status, $clockedIn]) {
@@ -82,7 +82,8 @@ class DashboardAttendanceTrendTest extends TestCase
             ['date' => '2026-11-30', 'late' => 0, 'cuti' => 1, 'sakit' => 0, 'izin' => 0, 'alpha' => 0],
             ['date' => '2026-12-01', 'late' => 0, 'cuti' => 0, 'sakit' => 1, 'izin' => 0, 'alpha' => 0],
             ['date' => '2026-12-02', 'late' => 0, 'cuti' => 0, 'sakit' => 0, 'izin' => 1, 'alpha' => 1],
-            ['date' => '2026-12-03', 'late' => 0, 'cuti' => 0, 'sakit' => 0, 'izin' => 0, 'alpha' => 0],
-        ]));
+            ['date' => '2026-12-03', 'late' => 1, 'cuti' => 0, 'sakit' => 0, 'izin' => 0, 'alpha' => 0],
+        ])->has('data.branches', 1)->where('data.branches.0.id', $office->id)
+            ->where('data.branches.0.present', 1)->where('data.branches.0.late', 1));
     }
 }

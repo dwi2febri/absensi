@@ -309,10 +309,13 @@ class ReportService
         $rows = Office::whereIn('id', $ids)->whereIn('type', ['KP', 'KW', 'KC'])->get()->map(function ($office) use ($employees, $sessions, $absences, $ids) {
             $officeIds = $office->type === 'KC' ? Office::whereIn('id', $ids)->where('branch_id', $office->branch_id)->pluck('id') : collect([$office->id]);
             $staff = $employees->whereIn('office_id', $officeIds);
+            $late = $sessions->where('status', 'terlambat')->whereNotNull('check_in_at')
+                ->filter(fn ($session) => in_array($session->employee_snapshot['office_id'], $officeIds->all()))
+                ->pluck('employee_id')->unique()->count();
             $attended = $sessions->filter(fn ($s) => in_array($s->employee_snapshot['office_id'], $officeIds->all()))->pluck('employee_id')->unique();
             $leave = $absences->whereIn('employee_id', $staff->pluck('id'))->pluck('employee_id')->unique()->diff($attended);
 
-            return ['id' => $office->id, 'name' => $office->name, 'total' => $staff->count(), 'present' => $attended->count(), 'leave' => $leave->count(), 'missing' => $staff->pluck('id')->diff($attended)->diff($leave)->count()];
+            return ['id' => $office->id, 'name' => $office->name, 'total' => $staff->count(), 'present' => $attended->count(), 'late' => $late, 'leave' => $leave->count(), 'missing' => $staff->pluck('id')->diff($attended)->diff($leave)->count()];
         });
 
         return ['total' => $employees->count(), 'present' => $presentIds->count(), 'late' => $sessions->where('status', 'terlambat')->count(), 'leave' => $absentIds->count(), 'missing' => $employees->pluck('id')->diff($presentIds)->diff($absentIds)->count(), 'branches' => $rows->values(), 'pending' => $pending, 'activity' => $sessions->sortByDesc('check_in_at')->take(10)->values(), 'trend' => $this->dashboardTrend($user, $filters, $ids)];

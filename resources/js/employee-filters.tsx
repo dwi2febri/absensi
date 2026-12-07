@@ -12,17 +12,23 @@ type FilterValues = {
 
 export default function EmployeeFilters({ filters, offices, branches, options, leaveYear, leaveYears, canViewFace }: {
     filters: Partial<FilterValues>;
-    offices: {id: number; code: string; name: string; branch_id: number | null}[];
+    offices: {id: number; code: string; name: string; type: string; branch_id: number | null; active: boolean}[];
     branches: {id: number; code: string; name: string}[];
     options: Record<string, Option[]>; leaveYear: number; leaveYears: number[];
     canViewFace: boolean;
 }) {
+    const cashOfficesForBranch = (branchId: string) => offices.filter(office => office.type === 'KK' && office.active && !/\(\s*(off|nonaktif)\s*\)/i.test(office.name)
+        && (!branchId || (Number(branchId) > 0 && String(office.branch_id) === branchId)));
+    const initialBranch = String(filters.branch_id || '');
+    const initialOffice = cashOfficesForBranch(initialBranch).some(office => String(office.id) === String(filters.office_id))
+        ? String(filters.office_id) : '';
     const form = useForm<FilterValues>({
-        q: filters.q || '', branch_id: String(filters.branch_id || ''), office_id: String(filters.office_id || ''),
+        q: filters.q || '', branch_id: initialBranch, office_id: initialOffice,
         work_unit: filters.work_unit || '', position: filters.position || '', job_level: filters.job_level || '',
         job_group: filters.job_group || '', employee_status: filters.employee_status || 'active', per_page: String(filters.per_page || 50), leave_year: String(filters.leave_year || leaveYear),
         location_status: filters.location_status || '', face_status: canViewFace ? filters.face_status || '' : '',
     });
+    const cashOffices = cashOfficesForBranch(form.data.branch_id);
     const choices = (column: string, all: string) => [{value: '', label: all}, ...(options[column] || [])];
     return <form className="panel employee-filter-panel" onSubmit={event => {
         event.preventDefault();
@@ -34,8 +40,8 @@ export default function EmployeeFilters({ filters, offices, branches, options, l
             </label>
             <label>Kode / cabang<SelectControl label="Kode atau cabang" value={form.data.branch_id} options={[{value:'',label:'Semua cabang'},...branches.map(branch=>({value:branch.id,label:`${branch.code} · ${branch.name}`}))]}
                 onChange={value=>form.setData({...form.data,branch_id:value,office_id:''})}/></label>
+            {cashOffices.length > 0 && <label>Kantor kas<SelectControl label="Kantor kas" value={form.data.office_id} options={[{value:'',label:'Semua kantor kas'},...cashOffices.map(office=>({value:office.id,label:`${office.code} · ${office.name}`}))]} onChange={value=>form.setData('office_id',value)}/></label>}
             <label>Unit kerja<SelectControl label="Unit kerja" value={form.data.work_unit} options={choices('work_unit','Semua unit kerja')} onChange={value=>form.setData('work_unit',value)}/></label>
-            <label>Kode kantor<SelectControl label="Kode kantor" value={form.data.office_id} options={[{value:'',label:'Semua kantor'},...offices.filter(office=>!form.data.branch_id||(Number(form.data.branch_id)<0?office.id===-Number(form.data.branch_id):String(office.branch_id)===form.data.branch_id)).map(office=>({value:office.id,label:`${office.code} · ${office.name}`}))]} onChange={value=>form.setData('office_id',value)}/></label>
             <label>Jabatan<SelectControl label="Jabatan" value={form.data.position} options={choices('position','Semua jabatan')} onChange={value=>form.setData('position',value)}/></label>
             <label>Level<SelectControl label="Level jabatan" value={form.data.job_level} options={choices('job_level','Semua level')} onChange={value=>form.setData('job_level',value)}/></label>
             <label>Grup jabatan<SelectControl label="Grup jabatan" value={form.data.job_group} options={choices('job_group','Semua grup')} onChange={value=>form.setData('job_group',value)}/></label>
