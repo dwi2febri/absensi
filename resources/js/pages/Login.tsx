@@ -1,6 +1,6 @@
 import ApplicationTheme from '../application-theme';
 import React, { useEffect, useState } from 'react';
-import { Head, useForm } from '@inertiajs/react';
+import { Head, useForm, usePage } from '@inertiajs/react';
 import { ShieldCheck, ArrowRight, Eye, EyeOff, UserRound, LockKeyhole, CircleHelp, ChevronDown } from 'lucide-react';
 import '../../css/login.css';
 import '../../css/application-theme.css';
@@ -39,6 +39,7 @@ function TypedHeadline() {
 }
 
 export default function Login() {
+    const { flash, sessionNotice } = usePage<{ flash: { warning?: string | null }; sessionNotice?: string | null }>().props;
     const form = useForm({username: '', password: ''});
     const [showPassword, setShowPassword] = useState(false);
     const [showHelp, setShowHelp] = useState(false);
@@ -65,7 +66,16 @@ export default function Login() {
             </div>
             <h2 id="login-title">Selamat datang<br/>kembali</h2>
             <p className="muted">Masuk untuk mengelola kehadiran pegawai.</p>
-            <form onSubmit={event => {event.preventDefault(); form.post('/login');}}>
+            {(flash?.warning || sessionNotice) && <div className="info-line mb-5" role="status">{flash?.warning || sessionNotice}</div>}
+            <form onSubmit={event => {event.preventDefault(); form.post('/login', {
+                onHttpException: response => {
+                    if ([401, 404, 419].includes(response.status)) {
+                        form.reset('password');
+                        window.location.replace('/login?refresh=1');
+                        return false;
+                    }
+                },
+            });}}>
                 <div className="login-field">
                     <label htmlFor="login-username">Username atau email</label>
                     <div className="login-input-wrap"><UserRound size={20} aria-hidden="true"/><input id="login-username" name="username" type="text" autoComplete="username" required aria-invalid={!!form.errors.username} aria-describedby={form.errors.username?'login-username-error':undefined} value={form.data.username} onChange={event=>form.setData('username',event.target.value)} placeholder="Masukkan username"/></div>

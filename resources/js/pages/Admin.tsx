@@ -196,7 +196,7 @@ export default function Admin() {
 function BranchTable({rows}: {rows: {id: number; name: string; total: number; present: number; late: number; leave: number; missing: number}[]}) {
     return (
         <div className="dashboard-branch-table">
-            <DataTable headers={['Cabang','Pegawai','Hadir','Terlambat','Cuti / sakit / izin','Belum absen']}
+            <DataTable headers={['Cabang','Pegawai','Hadir','Terlambat','Cuti / sakit / izin','Belum absen','Persentase kehadiran']}
                 scrollLabel="Tabel kehadiran per cabang" empty={!rows.length}>
                 {rows.map(row => (
                     <tr key={row.id}>
@@ -206,6 +206,7 @@ function BranchTable({rows}: {rows: {id: number; name: string; total: number; pr
                         <td>{row.late}</td>
                         <td>{row.leave}</td>
                         <td>{row.missing}</td>
+                        <td><strong className="whitespace-nowrap tabular-nums" title="Jumlah hadir dibagi jumlah pegawai">{(row.total > 0 ? row.present / row.total * 100 : 0).toLocaleString('id-ID', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%</strong></td>
                     </tr>
                 ))}
             </DataTable>

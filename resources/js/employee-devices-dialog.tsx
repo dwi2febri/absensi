@@ -6,13 +6,14 @@ type Device = { id: number; name: string; device_id: string; platform: string; a
 type Employee = { id: number; name: string; nip: string };
 
 async function requestDevices(url: string, options: RequestInit = {}): Promise<Device[]> {
-    const csrfToken = document.querySelector<HTMLMetaElement>('meta[name="csrf-token"]')?.content;
+    const csrfCookie = document.cookie.split(';').map(cookie => cookie.trim()).find(cookie => cookie.startsWith('XSRF-TOKEN='));
+    const csrfToken = csrfCookie ? decodeURIComponent(csrfCookie.slice('XSRF-TOKEN='.length)) : undefined;
     const response = await fetch(url, {
         ...options,
         headers: {
             Accept: 'application/json',
             ...(options.body ? { 'Content-Type': 'application/json' } : {}),
-            ...(csrfToken ? { 'X-CSRF-TOKEN': csrfToken } : {}),
+            ...(csrfToken ? { 'X-XSRF-TOKEN': csrfToken } : {}),
         },
     });
     if (!response.ok) {

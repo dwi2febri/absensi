@@ -17,13 +17,19 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Inertia\Inertia;
-use Inertia\Response;
+use Symfony\Component\HttpFoundation\Response;
 
 class AuthController extends Controller
 {
-    public function show(): Response
+    public function show(Request $request): Response
     {
-        return Inertia::render('Login');
+        $response = Inertia::render('Login', [
+            'sessionNotice' => $request->boolean('refresh') ? 'Halaman login telah diperbarui. Silakan masuk kembali.' : null,
+        ])->toResponse($request);
+        $response->headers->set('Cache-Control', 'no-store, private');
+        $response->headers->set('Pragma', 'no-cache');
+
+        return $response;
     }
 
     public function login(Request $r, MobileProfile $profiles, FaceEnrollmentService $faces, ApplicationSettings $settings, EmployeeSso $sso): array|RedirectResponse
@@ -92,7 +98,7 @@ class AuthController extends Controller
         return redirect()->intended(route('dashboard'));
     }
 
-    public function logout(Request $r): \Symfony\Component\HttpFoundation\Response
+    public function logout(Request $r): Response
     {
         if ($r->is('api/*')) {
             $r->user()->currentAccessToken()->delete();

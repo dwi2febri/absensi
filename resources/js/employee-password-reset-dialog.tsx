@@ -24,7 +24,6 @@ export default function EmployeePasswordResetDialog({employee, onClose}: {employ
         void reset.post(`/admin/employees/${employee.id}/reset-password`, {
             headers: {
                 Accept: 'application/json',
-                'X-CSRF-TOKEN': document.querySelector<HTMLMetaElement>('meta[name="csrf-token"]')?.content ?? '',
             },
             onSuccess: response => {
                 if (typeof response?.message === 'string') setResult(response);
