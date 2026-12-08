@@ -121,12 +121,6 @@ export function SelectControl({ value, onChange, options, label, placeholder = '
         }
     };
     return <span ref={root} className="custom-control select-control">
-        <select className="control-validation" aria-hidden="true" tabIndex={-1} multiple={multiple} required={required} disabled={disabled}
-            value={multiple ? selected : selected[0]} onChange={() => {}} onFocus={() => anchor.current?.focus()}
-            onInvalid={event => { event.preventDefault(); setInvalid(true); anchor.current?.focus(); }}>
-            {!multiple && <option value="">{placeholder}</option>}
-            {options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-        </select>
         <button ref={anchor} type="button" className={`control-trigger ${invalid ? 'is-invalid' : ''}`} disabled={disabled}
             role="combobox" aria-label={label} aria-expanded={open} aria-controls={open ? id : undefined} aria-haspopup="listbox" aria-invalid={invalid}
             onClick={toggle} onKeyDown={event => {
@@ -135,6 +129,12 @@ export function SelectControl({ value, onChange, options, label, placeholder = '
             <span className={!chosen.length ? 'control-placeholder' : ''}>{chosen[0]?.label || placeholder}{multiple && chosen.length > 1 && <span className="control-selection-count"> +{chosen.length - 1}</span>}</span>
             <ChevronDown size={16} className={open ? 'control-chevron-open' : ''}/>
         </button>
+        <select className="control-validation" aria-hidden="true" tabIndex={-1} multiple={multiple} required={required} disabled={disabled}
+            value={multiple ? selected : selected[0]} onChange={() => {}} onFocus={() => anchor.current?.focus()}
+            onInvalid={event => { event.preventDefault(); setInvalid(true); anchor.current?.focus(); }}>
+            {!multiple && <option value="">{placeholder}</option>}
+            {options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+        </select>
         {invalid && <span className="control-field-error">Pilih {label.toLocaleLowerCase('id-ID')}.</span>}
         {open && <ControlPopover anchor={anchor} className="select-popover">
             {searchable && <div className="control-search"><Search size={16}/><input className="search-input" data-control-autofocus type="text" value={query} onChange={event => setQuery(event.target.value)}
@@ -206,13 +206,13 @@ export function DateControl({ value = '', onChange, label, min, max, required = 
         if (allowed(date)) { setCursor(date); setMonth(next); requestAnimationFrame(() => root.current?.querySelector<HTMLButtonElement>(`[data-date="${date}"]`)?.focus()); }
     };
     return <span ref={root} className="custom-control date-control">
-        <input type="date" className="control-validation" tabIndex={-1} aria-hidden="true" value={value} min={min} max={max} required={required} disabled={disabled}
-            onChange={() => {}} onFocus={() => anchor.current?.focus()} onInvalid={event => { event.preventDefault(); setInvalid(true); anchor.current?.focus(); }}/>
         <button ref={anchor} type="button" className={`control-trigger ${invalid ? 'is-invalid' : ''}`} disabled={disabled}
             aria-label={`${label}${value ? ': ' + parseISO(value).toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' }) : ''}`}
             aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? id : undefined} aria-invalid={invalid} onClick={show}>
             <span className={!value ? 'control-placeholder' : ''}>{value ? parseISO(value).toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' }) : 'Pilih tanggal'}</span><CalendarDays size={17}/>
         </button>
+        <input type="date" className="control-validation" tabIndex={-1} aria-hidden="true" value={value} min={min} max={max} required={required} disabled={disabled}
+            onChange={() => {}} onFocus={() => anchor.current?.focus()} onInvalid={event => { event.preventDefault(); setInvalid(true); anchor.current?.focus(); }}/>
         {invalid && <span className="control-field-error">Pilih tanggal yang sesuai.</span>}
         {open && <ControlPopover anchor={anchor} className="calendar-popover" width={300}>
             <section id={id} role="dialog" aria-label={label} onKeyDown={keyDown}>
@@ -275,10 +275,10 @@ export function TimeControl({value = '', onChange, label, required = false, disa
         if(event.key==='Enter'){event.preventDefault();commit();}
     };
     return <span className="custom-control time-control" ref={root}>
-        <input type="time" className="control-validation" tabIndex={-1} aria-hidden="true" value={value.slice(0,5)} min={min} max={max} required={required} disabled={disabled} onChange={()=>{}} onFocus={()=>anchor.current?.focus()} onInvalid={event=>{event.preventDefault();setInvalid(true);anchor.current?.focus();}}/>
         <button ref={anchor} type="button" className={`control-trigger ${invalid?'is-invalid':''}`} disabled={disabled} aria-label={`${label}${value?': '+value.slice(0,5):''}`} aria-haspopup="dialog" aria-expanded={open} aria-controls={open?id:undefined} aria-invalid={invalid} onClick={show} onKeyDown={event=>{if(event.key==='ArrowDown'){event.preventDefault();if(!open)show();}}}>
             <span className={`time-control-value ${!value?'control-placeholder':''}`}><Clock3 size={17}/><span>{value?value.slice(0,5).replace(':',' : '):'Pilih waktu'}</span></span><span className="time-zone-label">24 jam</span>
         </button>
+        <input type="time" className="control-validation" tabIndex={-1} aria-hidden="true" value={value.slice(0,5)} min={min} max={max} required={required} disabled={disabled} onChange={()=>{}} onFocus={()=>anchor.current?.focus()} onInvalid={event=>{event.preventDefault();setInvalid(true);anchor.current?.focus();}}/>
         {invalid&&<span className="control-field-error">Pilih waktu yang sesuai.</span>}
         {open&&<ControlPopover anchor={anchor} className="time-popover" width={280}><section role="dialog" id={id} aria-label={`Atur ${label.toLowerCase()}`} className="time-picker">
             <div className="time-picker-heading"><strong>Atur waktu</strong><span>Format 24 jam</span></div>
