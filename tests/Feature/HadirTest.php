@@ -222,7 +222,7 @@ class HadirTest extends TestCase
 
     public static function invalidLocations(): array
     {
-        return ['other office without assignment' => ['unassigned', 'LOCATION_NOT_ALLOWED'], 'inactive' => ['inactive', 'LOCATION_NOT_ALLOWED'], 'expired' => ['expired', 'LOCATION_NOT_ALLOWED'], 'wrong radius' => ['outside', 'OUTSIDE_RADIUS'], 'inaccurate' => ['accuracy', 'GPS_INACCURATE'], 'old GPS' => ['old', 'LOCATION_EXPIRED'], 'entry denied' => ['denied', 'LOCATION_NOT_ALLOWED']];
+        return ['other office without assignment' => ['unassigned', 'LOCATION_NOT_ALLOWED'], 'inactive' => ['inactive', 'LOCATION_NOT_ALLOWED'], 'expired' => ['expired', 'LOCATION_NOT_ALLOWED'], 'wrong radius' => ['outside', 'OUTSIDE_RADIUS'], 'inaccurate' => ['accuracy', 'GPS_INACCURATE'], 'old GPS' => ['old', 'LOCATION_EXPIRED'], 'entry denied' => ['denied', 'LOCATION_NOT_ALLOWED'], 'mocked GPS' => ['mocked', 'GPS_MOCKED'], 'zero accuracy' => ['zero_accuracy', 'GPS_INACCURATE'], 'GPS before challenge' => ['before_challenge', 'LOCATION_EXPIRED'], 'future GPS' => ['future', 'LOCATION_EXPIRED']];
     }
 
     #[DataProvider('invalidLocations')]
@@ -246,12 +246,49 @@ class HadirTest extends TestCase
             LocationAssignment::query()->update(['allow_check_in' => false]);
         }
         $payload = $this->capture($token, 'check-in', match ($case) {
-            'outside' => ['latitude' => -8], 'accuracy' => ['accuracy_m' => 51], 'old' => ['captured_at' => now()->subMinutes(3)->toIso8601String()], default => []
+            'outside' => ['latitude' => -8], 'accuracy' => ['accuracy_m' => 51], 'old' => ['captured_at' => now()->subSeconds(31)->toIso8601String()],
+            'mocked' => ['is_mocked' => true], 'zero_accuracy' => ['accuracy_m' => 0],
+            'before_challenge' => ['captured_at' => now()->subSeconds(20)->toIso8601String()],
+            'future' => ['captured_at' => now()->addSeconds(11)->toIso8601String()], default => []
         });
 
         $this->withToken($token)->withHeader('Idempotency-Key', 'bad')->postJson('/api/v1/attendance/check-in', $payload)->assertUnprocessable()->assertJsonPath('error.code', $code);
 
         $this->assertDatabaseCount('attendance_sessions', 0);
+    }
+
+    public static function invalidCheckoutLocations(): array
+    {
+        return [
+            'moved outside office' => [['latitude' => -8], 'OUTSIDE_RADIUS'],
+            'cached coordinates' => [['age_seconds' => 31], 'LOCATION_EXPIRED'],
+            'inaccurate coordinates' => [['accuracy_m' => 80], 'GPS_INACCURATE'],
+            'simulated coordinates' => [['is_mocked' => true], 'GPS_MOCKED'],
+        ];
+    }
+
+    #[DataProvider('invalidCheckoutLocations')]
+    public function test_invalid_checkout_fix_does_not_change_existing_attendance(array $extra, string $code): void
+    {
+        [$employee, $user, $admin, $token] = $this->staff();
+        $this->location($employee, $admin);
+        $this->face();
+        $this->withToken($token)->withHeader('Idempotency-Key', 'valid-entry')
+            ->postJson('/api/v1/attendance/check-in', $this->capture($token))->assertOk();
+        $before = AttendanceSession::where('employee_id', $employee->id)->firstOrFail();
+        $payload = $this->capture($token, 'check-out');
+        if (isset($extra['age_seconds'])) {
+            $extra = ['captured_at' => now()->subSeconds($extra['age_seconds'])->toIso8601String()];
+        }
+
+        $this->withToken($token)->withHeader('Idempotency-Key', 'invalid-exit')
+            ->postJson('/api/v1/attendance/check-out', [...$payload, ...$extra])
+            ->assertUnprocessable()->assertJsonPath('error.code', $code);
+
+        $this->assertDatabaseCount('attendance_events', 1);
+        $this->assertDatabaseHas('attendance_sessions', ['id' => $before->id, 'check_in_at' => $before->getRawOriginal('check_in_at'), 'check_out_at' => null, 'early_minutes' => 0]);
+        $this->assertDatabaseHas('attendance_challenges', ['id' => $payload['challenge_id'], 'used_at' => null]);
+        Http::assertSentCount(1);
     }
 
     public function test_overlapping_radii_choose_nearest_allowed_location(): void

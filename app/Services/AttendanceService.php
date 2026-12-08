@@ -100,7 +100,10 @@ class AttendanceService
 
     public function matchLocation(Employee $employee, array $data, string $action): array
     {
-        if ($data['accuracy_m'] > config('hadir.gps_max_accuracy')) {
+        if ($data['is_mocked'] ?? false) {
+            ApiError::fail('GPS_MOCKED', 'Lokasi simulasi tidak diizinkan. Nonaktifkan aplikasi lokasi palsu, lalu coba lagi.');
+        }
+        if ($data['accuracy_m'] <= 0 || $data['accuracy_m'] > config('hadir.gps_max_accuracy')) {
             ApiError::fail('GPS_INACCURATE', 'Akurasi GPS harus 50 meter atau lebih baik.');
         }
         $age = Carbon::parse($data['captured_at'])->diffInSeconds(Carbon::now(), false);
@@ -139,6 +142,9 @@ class AttendanceService
             $device = DB::table('employee_devices')->where('employee_id', $employee->id)->where('device_id', $data['device_id'])->where('active', true)->first();
             if (! $device) {
                 ApiError::fail('DEVICE_NOT_ALLOWED', 'Perangkat tidak terdaftar atau dicabut.');
+            }
+            if (Carbon::parse($data['captured_at'])->lt(Carbon::parse($challenge->created_at)->subSeconds(10))) {
+                ApiError::fail('LOCATION_EXPIRED', 'Perbarui GPS setelah membuka konfirmasi absensi, lalu coba lagi.');
             }
             $match = $this->matchLocation($employee, $data, $action);
             $schedule = $this->schedule($employee, $action);
