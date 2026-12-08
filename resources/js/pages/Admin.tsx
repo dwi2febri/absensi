@@ -193,6 +193,17 @@ export default function Admin() {
 </div>;
 }
 
+function AttendancePercentageBadge({present, total}: {present: number; total: number}) {
+    const percentage = total > 0 ? Math.min(100, Math.max(0, present / total * 100)) : 0;
+    const hue = percentage === 100 ? 215 : percentage * 1.4;
+    const displayed = percentage < 100 ? Math.min(99.9, percentage) : percentage;
+    return <span className="inline-flex min-w-16 items-center justify-center whitespace-nowrap rounded-full border px-3 py-1 text-xs font-semibold tabular-nums"
+        title={`${present} hadir dari ${total} pegawai`}
+        style={{color: `hsl(${hue} 75% 27%)`, backgroundColor: `hsl(${hue} 80% 95%)`, borderColor: `hsl(${hue} 65% 82%)`}}>
+        {displayed.toLocaleString('id-ID', {minimumFractionDigits: 1, maximumFractionDigits: 1})}%
+    </span>;
+}
+
 function BranchTable({rows}: {rows: {id: number; name: string; total: number; present: number; late: number; leave: number; missing: number}[]}) {
     return (
         <div className="dashboard-branch-table">
@@ -206,7 +217,7 @@ function BranchTable({rows}: {rows: {id: number; name: string; total: number; pr
                         <td>{row.late}</td>
                         <td>{row.leave}</td>
                         <td>{row.missing}</td>
-                        <td><strong className="whitespace-nowrap tabular-nums" title="Jumlah hadir dibagi jumlah pegawai">{(row.total > 0 ? row.present / row.total * 100 : 0).toLocaleString('id-ID', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%</strong></td>
+                        <td><AttendancePercentageBadge present={row.present} total={row.total}/></td>
                     </tr>
                 ))}
             </DataTable>
