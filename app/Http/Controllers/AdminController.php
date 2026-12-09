@@ -56,8 +56,11 @@ class AdminController extends Controller
     {
         abort_if($r->user()->role === 'pegawai', 403);
         $page = $page === 'reports' ? 'attendance' : $page;
-        if (in_array($page, ['users', 'storage'], true)) {
+        if (in_array($page, ['users', 'storage', 'apk-releases'], true)) {
             Access::manage($r->user());
+        }
+        if ($page === 'apk-releases') {
+            abort_unless(Access::global($r->user()), 403);
         }
         if ($page === 'audit-logs') {
             abort_unless(Access::admin($r->user()) || $r->user()->role === 'admin', 403);
@@ -80,6 +83,7 @@ class AdminController extends Controller
         $base = ['page' => $page, 'filters' => $filters, 'branches' => $offices->whereIn('type', ['KP', 'KW'])->map(fn ($office) => ['id' => -$office->id, 'code' => $office->code, 'name' => $office->name])->values()->concat(Branch::whereIn('id', $offices->pluck('branch_id')->filter())->orderBy('code')->get()), 'offices' => $offices, 'isAdmin' => Access::admin($user)];
         $base['canManageLeaveTypes'] = Access::admin($user) && Access::global($user);
         $base['canManageUsers'] = Access::admin($user);
+        $base['canManageAndroidReleases'] = Access::admin($user) && Access::global($user);
         $base['canViewAudit'] = Access::admin($user) || $user->role === 'admin';
         $data = match ($page) {
             'dashboard' => $reports->dashboard($user, $filters),
@@ -93,6 +97,7 @@ class AdminController extends Controller
             'users' => ['rows' => User::whereIn('role', ['super_admin', 'admin_sdm', 'admin'])->when(! Access::global($user), fn ($q) => $q->where(fn ($q) => $q->whereIn('id', DB::table('audit_logs')->where('user_id', $user->id)->where('action', 'user.create')->select('subject'))->orWhere('id', $user->id)))->when(! empty($filters['q']), fn ($q) => $q->where(fn ($q) => $q->where('name', 'like', '%'.$filters['q'].'%')->orWhere('username', 'like', '%'.$filters['q'].'%')->orWhere('email', 'like', '%'.$filters['q'].'%')))->orderBy('name')->paginate(20)->withQueryString()],
             'audit-logs' => ['rows' => DB::table('audit_logs')->leftJoin('users', 'users.id', '=', 'audit_logs.user_id')->when(! Access::global($user), fn ($q) => $q->where('audit_logs.user_id', $user->id))->when(! empty($filters['q']), fn ($q) => $q->where(fn ($q) => $q->where('users.name', 'like', '%'.$filters['q'].'%')->orWhere('audit_logs.subject', 'like', '%'.$filters['q'].'%')))->when(! empty($filters['audit_action']), fn ($q) => $q->where('audit_logs.action', $filters['audit_action']))->whereBetween('audit_logs.created_at', [Carbon::parse($filters['from'], 'Asia/Jakarta')->startOfDay()->setTimezone(config('app.timezone')), Carbon::parse($filters['to'], 'Asia/Jakarta')->endOfDay()->setTimezone(config('app.timezone'))])->orderByDesc('audit_logs.id')->select('audit_logs.id', 'audit_logs.action', 'audit_logs.subject', 'audit_logs.created_at', 'users.name as user_name')->paginate(25)->withQueryString(), 'actions' => AuditLog::when(! Access::global($user), fn ($q) => $q->where('user_id', $user->id))->distinct()->orderBy('action')->pluck('action')],
             'storage' => app(StorageManager::class)->data($user, $filters),
+            'apk-releases' => ['releases' => DB::table('android_releases')->orderByDesc('build_number')->limit(30)->get(['id', 'version', 'build_number', 'notes', 'size', 'sha256', 'created_at'])->map(fn ($release) => [...(array) $release, 'download_url' => route('android.download', ['release' => $release->id])])],
             'settings' => $this->settings($r),
             default => abort(404),
         };

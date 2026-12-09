@@ -1,11 +1,14 @@
 <?php
 
+use App\Http\Controllers\AndroidReleaseController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\EmployeePasswordRecoveryController;
 use App\Http\Controllers\MobileController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->group(function () {
+    Route::get('android/latest', [AndroidReleaseController::class, 'latest'])->middleware('throttle:120,1');
+    Route::get('android/releases/{release}/download', [AndroidReleaseController::class, 'download'])->whereNumber('release')->name('android.download');
     Route::post('auth/login', [AuthController::class, 'login'])->middleware('throttle:5,1');
     Route::get('support/contacts', [MobileController::class, 'supportContacts'])->middleware('throttle:60,1');
     Route::prefix('auth/password')->middleware('throttle:20,1,sso-recovery:')->group(function () {
