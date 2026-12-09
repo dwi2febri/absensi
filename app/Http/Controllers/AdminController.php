@@ -21,6 +21,7 @@ use App\Services\Access;
 use App\Services\AnnualLeaveService;
 use App\Services\ApplicationSettings;
 use App\Services\AttendancePhotoStore;
+use App\Services\AttendanceService;
 use App\Services\EmployeeDirectory;
 use App\Services\EmployeePhotos;
 use App\Services\EmployeeSso;
@@ -138,7 +139,7 @@ class AdminController extends Controller
             }
             $fields = ['check_in_at', 'check_out_at', 'late_minutes', 'early_minutes', 'status'];
             $before = $session->only($fields);
-            $late = $entry ? max(0, (int) ceil($start->addMinutes($schedule['grace_minutes'] ?? 0)->diffInMinutes($entry, false))) : 0;
+            $late = $entry ? AttendanceService::lateMinutes($start, $entry, (int) ($schedule['grace_minutes'] ?? 0)) : 0;
             $session->update([
                 'check_in_at' => $entry, 'check_out_at' => $exit, 'late_minutes' => $late,
                 'early_minutes' => $exit ? max(0, (int) ceil($exit->diffInMinutes($end, false))) : 0,

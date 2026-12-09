@@ -90,7 +90,7 @@ class AttendanceCorrection
         if (! $legacy && ($proposedEntry?->isFuture() || $proposedExit?->isFuture())) {
             ApiError::fail('FUTURE_CLOCK_TIME', 'Waktu Clock In atau Clock Out belum terjadi.');
         }
-        $late = $entry ? max(0, (int) ceil($start->addMinutes($schedule['grace_minutes'])->diffInMinutes($entry, false))) : 0;
+        $late = $entry ? AttendanceService::lateMinutes($start, $entry, (int) ($schedule['grace_minutes'] ?? 0)) : 0;
 
         return [[
             'check_in_at' => $entry, 'check_out_at' => $exit,

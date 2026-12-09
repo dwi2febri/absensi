@@ -84,6 +84,26 @@ class AttendanceCorrectionRequestTest extends TestCase
         $this->assertEquals(15, $session->fresh()->early_minutes);
     }
 
+    public function test_clock_out_correction_keeps_a_clock_in_during_the_start_minute_on_time(): void
+    {
+        [$admin, $employee] = $this->workday();
+        Shift::query()->update(['start_time' => '07:45:00']);
+        $calendar = app(WorkCalendarService::class);
+        $session = AttendanceSession::create([
+            'employee_id' => $employee->id, 'work_date' => '2026-12-01', 'status' => 'terlambat', 'late_minutes' => 1,
+            'check_in_at' => '2026-12-01 00:45:59', 'employee_snapshot' => [],
+            'schedule_snapshot' => $calendar->snapshot($calendar->range($employee, '2026-12-01', '2026-12-01')[0]),
+        ]);
+        $this->withHeader('Idempotency-Key', 'on-time-entry-correction')->postJson('/api/v1/requests', [
+            'type' => 'koreksi', 'start_date' => '2026-12-01', 'end_date' => '2026-12-01', 'reason' => 'Lupa Clock Out.',
+            'details' => ['proposed_check_out' => '2026-12-01T17:00:00+07:00'],
+        ])->assertOk();
+        auth()->forgetGuards();
+        $this->actingAs($admin)->post('/admin/requests/'.EmployeeRequest::sole()->id.'/decision', ['decision' => 'approved'])->assertSessionHasNoErrors();
+
+        $this->assertDatabaseHas('attendance_sessions', ['id' => $session->id, 'check_in_at' => '2026-12-01 00:45:59', 'status' => 'hadir', 'late_minutes' => 0]);
+    }
+
     public function test_clock_out_only_can_be_approved_without_inventing_a_clock_in(): void
     {
         [$admin, $employee] = $this->workday();

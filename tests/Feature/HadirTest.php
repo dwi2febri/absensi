@@ -378,21 +378,28 @@ class HadirTest extends TestCase
         return [
             'early entry and exit' => ['01:04:00', '15:30:00', 'hadir', 0, 30],
             'exact shift boundaries' => ['07:45:00', '16:00:00', 'hadir', 0, 0],
-            'part of a minute' => ['07:45:01', '15:59:59', 'terlambat', 1, 1],
+            'one second after start' => ['07:45:01', '15:59:59', 'hadir', 0, 1],
+            'last second of starting minute' => ['07:45:59', '16:00:00', 'hadir', 0, 0],
+            'first late minute' => ['07:46:00', '16:00:00', 'terlambat', 1, 0],
+            'seconds do not add another late minute' => ['07:46:59', '16:00:00', 'terlambat', 1, 0],
+            'second late minute' => ['07:47:00', '16:00:00', 'terlambat', 2, 0],
+            'last second of grace minute' => ['07:50:59', '16:00:00', 'hadir', 0, 0, 5],
+            'first late minute after grace' => ['07:51:00', '16:00:00', 'terlambat', 1, 0, 5],
         ];
     }
 
     #[DataProvider('clockBoundaries')]
-    public function test_attendance_uses_start_and_end_as_status_boundaries(string $entry, string $exit, string $status, int $late, int $early): void
+    public function test_attendance_uses_start_and_end_as_status_boundaries(string $entry, string $exit, string $status, int $late, int $early, int $grace = 0): void
     {
         [$employee, , $admin, $token] = $this->staff();
-        Shift::query()->update(['start_time' => '07:45:00', 'end_time' => '16:00:00']);
+        Shift::query()->update(['start_time' => '07:45:00', 'end_time' => '16:00:00', 'grace_minutes' => $grace]);
         $this->location($employee, $admin);
         $this->face();
 
         $this->travelTo(CarbonImmutable::parse('2026-11-30 '.$entry, 'Asia/Jakarta'));
         $this->withHeader('Idempotency-Key', 'boundary-in')->postJson('/api/v1/attendance/check-in', $this->capture($token))
             ->assertOk()->assertJsonPath('attendance_session.status', $status);
+        $this->assertSame($entry, AttendanceSession::sole()->check_in_at->setTimezone('Asia/Jakarta')->format('H:i:s'));
 
         $this->travelTo(CarbonImmutable::parse('2026-11-30 '.$exit, 'Asia/Jakarta'));
         $this->withHeader('Idempotency-Key', 'boundary-out')->postJson('/api/v1/attendance/check-out', $this->capture($token, 'check-out'))->assertOk();

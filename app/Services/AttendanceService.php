@@ -7,6 +7,7 @@ use App\Models\AttendanceSession;
 use App\Models\Employee;
 use App\Models\EmployeeRequest;
 use Carbon\CarbonImmutable as Carbon;
+use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
 
 class AttendanceService
@@ -55,6 +56,14 @@ class AttendanceService
         $a = sin(deg2rad($targetLat - $lat) / 2) ** 2 + cos(deg2rad($lat)) * cos(deg2rad($targetLat)) * sin(deg2rad($targetLon - $lon) / 2) ** 2;
 
         return 6371000 * 2 * asin(sqrt(min(1, $a)));
+    }
+
+    public static function lateMinutes(CarbonInterface $start, CarbonInterface $entry, int $graceMinutes = 0): int
+    {
+        $boundary = Carbon::instance($start)->startOfMinute()->addMinutes($graceMinutes);
+        $clockIn = Carbon::instance($entry)->startOfMinute();
+
+        return max(0, (int) $boundary->diffInMinutes($clockIn, false));
     }
 
     public function summary(Employee $employee, string $from, string $to): array
@@ -164,7 +173,7 @@ class AttendanceService
                 $session = AttendanceSession::create(['employee_id' => $employee->id, 'work_date' => $schedule['work_date'], 'status' => 'hadir', 'check_in_at' => null, 'schedule_snapshot' => $schedule, 'employee_snapshot' => ['name' => $employee->name, 'nip' => $employee->nip, 'office_id' => $employee->office_id, 'office_name' => DB::table('offices')->where('id', $employee->office_id)->value('name')]]);
             }
             if ($action === 'check-in' && $session->check_in_at === null) {
-                $late = max(0, (int) ceil(Carbon::parse($schedule['start'])->addMinutes($schedule['grace_minutes'])->diffInMinutes($now, false)));
+                $late = self::lateMinutes(Carbon::parse($schedule['start']), $now, (int) $schedule['grace_minutes']);
                 $session->update(['check_in_at' => $now, 'status' => $late ? 'terlambat' : 'hadir', 'late_minutes' => $late]);
             } elseif ($action === 'check-out') {
                 $session->update(['check_out_at' => $now, 'early_minutes' => max(0, (int) ceil($now->diffInMinutes(Carbon::parse($schedule['end']), false)))]);
