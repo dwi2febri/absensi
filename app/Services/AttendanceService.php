@@ -112,8 +112,8 @@ class AttendanceService
         if ($data['is_mocked'] ?? false) {
             ApiError::fail('GPS_MOCKED', 'Lokasi simulasi tidak diizinkan. Nonaktifkan aplikasi lokasi palsu, lalu coba lagi.');
         }
-        if ($data['accuracy_m'] <= 0 || $data['accuracy_m'] > config('hadir.gps_max_accuracy')) {
-            ApiError::fail('GPS_INACCURATE', 'Akurasi GPS harus 50 meter atau lebih baik.');
+        if (! is_numeric($data['accuracy_m']) || ! is_finite((float) $data['accuracy_m']) || $data['accuracy_m'] <= 0) {
+            ApiError::fail('GPS_INACCURATE', 'Informasi akurasi GPS tidak valid. Perbarui lokasi lalu coba lagi.');
         }
         $age = Carbon::parse($data['captured_at'])->diffInSeconds(Carbon::now(), false);
         if ($age > config('hadir.gps_max_age') || $age < -10) {

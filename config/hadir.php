@@ -8,7 +8,6 @@ return [
     'timezone' => 'Asia/Jakarta',
     'google_maps_browser_key' => env('GOOGLE_MAPS_BROWSER_KEY', ''),
     'google_maps_map_id' => env('GOOGLE_MAPS_MAP_ID', 'DEMO_MAP_ID'),
-    'gps_max_accuracy' => 50,
     'gps_max_age' => 30,
     'same_checkout_location' => env('ATTENDANCE_SAME_LOCATION', false),
     'face_url' => env('FACE_PROVIDER_URL'),

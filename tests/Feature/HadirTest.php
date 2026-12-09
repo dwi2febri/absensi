@@ -222,7 +222,7 @@ class HadirTest extends TestCase
 
     public static function invalidLocations(): array
     {
-        return ['other office without assignment' => ['unassigned', 'LOCATION_NOT_ALLOWED'], 'inactive' => ['inactive', 'LOCATION_NOT_ALLOWED'], 'expired' => ['expired', 'LOCATION_NOT_ALLOWED'], 'wrong radius' => ['outside', 'OUTSIDE_RADIUS'], 'inaccurate' => ['accuracy', 'GPS_INACCURATE'], 'old GPS' => ['old', 'LOCATION_EXPIRED'], 'entry denied' => ['denied', 'LOCATION_NOT_ALLOWED'], 'mocked GPS' => ['mocked', 'GPS_MOCKED'], 'zero accuracy' => ['zero_accuracy', 'GPS_INACCURATE'], 'GPS before challenge' => ['before_challenge', 'LOCATION_EXPIRED'], 'future GPS' => ['future', 'LOCATION_EXPIRED']];
+        return ['other office without assignment' => ['unassigned', 'LOCATION_NOT_ALLOWED'], 'inactive' => ['inactive', 'LOCATION_NOT_ALLOWED'], 'expired' => ['expired', 'LOCATION_NOT_ALLOWED'], 'wrong radius' => ['outside', 'OUTSIDE_RADIUS'], 'approximate position outside radius' => ['accuracy', 'OUTSIDE_RADIUS'], 'old GPS' => ['old', 'LOCATION_EXPIRED'], 'entry denied' => ['denied', 'LOCATION_NOT_ALLOWED'], 'mocked GPS' => ['mocked', 'GPS_MOCKED'], 'zero accuracy' => ['zero_accuracy', 'GPS_INACCURATE'], 'GPS before challenge' => ['before_challenge', 'LOCATION_EXPIRED'], 'future GPS' => ['future', 'LOCATION_EXPIRED']];
     }
 
     #[DataProvider('invalidLocations')]
@@ -246,7 +246,7 @@ class HadirTest extends TestCase
             LocationAssignment::query()->update(['allow_check_in' => false]);
         }
         $payload = $this->capture($token, 'check-in', match ($case) {
-            'outside' => ['latitude' => -8], 'accuracy' => ['accuracy_m' => 51], 'old' => ['captured_at' => now()->subSeconds(31)->toIso8601String()],
+            'outside' => ['latitude' => -8], 'accuracy' => ['latitude' => -8, 'accuracy_m' => 51], 'old' => ['captured_at' => now()->subSeconds(31)->toIso8601String()],
             'mocked' => ['is_mocked' => true], 'zero_accuracy' => ['accuracy_m' => 0],
             'before_challenge' => ['captured_at' => now()->subSeconds(20)->toIso8601String()],
             'future' => ['captured_at' => now()->addSeconds(11)->toIso8601String()], default => []
@@ -262,7 +262,7 @@ class HadirTest extends TestCase
         return [
             'moved outside office' => [['latitude' => -8], 'OUTSIDE_RADIUS'],
             'cached coordinates' => [['age_seconds' => 31], 'LOCATION_EXPIRED'],
-            'inaccurate coordinates' => [['accuracy_m' => 80], 'GPS_INACCURATE'],
+            'approximate coordinates outside radius' => [['latitude' => -8, 'accuracy_m' => 80], 'OUTSIDE_RADIUS'],
             'simulated coordinates' => [['is_mocked' => true], 'GPS_MOCKED'],
         ];
     }
@@ -289,6 +289,31 @@ class HadirTest extends TestCase
         $this->assertDatabaseHas('attendance_sessions', ['id' => $before->id, 'check_in_at' => $before->getRawOriginal('check_in_at'), 'check_out_at' => null, 'early_minutes' => 0]);
         $this->assertDatabaseHas('attendance_challenges', ['id' => $payload['challenge_id'], 'used_at' => null]);
         Http::assertSentCount(1);
+    }
+
+    public function test_clock_in_and_out_follow_the_configured_radius_without_an_accuracy_ceiling(): void
+    {
+        [$employee, $user, $admin, $token] = $this->staff();
+        $this->location($employee, $admin)->update(['radius_m' => 93]);
+        $this->face();
+        foreach (['check-in', 'check-out'] as $action) {
+            $payload = $this->capture($token, $action, ['latitude' => -7.0007, 'accuracy_m' => 1000]);
+            $this->withToken($token)->withHeader('Idempotency-Key', 'radius-'.$action)
+                ->postJson('/api/v1/attendance/'.$action, $payload)->assertOk();
+        }
+        $this->assertDatabaseCount('attendance_events', 2);
+        $this->assertDatabaseHas('attendance_events', ['action' => 'check-in', 'accuracy_m' => 1000]);
+        $this->assertDatabaseHas('attendance_events', ['action' => 'check-out', 'accuracy_m' => 1000]);
+    }
+
+    public function test_accuracy_never_expands_the_radius_configured_by_the_admin(): void
+    {
+        [$employee, $user, $admin, $token] = $this->staff();
+        $this->location($employee, $admin)->update(['radius_m' => 93]);
+        $payload = $this->capture($token, 'check-in', ['latitude' => -7.0009, 'accuracy_m' => 1000]);
+        $this->withToken($token)->withHeader('Idempotency-Key', 'outside-configured-radius')
+            ->postJson('/api/v1/attendance/check-in', $payload)->assertUnprocessable()->assertJsonPath('error.code', 'OUTSIDE_RADIUS');
+        $this->assertDatabaseCount('attendance_events', 0);
     }
 
     public function test_overlapping_radii_choose_nearest_allowed_location(): void
