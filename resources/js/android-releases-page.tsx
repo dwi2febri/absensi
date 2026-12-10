@@ -38,7 +38,7 @@ function uploadError(status: number): string {
 
 export default function AndroidReleasesPage({releases}: {releases: Release[]}) {
     const fileInput = useRef<HTMLInputElement>(null);
-    const form = useForm<{version: string; build_number: string; notes: string; apk: File | null}>({version: '', build_number: '', notes: '', apk: null});
+    const form = useForm<{notes: string; apk: File | null}>({notes: '', apk: null});
     const upload = useRef<{id: string; file: File; received: number} | null>(null);
     const running = useRef<AbortController | null>(null);
     const [stage, setStage] = useState<'upload' | 'publish' | null>(null);
@@ -165,8 +165,6 @@ export default function AndroidReleasesPage({releases}: {releases: Release[]}) {
                 event.preventDefault();
                 void publish();
             }}>
-                <label>Versi aplikasi<input required disabled={stage !== null} placeholder="1.1.2" value={form.data.version} onChange={e => form.setData('version', e.target.value)}/><small className="field-error">{form.errors.version}</small></label>
-                <label>Nomor build<input required disabled={stage !== null} type="number" min={Number(releases[0]?.build_number ?? 0) + 1} step="1" placeholder="3011" value={form.data.build_number} onChange={e => form.setData('build_number', e.target.value)}/><small className="field-error">{form.errors.build_number}</small></label>
                 <label className="sm:col-span-2">File APK (maksimal 150 MB)<input ref={fileInput} required disabled={stage !== null} type="file" accept=".apk" onChange={e => {
                     upload.current = null;
                     setReceived(0);
@@ -175,14 +173,14 @@ export default function AndroidReleasesPage({releases}: {releases: Release[]}) {
                     form.setData('apk', e.target.files?.[0] ?? null);
                 }}/><small className="field-error">{form.errors.apk}</small></label>
                 <label className="sm:col-span-2">Catatan pembaruan<textarea disabled={stage !== null} rows={3} maxLength={5000} value={form.data.notes} onChange={e => form.setData('notes', e.target.value)}/><small className="field-error">{form.errors.notes}</small></label>
-                <div className="sm:col-span-2"><p className="muted mb-4">Isi versi dan nomor build sesuai APK. Gunakan identitas aplikasi serta tanda tangan yang sama. Setelah diterbitkan, pengguna APK lama diminta mengunduh dan menyetujui instalasi Android.</p>
+                <div className="sm:col-span-2"><p className="muted mb-4">Versi dan nomor build dibaca otomatis dari file APK. Gunakan APK SEMAR dengan tanda tangan yang sama. Setelah diterbitkan, pengguna APK lama diminta mengunduh dan menyetujui instalasi Android.</p>
                     {form.data.apk && (stage || received > 0) && <div className="mb-3">
                         <progress className="w-full" value={received} max={form.data.apk.size} aria-label="Progres unggah APK"/>
                         <p role="status">{stage === 'publish' ? 'Unggahan selesai. Server sedang memeriksa dan menerbitkan APK.' : `${(received / 1048576).toFixed(1)} dari ${(form.data.apk.size / 1048576).toFixed(1)} MB diterima server.`}</p>
                     </div>}
                     {retryIn !== null && <p role="status" className="mb-3">Server meminta jeda. Unggahan otomatis dilanjutkan setelah {retryIn} detik.</p>}
                     {failure && <p className="field-error mb-3" role="alert">{failure}</p>}
-                    <button className="primary" disabled={stage !== null}><Upload size={17}/>{stage === 'upload' ? 'Mengunggah…' : stage === 'publish' ? 'Menerbitkan…' : failure ? 'Coba lagi' : 'Unggah & terbitkan (wajib update)'}</button>
+                    <button className="primary" disabled={stage !== null}><Upload size={17}/>{stage === 'upload' ? 'Mengunggah…' : stage === 'publish' ? 'Memeriksa APK & menerbitkan…' : failure ? 'Coba lagi' : 'Unggah & terbitkan (wajib update)'}</button>
                 </div>
             </form>
         </section>

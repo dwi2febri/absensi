@@ -17,12 +17,12 @@ class AndroidReleaseTest extends TestCase
 {
     use LazilyRefreshDatabase;
 
-    private function apk(int $paddingBytes = 0): UploadedFile
+    private function apk(string $version = '1.1.3', int $build = 3012, int $paddingBytes = 0, string $package = 'com.bkkjateng.siabsen', bool $utf8 = false): UploadedFile
     {
         $path = tempnam(sys_get_temp_dir(), 'apk');
         $zip = new ZipArchive;
         $zip->open($path, ZipArchive::OVERWRITE);
-        $zip->addFromString('AndroidManifest.xml', 'manifest');
+        $zip->addFromString('AndroidManifest.xml', $this->manifest($version, $build, $package, $utf8));
         $zip->addFromString('classes.dex', 'dex');
         if ($paddingBytes > 0) {
             $zip->addFromString('assets/padding', str_repeat('a', $paddingBytes));
@@ -35,6 +35,27 @@ class AndroidReleaseTest extends TestCase
         return UploadedFile::fake()->createWithContent('SEMAR.apk', $bytes);
     }
 
+    private function manifest(string $version, int $build, string $package, bool $utf8): string
+    {
+        $names = ['manifest', 'package', $package, 'versionName', $version, 'versionCode', 'http://schemas.android.com/apk/res/android'];
+        $offsets = $strings = '';
+        foreach ($names as $value) {
+            $offsets .= pack('V', strlen($strings));
+            $strings .= $utf8
+                ? pack('CC', strlen($value), strlen($value)).$value."\0"
+                : pack('v', strlen($value)).mb_convert_encoding($value, 'UTF-16LE', 'UTF-8')."\0\0";
+        }
+        $strings .= str_repeat("\0", (4 - strlen($strings) % 4) % 4);
+        $stringsStart = 28 + strlen($offsets);
+        $pool = pack('vvVVVVVV', 1, 28, $stringsStart + strlen($strings), count($names), 0, $utf8 ? 0x100 : 0, $stringsStart, 0).$offsets.$strings;
+        $attributes = pack('VVVvCCV', 0xFFFFFFFF, 1, 2, 8, 0, 3, 2)
+            .pack('VVVvCCV', 6, 3, 4, 8, 0, 3, 4)
+            .pack('VVVvCCV', 6, 5, 0xFFFFFFFF, 8, 0, 0x10, $build);
+        $root = pack('vvVVVVVvvvvvv', 0x0102, 16, 36 + strlen($attributes), 1, 0xFFFFFFFF, 0xFFFFFFFF, 0, 20, 20, 3, 0, 0, 0).$attributes;
+
+        return pack('vvV', 3, 8, 8 + strlen($pool) + strlen($root)).$pool.$root;
+    }
+
     public function test_initial_check_has_no_required_release(): void
     {
         $this->getJson('/api/v1/android/latest')->assertOk()->assertExactJson(['available' => false])->assertHeader('Cache-Control', 'no-store, private');
@@ -44,7 +65,7 @@ class AndroidReleaseTest extends TestCase
     {
         Storage::fake('local');
         $this->withoutVite()->actingAs(User::factory()->create(['role' => 'super_admin']))
-            ->post('/admin/apk-releases', ['version' => '1.1.3', 'build_number' => 3012, 'notes' => 'Perbaikan radius kantor', 'apk' => $this->apk()])
+            ->post('/admin/apk-releases', ['notes' => 'Perbaikan radius kantor', 'apk' => $this->apk()])
             ->assertSessionHasNoErrors();
         $release = DB::table('android_releases')->sole();
         $download = route('apk.download', $release->id);
@@ -83,7 +104,7 @@ class AndroidReleaseTest extends TestCase
         Storage::fake('local');
         $admin = User::factory()->create(['role' => 'super_admin']);
         $this->withoutVite()->actingAs($admin)->post('/admin/apk-releases', [
-            'version' => '1.1.3', 'build_number' => 3012, 'apk' => $this->apk(),
+            'apk' => $this->apk(),
         ])->assertSessionHasNoErrors();
         $release = DB::table('android_releases')->sole();
         $android = Employee::factory()->create(['active' => true]);
@@ -123,7 +144,7 @@ class AndroidReleaseTest extends TestCase
         $admin = User::factory()->create(['role' => 'super_admin']);
         $this->actingAs($admin);
         foreach ([3011 => '1.1.2', 3012 => '1.1.3'] as $build => $version) {
-            $this->post('/admin/apk-releases', ['version' => $version, 'build_number' => $build, 'apk' => $this->apk()])->assertSessionHasNoErrors();
+            $this->post('/admin/apk-releases', ['apk' => $this->apk($version, $build)])->assertSessionHasNoErrors();
         }
         $release = DB::table('android_releases')->where('build_number', 3012)->sole();
         $url = route('android.release.destroy', $release->id);
@@ -144,9 +165,9 @@ class AndroidReleaseTest extends TestCase
         $admin = User::factory()->create(['role' => 'super_admin']);
         $this->actingAs($admin);
         $id = (string) Str::uuid();
-        $bytes = $this->apk(786432)->get();
+        $bytes = $this->apk(paddingBytes: 786432, utf8: true)->get();
         $chunks = str_split($bytes, 786432);
-        $payload = ['version' => '1.1.3', 'build_number' => 3012, 'upload_id' => $id, 'upload_size' => strlen($bytes)];
+        $payload = ['upload_id' => $id, 'upload_size' => strlen($bytes)];
         $send = fn (int $index) => $this->postJson('/admin/apk-releases?upload=chunk', [
             'upload_id' => $id, 'index' => $index,
             'chunk' => UploadedFile::fake()->createWithContent('part', $chunks[$index]),
@@ -160,6 +181,7 @@ class AndroidReleaseTest extends TestCase
 
         $this->post('/admin/apk-releases', $payload)->assertRedirect('/admin/apk-releases')->assertSessionHasNoErrors();
         $release = DB::table('android_releases')->sole();
+        $this->assertDatabaseHas('android_releases', ['version' => '1.1.3', 'build_number' => 3012]);
         $this->assertSame($bytes, Storage::disk('local')->get($release->path));
         $this->assertSame(hash('sha256', $bytes), $release->sha256);
         Storage::disk('local')->assertMissing('android-release-uploads/'.$admin->id.'/'.$id.'/0');
@@ -168,10 +190,10 @@ class AndroidReleaseTest extends TestCase
     public function test_global_admin_can_publish_and_public_clients_can_download_the_exact_apk(): void
     {
         Storage::fake('local');
-        $file = $this->apk();
+        $file = $this->apk('1.1.2', 3011);
         $hash = hash_file('sha256', $file->getRealPath());
         $this->actingAs(User::factory()->create(['role' => 'super_admin']))
-            ->post('/admin/apk-releases', ['version' => '1.1.2', 'build_number' => 3011, 'notes' => 'Perbaikan lokasi', 'apk' => $file])
+            ->post('/admin/apk-releases', ['version' => '9.9.9', 'build_number' => 9999, 'notes' => 'Perbaikan lokasi', 'apk' => $file])
             ->assertRedirect('/admin/apk-releases')->assertSessionHasNoErrors();
         $row = DB::table('android_releases')->sole();
         Storage::disk('local')->assertExists($row->path);
@@ -205,8 +227,6 @@ class AndroidReleaseTest extends TestCase
         ])->assertOk()->assertHeaderMissing('X-RateLimit-Limit');
 
         $this->post('/admin/apk-releases', [
-            'version' => '1.1.3',
-            'build_number' => 3012,
             'apk' => $this->apk(),
         ])->assertSessionHasNoErrors()->assertHeader('X-RateLimit-Limit', '10');
         $this->assertDatabaseHas('android_releases', ['build_number' => 3012]);
@@ -226,19 +246,31 @@ class AndroidReleaseTest extends TestCase
     {
         Storage::fake('local');
         $this->actingAs(User::factory()->create(['role' => 'super_admin']));
-        $this->post('/admin/apk-releases', ['version' => '1.1.2', 'build_number' => 3011, 'apk' => UploadedFile::fake()->createWithContent('fake.apk', 'invalid')])->assertSessionHasErrors('apk');
+        $this->post('/admin/apk-releases', ['apk' => UploadedFile::fake()->createWithContent('fake.apk', 'invalid')])->assertSessionHasErrors('apk');
         $this->assertDatabaseCount('android_releases', 0);
-        $this->post('/admin/apk-releases', ['version' => '1.1.2', 'build_number' => 3011, 'apk' => $this->apk()])->assertSessionHasNoErrors();
-        $this->post('/admin/apk-releases', ['version' => '1.1.3', 'build_number' => 3010, 'apk' => $this->apk()])->assertSessionHasErrors('build_number');
-        $this->post('/admin/apk-releases', ['version' => '1.1.3', 'build_number' => 3011, 'apk' => $this->apk()])->assertSessionHasErrors('build_number');
-        $this->post('/admin/apk-releases', ['version' => '1.0.0', 'build_number' => 3012, 'apk' => $this->apk()])->assertSessionHasErrors('build_number');
+        $this->post('/admin/apk-releases', ['apk' => $this->apk('1.1.2', 3011)])->assertSessionHasNoErrors();
+        $this->post('/admin/apk-releases', ['apk' => $this->apk('1.1.3', 3010)])->assertSessionHasErrors('apk');
+        $this->post('/admin/apk-releases', ['apk' => $this->apk('1.1.3', 3011)])->assertSessionHasErrors('apk');
+        $this->post('/admin/apk-releases', ['apk' => $this->apk('1.0.0', 3012)])->assertSessionHasErrors('apk');
         $this->assertDatabaseCount('android_releases', 1);
+    }
+
+    public function test_apk_from_another_android_package_is_not_published(): void
+    {
+        Storage::fake('local');
+
+        $this->actingAs(User::factory()->create(['role' => 'super_admin']))->post('/admin/apk-releases', [
+            'apk' => $this->apk(package: 'com.example.other'),
+        ])->assertSessionHasErrors(['apk' => 'Pilih APK SEMAR dengan paket com.bkkjateng.siabsen.']);
+
+        $this->assertDatabaseCount('android_releases', 0);
+        $this->assertSame([], Storage::disk('local')->allFiles('android-releases'));
     }
 
     public function test_missing_release_file_fails_closed_instead_of_reporting_no_update(): void
     {
         Storage::fake('local');
-        $this->actingAs(User::factory()->create(['role' => 'super_admin']))->post('/admin/apk-releases', ['version' => '1.1.2', 'build_number' => 3011, 'apk' => $this->apk()])->assertSessionHasNoErrors();
+        $this->actingAs(User::factory()->create(['role' => 'super_admin']))->post('/admin/apk-releases', ['apk' => $this->apk('1.1.2', 3011)])->assertSessionHasNoErrors();
         Storage::disk('local')->delete(DB::table('android_releases')->value('path'));
         $this->getJson('/api/v1/android/latest')->assertStatus(503);
         $this->get('/api/v1/android/releases/1/download')->assertNotFound();
