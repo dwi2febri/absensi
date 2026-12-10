@@ -228,10 +228,11 @@ class MobileController extends Controller
         abort_unless(EmployeeDevice::where('employee_id', $employee->id)->where('device_id', $data['device_id'])->where('active', true)->exists(), 403, 'Perangkat belum terdaftar.');
         $id = (string) Str::uuid();
         $nonce = Str::random(64);
-        $expires = now()->addMinutes(2);
-        DB::table('attendance_challenges')->insert(['id' => $id, 'employee_id' => $employee->id, 'device_id' => $data['device_id'], 'token_id' => $r->user()->currentAccessToken()->id, 'action' => $data['action'], 'nonce' => $nonce, 'expires_at' => $expires, 'created_at' => now(), 'updated_at' => now()]);
+        $issuedAt = now()->toImmutable();
+        $expires = $issuedAt->addMinutes(2);
+        DB::table('attendance_challenges')->insert(['id' => $id, 'employee_id' => $employee->id, 'device_id' => $data['device_id'], 'token_id' => $r->user()->currentAccessToken()->id, 'action' => $data['action'], 'nonce' => $nonce, 'expires_at' => $expires, 'created_at' => $issuedAt, 'updated_at' => $issuedAt]);
 
-        return ['challenge_id' => $id, 'nonce' => $nonce, 'expires_at' => $expires->toIso8601String()];
+        return ['challenge_id' => $id, 'nonce' => $nonce, 'issued_at' => $issuedAt->toIso8601String(), 'expires_at' => $expires->toIso8601String()];
     }
 
     public function attendance(AttendanceRecordRequest $r, string $action, AttendanceService $service, Idempotency $idempotency): array

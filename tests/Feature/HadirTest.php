@@ -72,6 +72,19 @@ class HadirTest extends TestCase
         Http::fake(['https://face.test/verify' => fn ($request) => Http::response(['matched' => $matched, 'liveness_passed' => $live, 'challenge' => $request['challenge'], 'verification_id' => 'verify-test'])]);
     }
 
+    public function test_attendance_challenge_returns_issued_time_matching_the_stored_confirmation(): void
+    {
+        [, , , $token] = $this->staff();
+
+        $challenge = $this->withToken($token)->postJson('/api/v1/attendance/challenges', [
+            'device_id' => 'iphone-test', 'action' => 'check-out',
+        ])->assertOk()->assertJsonPath('issued_at', '2026-11-30T00:55:00+00:00');
+
+        $this->assertDatabaseHas('attendance_challenges', [
+            'id' => $challenge->json('challenge_id'), 'created_at' => '2026-11-30 00:55:00',
+        ]);
+    }
+
     public function test_api_requires_authentication_401(): void
     {
         $this->getJson('/api/v1/me')->assertUnauthorized();
