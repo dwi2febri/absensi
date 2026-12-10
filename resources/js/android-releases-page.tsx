@@ -1,6 +1,6 @@
 import { router, useForm } from '@inertiajs/react';
-import { useEffect, useRef, useState } from 'react';
-import { Download, Trash2, Upload } from 'lucide-react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { Download, Trash2, Upload, X } from 'lucide-react';
 import { DataTable, dateTime } from './components';
 
 type Release = {id: number; version: string; build_number: number; size: number; notes: string | null; created_at: string; download_url: string};
@@ -36,6 +36,77 @@ function uploadError(status: number): string {
     return `Server gagal menerima unggahan (HTTP ${status}). Coba lagi.`;
 }
 
+function DeleteReleaseDialog({release, latest, onClose}: {release: Release; latest: boolean; onClose: () => void}) {
+    const dialogRef = useRef<HTMLDialogElement>(null);
+    const cancelRef = useRef<HTMLButtonElement>(null);
+    const titleId = useId();
+    const descriptionId = useId();
+    const [deleting, setDeleting] = useState(false);
+    const [error, setError] = useState('');
+
+    useEffect(() => {
+        const previousFocus = document.activeElement as HTMLElement | null;
+        const dialog = dialogRef.current;
+        dialog?.showModal();
+        cancelRef.current?.focus();
+        return () => {
+            dialog?.close();
+            previousFocus?.focus();
+        };
+    }, []);
+
+    function submit() {
+        if (deleting) return;
+        setDeleting(true);
+        setError('');
+        router.delete(`/admin/apk-releases/${release.id}`, {
+            preserveScroll: true,
+            onSuccess: onClose,
+            onError: errors => setError(Object.values(errors).join(' ') || 'Rilis APK gagal dihapus.'),
+            onHttpException: response => {
+                setError(response.status === 404
+                    ? 'Rilis ini sudah tidak tersedia. Muat ulang daftar rilis.'
+                    : 'Rilis APK gagal dihapus. Periksa sesi admin lalu coba lagi.');
+                return false;
+            },
+            onNetworkError: () => {
+                setError('Status penghapusan belum dapat dipastikan. Periksa daftar rilis setelah koneksi pulih.');
+                return false;
+            },
+            onFinish: () => setDeleting(false),
+        });
+    }
+
+    return <dialog ref={dialogRef} aria-labelledby={titleId} aria-describedby={descriptionId} onCancel={event => {
+        event.preventDefault();
+        if (!deleting) onClose();
+    }} className="rounded-2xl border border-slate-200 bg-white text-slate-900 shadow-xl backdrop:bg-slate-900/40"
+        style={{width: 'min(470px, calc(100% - 32px))', margin: 'auto', maxHeight: '90dvh', overflow: 'auto'}}>
+        <header className="flex items-center justify-between gap-3 border-b border-slate-200 p-5">
+            <div className="flex items-center gap-3">
+                <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-red-50 text-red-700"><Trash2 size={21} aria-hidden="true"/></span>
+                <h2 id={titleId} className="text-lg font-semibold">Hapus rilis APK?</h2>
+            </div>
+            <button type="button" className="icon-button" aria-label="Tutup" disabled={deleting} onClick={onClose}><X size={19}/></button>
+        </header>
+        <div className="grid gap-4 p-5 text-sm">
+            <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3">
+                <strong className="block">SEMAR {release.version}</strong>
+                <p className="mt-1 text-slate-600">Build {release.build_number} · {(release.size / 1048576).toFixed(1)} MB</p>
+            </div>
+            <p id={descriptionId}>File APK akan dihapus permanen dari server dan unduhannya akan dinonaktifkan.</p>
+            {latest && <p className="rounded-lg bg-amber-50 px-4 py-3 text-amber-900">Pembaruan wajib akan mengikuti rilis terakhir yang masih tersedia. Jika daftar kosong, pembaruan wajib berhenti.</p>}
+            {error && <p className="error" role="alert">{error}</p>}
+        </div>
+        <footer className="flex flex-wrap justify-end gap-2 border-t border-slate-200 px-5 py-4">
+            <button ref={cancelRef} type="button" className="secondary" disabled={deleting} onClick={onClose}>Batal</button>
+            <button type="button" className="danger-button" disabled={deleting} onClick={submit}>
+                <Trash2 size={16} aria-hidden="true"/>{deleting ? 'Menghapus…' : 'Hapus permanen'}
+            </button>
+        </footer>
+    </dialog>;
+}
+
 export default function AndroidReleasesPage({releases}: {releases: Release[]}) {
     const fileInput = useRef<HTMLInputElement>(null);
     const form = useForm<{notes: string; apk: File | null}>({notes: '', apk: null});
@@ -45,18 +116,8 @@ export default function AndroidReleasesPage({releases}: {releases: Release[]}) {
     const [received, setReceived] = useState(0);
     const [retryIn, setRetryIn] = useState<number | null>(null);
     const [failure, setFailure] = useState('');
-    const [deleting, setDeleting] = useState<number | null>(null);
+    const [releaseToDelete, setReleaseToDelete] = useState<Release | null>(null);
     useEffect(() => () => running.current?.abort(), []);
-
-    function deleteRelease(release: Release, latest: boolean) {
-        const effect = latest ? ' Pembaruan aplikasi akan mengikuti rilis terbaru yang tersisa.' : '';
-        if (!window.confirm(`Hapus permanen SEMAR ${release.version} (build ${release.build_number})?${effect}`)) return;
-        setDeleting(release.id);
-        router.delete(`/admin/apk-releases/${release.id}`, {
-            preserveScroll: true,
-            onFinish: () => setDeleting(null),
-        });
-    }
 
     async function publish() {
         const {apk, ...fields} = form.data;
@@ -192,9 +253,11 @@ export default function AndroidReleasesPage({releases}: {releases: Release[]}) {
                 <td>{dateTime(release.created_at)}</td>
                 <td><div className="flex flex-wrap gap-2">
                     <a className="secondary" href={release.download_url}><Download size={16}/>Unduh</a>
-                    <button type="button" className="secondary" disabled={deleting !== null || stage !== null} onClick={() => deleteRelease(release, index === 0)} aria-label={`Hapus APK build ${release.build_number}`}><Trash2 size={16}/>{deleting === release.id ? 'Menghapus…' : 'Hapus'}</button>
+                    <button type="button" className="secondary" disabled={stage !== null} onClick={() => setReleaseToDelete(release)} aria-label={`Hapus APK build ${release.build_number}`}><Trash2 size={16}/>Hapus</button>
                 </div></td>
             </tr>)}
         </DataTable></section>
+        {releaseToDelete && <DeleteReleaseDialog release={releaseToDelete}
+            latest={releaseToDelete.id === releases[0]?.id} onClose={() => setReleaseToDelete(null)}/>}
     </>;
 }
