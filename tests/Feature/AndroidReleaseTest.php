@@ -7,6 +7,7 @@ use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 use ZipArchive;
 
@@ -14,13 +15,17 @@ class AndroidReleaseTest extends TestCase
 {
     use LazilyRefreshDatabase;
 
-    private function apk(): UploadedFile
+    private function apk(int $paddingBytes = 0): UploadedFile
     {
         $path = tempnam(sys_get_temp_dir(), 'apk');
         $zip = new ZipArchive;
         $zip->open($path, ZipArchive::OVERWRITE);
         $zip->addFromString('AndroidManifest.xml', 'manifest');
         $zip->addFromString('classes.dex', 'dex');
+        if ($paddingBytes > 0) {
+            $zip->addFromString('assets/padding', str_repeat('a', $paddingBytes));
+            $zip->setCompressionName('assets/padding', ZipArchive::CM_STORE);
+        }
         $zip->close();
         $bytes = file_get_contents($path);
         unlink($path);
@@ -31,6 +36,33 @@ class AndroidReleaseTest extends TestCase
     public function test_initial_check_has_no_required_release(): void
     {
         $this->getJson('/api/v1/android/latest')->assertOk()->assertExactJson(['available' => false])->assertHeader('Cache-Control', 'no-store, private');
+    }
+
+    public function test_chunks_can_be_retried_and_publish_only_after_the_whole_apk_arrives(): void
+    {
+        Storage::fake('local');
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $this->actingAs($admin);
+        $id = (string) Str::uuid();
+        $bytes = $this->apk(786432)->get();
+        $chunks = str_split($bytes, 786432);
+        $payload = ['version' => '1.1.3', 'build_number' => 3012, 'upload_id' => $id, 'upload_size' => strlen($bytes)];
+        $send = fn (int $index) => $this->postJson('/admin/apk-releases/chunks', [
+            'upload_id' => $id, 'index' => $index,
+            'chunk' => UploadedFile::fake()->createWithContent('part', $chunks[$index]),
+        ]);
+
+        $send(0)->assertOk()->assertJsonPath('index', 0);
+        $send(0)->assertOk()->assertJsonPath('index', 0);
+        $this->postJson('/admin/apk-releases', $payload)->assertUnprocessable()->assertJsonValidationErrors('upload_id');
+        $this->assertDatabaseCount('android_releases', 0);
+        $send(1)->assertOk()->assertJsonPath('index', 1);
+
+        $this->post('/admin/apk-releases', $payload)->assertRedirect('/admin/apk-releases')->assertSessionHasNoErrors();
+        $release = DB::table('android_releases')->sole();
+        $this->assertSame($bytes, Storage::disk('local')->get($release->path));
+        $this->assertSame(hash('sha256', $bytes), $release->sha256);
+        Storage::disk('local')->assertMissing('android-release-uploads/'.$admin->id.'/'.$id.'/0');
     }
 
     public function test_global_admin_can_publish_and_public_clients_can_download_the_exact_apk(): void
@@ -56,6 +88,7 @@ class AndroidReleaseTest extends TestCase
         $this->post('/admin/apk-releases')->assertRedirect('/login');
         $this->actingAs(User::factory()->create(['role' => 'admin_sdm', 'all_offices' => false]))
             ->post('/admin/apk-releases')->assertForbidden();
+        $this->postJson('/admin/apk-releases/chunks')->assertForbidden();
         $this->get('/admin/apk-releases')->assertForbidden();
         $this->assertDatabaseCount('android_releases', 0);
     }

@@ -51,6 +51,18 @@ Schedule::command('simpeg:sync')->everyMinute()->withoutOverlapping(30)->runInBa
 
 Schedule::command('sanctum:prune-expired --hours=24')->daily();
 Schedule::call(function () {
+    $disk = Storage::disk('local');
+    $cutoff = now()->subDay()->timestamp;
+    foreach ($disk->directories('android-release-uploads') as $owner) {
+        foreach ($disk->directories($owner) as $upload) {
+            $files = $disk->files($upload);
+            if (collect($files)->every(fn (string $path): bool => $disk->lastModified($path) < $cutoff)) {
+                $disk->deleteDirectory($upload);
+            }
+        }
+    }
+})->daily();
+Schedule::call(function () {
     DB::table('attendance_challenges')->where('expires_at', '<', now()->subDay())->delete();
 })->daily();
 
