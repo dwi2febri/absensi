@@ -2,6 +2,8 @@
 
 namespace Tests\Feature;
 
+use App\Models\Employee;
+use App\Models\EmployeeDevice;
 use App\Models\User;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -74,6 +76,45 @@ class AndroidReleaseTest extends TestCase
         $this->post('/apk', ['password' => 'bkkbisa'])->assertSessionHasErrors('password');
         $this->post('/apk', ['password' => 'SEMARTes2026'])->assertRedirect('/apk');
         $this->get('/apk')->assertOk()->assertSee('Riwayat versi');
+    }
+
+    public function test_catalog_counts_distinct_active_android_employees_and_records_catalog_downloads(): void
+    {
+        Storage::fake('local');
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $this->withoutVite()->actingAs($admin)->post('/admin/apk-releases', [
+            'version' => '1.1.3', 'build_number' => 3012, 'apk' => $this->apk(),
+        ])->assertSessionHasNoErrors();
+        $release = DB::table('android_releases')->sole();
+        $android = Employee::factory()->create(['active' => true]);
+        $otherPlatform = Employee::factory()->create(['active' => true]);
+        $revoked = Employee::factory()->create(['active' => true]);
+        $inactive = Employee::factory()->create(['active' => false]);
+
+        foreach ([
+            [$android, 'android', true], [$android, 'android', true],
+            [$otherPlatform, 'ios', true], [$revoked, 'android', false], [$inactive, 'android', true],
+        ] as $index => [$employee, $platform, $active]) {
+            EmployeeDevice::register($employee, [
+                'device_id' => 'catalog-test-'.$index,
+                'name' => 'Perangkat tes',
+                'platform' => $platform,
+            ])->update(['active' => $active]);
+        }
+
+        $download = route('apk.download', $release->id);
+        $this->get($download)->assertRedirect('/apk');
+        $this->post('/apk', ['password' => 'bkkbisa'])->assertRedirect('/apk');
+        $this->head($download)->assertOk();
+        $this->get(route('android.download', $release->id))->assertDownload();
+        $this->get(route('apk.download', 999999))->assertNotFound();
+        $this->get('/apk')->assertViewHas('activeAndroidUsers', 1)->assertViewHas('downloads', 0);
+
+        $this->get($download)->assertDownload();
+        $this->get($download)->assertDownload();
+        $this->get('/apk')->assertViewHas('downloads', 2)->assertSee('2 unduhan');
+        $this->delete(route('android.release.destroy', $release->id))->assertRedirect('/admin/apk-releases');
+        $this->get('/apk')->assertViewHas('downloads', 2)->assertSee('Belum ada APK yang tersedia.');
     }
 
     public function test_deleting_latest_release_removes_the_file_and_falls_back_to_previous_build(): void

@@ -9,7 +9,7 @@
     <link rel="icon" href="{{ asset('images/semar-emblem.svg') }}" type="image/svg+xml">
     @vite('resources/css/apk-catalog.css')
 </head>
-<body class="min-h-screen bg-[#f3f7f7] font-sans text-slate-900 antialiased">
+<body class="min-h-screen bg-slate-50 font-sans text-slate-900 antialiased">
     <header class="border-b border-slate-200 bg-white">
         <div class="mx-auto flex max-w-5xl items-center justify-between gap-4 px-5 py-4 sm:px-8">
             <img src="{{ asset('images/semar-logo.svg') }}" alt="SEMAR" class="h-10 max-w-40 object-contain object-left">
@@ -38,22 +38,61 @@
                 </form>
             </section>
         @else
-            <section class="rounded-3xl border border-teal-100 bg-linear-to-br from-white to-teal-50 p-6 sm:p-10">
-                <div class="flex flex-wrap items-center gap-5 sm:gap-7">
-                    <img src="{{ asset('absen/icons/SEMAR-192.png') }}" alt="" class="size-20 rounded-3xl shadow-sm sm:size-28">
+            <section class="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
+                <div class="grid gap-6 p-5 sm:p-9 lg:grid-cols-[1.65fr_1fr] lg:items-center lg:gap-10">
                     <div>
-                        <h1 class="text-4xl font-bold tracking-tight sm:text-5xl">SEMAR</h1>
-                        <p class="mt-2 font-semibold text-teal-800">BKK Jateng</p>
-                        <p class="mt-1 text-sm text-slate-600">Sistem Kehadiran Pegawai · Android</p>
+                        <div class="flex items-center gap-4 sm:gap-6">
+                            <img src="{{ asset('absen/icons/SEMAR-192.png') }}" alt="" class="size-20 shrink-0 rounded-[22%] shadow-md sm:size-28">
+                            <div>
+                                <h1 class="text-4xl font-bold tracking-tight sm:text-5xl">SEMAR</h1>
+                                <p class="mt-1.5 text-sm font-bold text-teal-800 sm:text-base">BKK Jateng</p>
+                                <p class="mt-1 text-sm text-slate-600">Sistem Kehadiran Pegawai</p>
+                            </div>
+                        </div>
+                        <dl class="mt-7 grid grid-cols-3 divide-x divide-slate-200 rounded-2xl bg-slate-50 py-4 text-center">
+                            <div class="flex flex-col-reverse gap-1 px-1">
+                                <dt class="text-xs text-slate-600">Pengguna aktif</dt>
+                                <dd class="font-bold tabular-nums" data-stat="android-users">{{ number_format($activeAndroidUsers, 0, ',', '.') }}</dd>
+                            </div>
+                            <div class="flex flex-col-reverse gap-1 px-1">
+                                <dt class="text-xs text-slate-600">Total unduhan</dt>
+                                <dd class="font-bold tabular-nums" data-stat="downloads">{{ number_format($downloads, 0, ',', '.') }}</dd>
+                            </div>
+                            <div class="flex flex-col-reverse gap-1 px-1">
+                                <dt class="text-xs text-slate-600">Platform</dt>
+                                <dd class="font-bold">Android</dd>
+                            </div>
+                        </dl>
+                    </div>
+                    <div class="border-t border-slate-200 pt-5 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-10">
+                        @if ($latest)
+                            <a href="{{ route('apk.download', $latest->id) }}" class="block rounded-xl bg-teal-700 px-5 py-3.5 text-center font-semibold text-white hover:bg-teal-800 focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-teal-700">
+                                Unduh APK
+                            </a>
+                            <p class="mt-3 text-center text-sm text-slate-600">Versi {{ $latest->version }} · Build {{ $latest->build_number }} · {{ number_format($latest->size / 1048576, 1, ',', '.') }} MB</p>
+                        @else
+                            <p class="rounded-xl bg-slate-100 p-4 text-center text-sm text-slate-600">Belum ada APK yang tersedia.</p>
+                        @endif
                     </div>
                 </div>
-                <p class="mt-6 max-w-xl leading-relaxed text-slate-700">Catat kehadiran, lihat jadwal kerja, dan pantau pengajuan pegawai dari satu aplikasi.</p>
-                @if ($releases->onFirstPage() && ($latest = $releases->first()))
-                    <a href="{{ route('apk.download', $latest->id) }}" class="mt-6 inline-block rounded-full bg-teal-700 px-6 py-3 font-semibold text-white hover:bg-teal-800">
-                        Unduh versi {{ $latest->version }} · {{ number_format($latest->size / 1048576, 1, ',', '.') }} MB
-                    </a>
-                    <p class="mt-3 text-sm text-slate-600">Setelah unduhan selesai, buka file APK dan ikuti langkah instalasi Android.</p>
-                @endif
+            </section>
+            <section class="mt-8" aria-labelledby="about">
+                <h2 id="about" class="text-2xl font-bold tracking-tight">Tentang aplikasi</h2>
+                <p class="mt-2 max-w-2xl leading-relaxed text-slate-600">Catat kehadiran, lihat jadwal kerja, dan pantau pengajuan pegawai dari satu aplikasi.</p>
+                <ul class="mt-5 grid gap-3 sm:grid-cols-3">
+                    <li class="rounded-2xl border border-slate-200 bg-white p-4">
+                        <h3 class="font-semibold text-teal-800">Kehadiran</h3>
+                        <p class="mt-1 text-sm text-slate-600">Clock In, Clock Out, dan riwayat absensi.</p>
+                    </li>
+                    <li class="rounded-2xl border border-slate-200 bg-white p-4">
+                        <h3 class="font-semibold text-teal-800">Jadwal kerja</h3>
+                        <p class="mt-1 text-sm text-slate-600">Lihat jam kerja harian dan kalender libur.</p>
+                    </li>
+                    <li class="rounded-2xl border border-slate-200 bg-white p-4">
+                        <h3 class="font-semibold text-teal-800">Pengajuan</h3>
+                        <p class="mt-1 text-sm text-slate-600">Ajukan cuti, izin, atau sakit dan cek statusnya.</p>
+                    </li>
+                </ul>
             </section>
             <section class="mt-9" aria-labelledby="versions">
                 <h2 id="versions" class="mb-4 text-2xl font-bold tracking-tight">Riwayat versi</h2>
@@ -68,7 +107,8 @@
                                             <span class="ml-2 rounded-full bg-teal-50 px-3 py-1 text-xs text-teal-800">Terbaru</span>
                                         @endif
                                     </h3>
-                                    <p class="mt-2 text-sm text-slate-600">Build {{ $release->build_number }} · {{ number_format($release->size / 1048576, 1, ',', '.') }} MB · {{ \Illuminate\Support\Carbon::parse($release->created_at)->timezone('Asia/Jakarta')->locale('id')->isoFormat('D MMMM YYYY, HH.mm') }} WIB</p>
+                                    <p class="mt-2 text-sm text-slate-600">Build {{ $release->build_number }} · {{ number_format($release->size / 1048576, 1, ',', '.') }} MB · {{ number_format($release->downloads, 0, ',', '.') }} unduhan</p>
+                                    <p class="mt-1 text-sm text-slate-600">{{ \Illuminate\Support\Carbon::parse($release->created_at)->timezone('Asia/Jakarta')->locale('id')->isoFormat('D MMMM YYYY, HH.mm') }} WIB</p>
                                 </div>
                                 <a href="{{ route('apk.download', $release->id) }}" class="rounded-full border border-teal-700 px-4 py-2 text-sm font-semibold text-teal-800 hover:bg-teal-50">Unduh APK</a>
                             </div>
@@ -87,6 +127,9 @@
                     </nav>
                 @endif
             </section>
+            <footer class="mt-8 border-t border-slate-200 pt-5 text-sm leading-relaxed text-slate-600">
+                Buka file APK setelah unduhan selesai dan ikuti petunjuk instalasi Android. Total unduhan dihitung dari permintaan unduh melalui katalog ini.
+            </footer>
         @endif
     </main>
 </body>

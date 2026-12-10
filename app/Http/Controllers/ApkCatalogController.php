@@ -20,11 +20,26 @@ class ApkCatalogController extends Controller
     public function index(Request $request): Response
     {
         $unlocked = $this->unlocked($request);
-        $releases = $unlocked
-            ? DB::table('android_releases')->orderByDesc('build_number')->paginate(10, ['id', 'version', 'build_number', 'size', 'notes', 'created_at'])
-            : null;
+        $data = ['unlocked' => $unlocked];
+        if ($unlocked) {
+            $releases = DB::table('android_releases')
+                ->leftJoin('android_release_download_counts as counts', 'counts.release_id', '=', 'android_releases.id')
+                ->orderByDesc('android_releases.build_number')
+                ->select(['android_releases.id', 'version', 'build_number', 'size', 'notes', 'created_at'])
+                ->selectRaw('COALESCE(counts.downloads, 0) as downloads');
+            $data['releases'] = (clone $releases)->paginate(10);
+            $data['latest'] = $data['releases']->onFirstPage() ? $data['releases']->first() : $releases->first();
+            $data['activeAndroidUsers'] = DB::table('employee_devices')
+                ->join('employees', 'employees.id', '=', 'employee_devices.employee_id')
+                ->where('employee_devices.platform', 'android')
+                ->where('employee_devices.active', true)
+                ->where('employees.active', true)
+                ->distinct()
+                ->count('employee_devices.employee_id');
+            $data['downloads'] = (int) DB::table('android_release_download_counts')->sum('downloads');
+        }
 
-        return response()->view('apk-catalog', compact('unlocked', 'releases'))->header('Cache-Control', 'private, no-store');
+        return response()->view('apk-catalog', $data)->header('Cache-Control', 'private, no-store');
     }
 
     public function unlock(Request $request): RedirectResponse
@@ -76,7 +91,15 @@ class ApkCatalogController extends Controller
             return redirect()->route('apk.catalog');
         }
 
-        return $releases->download($release);
+        $response = $releases->download($release);
+        if ($request->isMethod('GET')) {
+            // Keep counts for deleted releases so the catalog total stays cumulative.
+            $counts = DB::table('android_release_download_counts');
+            $counts->insertOrIgnore(['release_id' => $release, 'downloads' => 0]);
+            $counts->where('release_id', $release)->increment('downloads');
+        }
+
+        return $response;
     }
 
     private function unlocked(Request $request): bool
