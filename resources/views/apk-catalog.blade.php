@@ -9,10 +9,10 @@
     <link rel="icon" href="{{ asset('images/semar-emblem.svg') }}" type="image/svg+xml">
     @vite('resources/css/apk-catalog.css')
 </head>
-<body class="min-h-screen bg-slate-50 font-sans text-slate-900 antialiased">
+<body class="min-h-screen bg-white font-sans text-slate-900 antialiased">
     <header class="border-b border-slate-200 bg-white">
-        <div class="mx-auto flex max-w-5xl items-center justify-between gap-4 px-5 py-4 sm:px-8">
-            <img src="{{ asset('images/semar-logo.svg') }}" alt="SEMAR" class="h-10 max-w-40 object-contain object-left">
+        <div class="mx-auto flex max-w-4xl items-center justify-between gap-4 px-5 py-4 sm:px-8">
+            <img src="{{ asset('images/semar-logo.svg') }}" alt="SEMAR" class="h-8 max-w-36 object-contain object-left">
             @if ($unlocked)
                 <form method="POST" action="{{ route('apk.lock') }}">
                     @csrf
@@ -21,7 +21,7 @@
             @endif
         </div>
     </header>
-    <main class="mx-auto max-w-5xl px-5 py-10 sm:px-8 sm:py-16">
+    <main class="mx-auto max-w-4xl px-5 py-6 sm:px-8 sm:py-10">
         @if (! $unlocked)
             <section class="mx-auto max-w-md rounded-3xl border border-slate-200 bg-white p-7 shadow-sm sm:p-9">
                 <img src="{{ asset('absen/icons/SEMAR-192.png') }}" alt="" class="mb-6 size-16 rounded-2xl">
@@ -38,61 +38,56 @@
                 </form>
             </section>
         @else
-            <section class="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
-                <div class="grid gap-6 p-5 sm:p-9 lg:grid-cols-[1.65fr_1fr] lg:items-center lg:gap-10">
-                    <div>
-                        <div class="flex items-center gap-4 sm:gap-6">
-                            <img src="{{ asset('absen/icons/SEMAR-192.png') }}" alt="" class="size-20 shrink-0 rounded-[22%] shadow-md sm:size-28">
-                            <div>
-                                <h1 class="text-4xl font-bold tracking-tight sm:text-5xl">SEMAR</h1>
-                                <p class="mt-1.5 text-sm font-bold text-teal-800 sm:text-base">BKK Jateng</p>
-                                <p class="mt-1 text-sm text-slate-600">Sistem Kehadiran Pegawai</p>
-                            </div>
-                        </div>
-                        <dl class="mt-7 grid grid-cols-3 divide-x divide-slate-200 rounded-2xl bg-slate-50 py-4 text-center">
-                            <div class="flex flex-col-reverse gap-1 px-1">
-                                <dt class="text-xs text-slate-600">Pengguna aktif</dt>
-                                <dd class="font-bold tabular-nums" data-stat="android-users">{{ number_format($activeAndroidUsers, 0, ',', '.') }}</dd>
-                            </div>
-                            <div class="flex flex-col-reverse gap-1 px-1">
-                                <dt class="text-xs text-slate-600">Total unduhan</dt>
-                                <dd class="font-bold tabular-nums" data-stat="downloads">{{ number_format($downloads, 0, ',', '.') }}</dd>
-                            </div>
-                            <div class="flex flex-col-reverse gap-1 px-1">
-                                <dt class="text-xs text-slate-600">Platform</dt>
-                                <dd class="font-bold">Android</dd>
-                            </div>
-                        </dl>
-                    </div>
-                    <div class="border-t border-slate-200 pt-5 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-10">
+            <section aria-labelledby="app-name">
+                <div class="flex items-start gap-4 sm:gap-7">
+                    <img src="{{ asset('absen/icons/SEMAR-192.png') }}" alt="" width="192" height="192" class="size-[92px] shrink-0 rounded-[23%] sm:size-32">
+                    <div class="min-w-0 py-0.5">
+                        <h1 id="app-name" class="text-3xl leading-none font-bold tracking-tight sm:text-5xl">SEMAR</h1>
+                        <p class="mt-2 text-sm leading-snug text-slate-700 sm:text-base">Sistem Kehadiran Pegawai BKK Jateng</p>
                         @if ($latest)
-                            <a href="{{ route('apk.download', $latest->id) }}" class="block rounded-xl bg-teal-700 px-5 py-3.5 text-center font-semibold text-white hover:bg-teal-800 focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-teal-700">
-                                Unduh APK
-                            </a>
-                            <p class="mt-3 text-center text-sm text-slate-600">Versi {{ $latest->version }} · Build {{ $latest->build_number }} · {{ number_format($latest->size / 1048576, 1, ',', '.') }} MB</p>
+                            <div class="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 sm:mt-4">
+                                <a href="{{ route('apk.download', $latest->id) }}" class="inline-flex min-h-10 items-center rounded-full bg-[#087d81] px-5 text-sm font-bold text-white hover:bg-[#06696c] focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-teal-700">Unduh APK</a>
+                                <small class="text-xs text-slate-600">v{{ $latest->version }} · {{ number_format($latest->size / 1048576, 1, ',', '.') }} MB</small>
+                            </div>
                         @else
-                            <p class="rounded-xl bg-slate-100 p-4 text-center text-sm text-slate-600">Belum ada APK yang tersedia.</p>
+                            <p class="mt-3 text-sm text-slate-600">Belum ada APK yang tersedia.</p>
                         @endif
                     </div>
                 </div>
+                <dl class="mt-6 grid grid-cols-3 divide-x divide-slate-200 border-y border-slate-200 py-4 text-center">
+                    <div class="flex flex-col-reverse gap-1 px-1">
+                        <dt class="text-xs text-slate-600">Pengguna aktif</dt>
+                        <dd class="text-lg font-semibold tabular-nums" data-stat="android-users">{{ number_format($activeAndroidUsers, 0, ',', '.') }}</dd>
+                    </div>
+                    <div class="flex flex-col-reverse gap-1 px-1">
+                        <dt class="text-xs text-slate-600">Total unduhan</dt>
+                        <dd class="text-lg font-semibold tabular-nums" data-stat="downloads">{{ number_format($downloads, 0, ',', '.') }}</dd>
+                    </div>
+                    <div class="flex flex-col-reverse gap-1 px-1">
+                        <dt class="text-xs text-slate-600">Platform</dt>
+                        <dd class="text-lg font-semibold">Android</dd>
+                    </div>
+                </dl>
             </section>
-            <section class="mt-8" aria-labelledby="about">
-                <h2 id="about" class="text-2xl font-bold tracking-tight">Tentang aplikasi</h2>
-                <p class="mt-2 max-w-2xl leading-relaxed text-slate-600">Catat kehadiran, lihat jadwal kerja, dan pantau pengajuan pegawai dari satu aplikasi.</p>
-                <ul class="mt-5 grid gap-3 sm:grid-cols-3">
-                    <li class="rounded-2xl border border-slate-200 bg-white p-4">
-                        <h3 class="font-semibold text-teal-800">Kehadiran</h3>
-                        <p class="mt-1 text-sm text-slate-600">Clock In, Clock Out, dan riwayat absensi.</p>
-                    </li>
-                    <li class="rounded-2xl border border-slate-200 bg-white p-4">
-                        <h3 class="font-semibold text-teal-800">Jadwal kerja</h3>
-                        <p class="mt-1 text-sm text-slate-600">Lihat jam kerja harian dan kalender libur.</p>
-                    </li>
-                    <li class="rounded-2xl border border-slate-200 bg-white p-4">
-                        <h3 class="font-semibold text-teal-800">Pengajuan</h3>
-                        <p class="mt-1 text-sm text-slate-600">Ajukan cuti, izin, atau sakit dan cek statusnya.</p>
-                    </li>
+            <section class="mt-6" aria-labelledby="previews">
+                <h2 id="previews" class="text-xl font-bold tracking-tight">Pratinjau</h2>
+                <ul aria-label="Tangkapan layar SEMAR" tabindex="0" class="-mx-1 mt-3 flex snap-x snap-mandatory gap-3 overflow-x-auto px-1 pb-3 focus-visible:outline-2 focus-visible:outline-teal-700 sm:gap-4">
+                    @foreach (['beranda' => 'Beranda', 'riwayat' => 'Riwayat kehadiran', 'pengajuan' => 'Pengajuan'] as $screen => $label)
+                        <li class="w-[min(62vw,220px)] flex-none snap-start sm:w-[230px]">
+                            <figure>
+                                <a href="{{ asset('images/semar-previews/'.$screen.'.png') }}" aria-label="Perbesar tangkapan layar {{ $label }}" class="block overflow-hidden rounded-2xl border border-slate-200 bg-slate-50 focus-visible:outline-2 focus-visible:outline-teal-700">
+                                    <img src="{{ asset('images/semar-previews/'.$screen.'.png') }}" width="390" height="844" alt="Tampilan {{ $label }} di aplikasi SEMAR dengan data demo" class="block h-auto w-full" decoding="async" @unless ($loop->first) loading="lazy" @endunless>
+                                </a>
+                                <figcaption class="mt-2 text-sm font-medium text-slate-700">{{ $label }}</figcaption>
+                            </figure>
+                        </li>
+                    @endforeach
                 </ul>
+                <p class="mt-1 text-xs text-slate-600">Tangkapan layar menggunakan data demo.</p>
+            </section>
+            <section class="mt-7 border-t border-slate-200 pt-6" aria-labelledby="about">
+                <h2 id="about" class="text-xl font-bold tracking-tight">Tentang SEMAR</h2>
+                <p class="mt-2 max-w-2xl leading-relaxed text-slate-700">Catat jam masuk dan pulang, periksa jadwal kerja, serta ajukan cuti, izin, atau sakit.</p>
             </section>
             <section class="mt-9" aria-labelledby="versions">
                 <h2 id="versions" class="mb-4 text-2xl font-bold tracking-tight">Riwayat versi</h2>
