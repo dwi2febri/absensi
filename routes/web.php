@@ -33,7 +33,7 @@ Route::middleware('guest')->group(function () {
 });
 Route::middleware(['auth', 'active'])->group(function () {
     Route::post('/admin/apk-releases', [AndroidReleaseController::class, 'store'])->middleware('throttle:android-release')->name('android.publish');
-    Route::post('/admin/apk-releases/chunks', [AndroidReleaseController::class, 'uploadChunk'])->middleware('throttle:300,1');
+    Route::post('/admin/apk-releases/chunks', [AndroidReleaseController::class, 'uploadChunk']);
     Route::put('/admin/settings/application', [AdminController::class, 'updateApplicationSettings'])->name('settings.application.update');
     Route::post('/logout', [AuthController::class, 'logout']);
     Route::get('/admin', [AdminController::class, 'index'])->name('dashboard');

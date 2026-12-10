@@ -7,6 +7,27 @@ type Release = {id: number; version: string; build_number: number; size: number;
 const chunkBytes = 768 * 1024;
 const maxBytes = 150 * 1024 * 1024;
 
+function retryAfterSeconds(header: string | null): number {
+    if (header && /^\d+$/.test(header)) return Math.max(1, Number(header));
+    const retryAt = header ? Date.parse(header) : NaN;
+    return Number.isFinite(retryAt) ? Math.max(1, Math.ceil((retryAt - Date.now()) / 1000)) : 60;
+}
+
+function waitForRetry(seconds: number, signal: AbortSignal): Promise<void> {
+    return new Promise((resolve, reject) => {
+        signal.throwIfAborted();
+        const cancel = () => {
+            clearTimeout(timer);
+            reject(signal.reason);
+        };
+        const timer = setTimeout(() => {
+            signal.removeEventListener('abort', cancel);
+            resolve();
+        }, seconds * 1000);
+        signal.addEventListener('abort', cancel, {once: true});
+    });
+}
+
 function uploadError(status: number): string {
     if (status === 404) return 'Alamat unggah APK tidak ditemukan di server. Pastikan backend dan build web admin sudah diperbarui, lalu muat ulang halaman.';
     if (status === 413) return 'Server menolak ukuran bagian APK. Atur batas unggah PHP dan web server minimal 2 MB.';
@@ -22,6 +43,7 @@ export default function AndroidReleasesPage({releases}: {releases: Release[]}) {
     const running = useRef<AbortController | null>(null);
     const [stage, setStage] = useState<'upload' | 'publish' | null>(null);
     const [received, setReceived] = useState(0);
+    const [retryIn, setRetryIn] = useState<number | null>(null);
     const [failure, setFailure] = useState('');
     useEffect(() => () => running.current?.abort(), []);
 
@@ -45,9 +67,11 @@ export default function AndroidReleasesPage({releases}: {releases: Release[]}) {
         const finish = () => {
             running.current = null;
             setStage(null);
+            setRetryIn(null);
         };
         setStage('upload');
         try {
+            let retries = 0;
             while (current.received < apk.size) {
                 const end = Math.min(current.received + chunkBytes, apk.size);
                 const index = current.received / chunkBytes;
@@ -61,11 +85,23 @@ export default function AndroidReleasesPage({releases}: {releases: Release[]}) {
                     headers: {Accept: 'application/json', ...(cookie ? {'X-XSRF-TOKEN': decodeURIComponent(cookie.slice(11))} : {})},
                     signal: AbortSignal.any([controller.signal, AbortSignal.timeout(45000)]),
                 });
+                if (response.status === 429) {
+                    const seconds = retryAfterSeconds(response.headers.get('Retry-After'));
+                    if (retries >= 2 || seconds > 120) {
+                        throw new Error(`Server membatasi unggahan. Tunggu ${seconds} detik, lalu klik Coba lagi di halaman ini.`);
+                    }
+                    retries++;
+                    setRetryIn(seconds);
+                    await waitForRetry(seconds, controller.signal);
+                    setRetryIn(null);
+                    continue;
+                }
                 if (!response.ok) throw new Error(uploadError(response.status));
                 if (!response.headers.get('Content-Type')?.includes('application/json') || (await response.json()).index !== index) {
                     throw new Error('Server tidak mengonfirmasi bagian APK. Muat ulang halaman jika sesi sudah berakhir.');
                 }
                 current.received = end;
+                retries = 0;
                 setReceived(end);
             }
         } catch (error) {
@@ -133,6 +169,7 @@ export default function AndroidReleasesPage({releases}: {releases: Release[]}) {
                         <progress className="w-full" value={received} max={form.data.apk.size} aria-label="Progres unggah APK"/>
                         <p role="status">{stage === 'publish' ? 'Unggahan selesai. Server sedang memeriksa dan menerbitkan APK.' : `${(received / 1048576).toFixed(1)} dari ${(form.data.apk.size / 1048576).toFixed(1)} MB diterima server.`}</p>
                     </div>}
+                    {retryIn !== null && <p role="status" className="mb-3">Server meminta jeda. Unggahan otomatis dilanjutkan setelah {retryIn} detik.</p>}
                     {failure && <p className="field-error mb-3" role="alert">{failure}</p>}
                     <button className="primary" disabled={stage !== null}><Upload size={17}/>{stage === 'upload' ? 'Mengunggah…' : stage === 'publish' ? 'Menerbitkan…' : failure ? 'Coba lagi' : 'Unggah & terbitkan (wajib update)'}</button>
                 </div>

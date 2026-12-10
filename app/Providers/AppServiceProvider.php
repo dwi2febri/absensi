@@ -23,11 +23,11 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         RateLimiter::for('android-release', function (Request $request): Limit {
-            $user = $request->user()->getAuthIdentifier();
+            if ($request->query('upload') === 'chunk') {
+                return Limit::none();
+            }
 
-            return $request->query('upload') === 'chunk'
-                ? Limit::perMinute(300)->by('chunk:'.$user)
-                : Limit::perMinute(10)->by('publish:'.$user);
+            return Limit::perMinute(10)->by('publish:'.$request->user()->getAuthIdentifier());
         });
     }
 }

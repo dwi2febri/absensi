@@ -83,6 +83,35 @@ class AndroidReleaseTest extends TestCase
         $this->withoutVite()->get('/admin/apk-releases')->assertOk();
     }
 
+    public function test_chunk_upload_can_exceed_the_publish_limit_in_the_same_minute(): void
+    {
+        Storage::fake('local');
+        $this->freezeTime();
+        $this->actingAs(User::factory()->create(['role' => 'super_admin']));
+        $id = (string) Str::uuid();
+
+        for ($index = 0; $index < 11; $index++) {
+            $this->postJson('/admin/apk-releases?upload=chunk', [
+                'upload_id' => $id,
+                'index' => $index,
+                'chunk' => UploadedFile::fake()->createWithContent('part', 'bytes'),
+            ])->assertOk()->assertJsonPath('index', $index)->assertHeaderMissing('X-RateLimit-Limit');
+        }
+
+        $this->postJson('/admin/apk-releases/chunks', [
+            'upload_id' => $id,
+            'index' => 11,
+            'chunk' => UploadedFile::fake()->createWithContent('part', 'bytes'),
+        ])->assertOk()->assertHeaderMissing('X-RateLimit-Limit');
+
+        $this->post('/admin/apk-releases', [
+            'version' => '1.1.3',
+            'build_number' => 3012,
+            'apk' => $this->apk(),
+        ])->assertSessionHasNoErrors()->assertHeader('X-RateLimit-Limit', '10');
+        $this->assertDatabaseHas('android_releases', ['build_number' => 3012]);
+    }
+
     public function test_unauthenticated_and_scoped_admin_cannot_publish_global_releases(): void
     {
         $this->post('/admin/apk-releases')->assertRedirect('/login');
