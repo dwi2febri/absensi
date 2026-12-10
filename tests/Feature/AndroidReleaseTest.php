@@ -47,7 +47,7 @@ class AndroidReleaseTest extends TestCase
         $bytes = $this->apk(786432)->get();
         $chunks = str_split($bytes, 786432);
         $payload = ['version' => '1.1.3', 'build_number' => 3012, 'upload_id' => $id, 'upload_size' => strlen($bytes)];
-        $send = fn (int $index) => $this->postJson('/admin/apk-releases/chunks', [
+        $send = fn (int $index) => $this->postJson('/admin/apk-releases?upload=chunk', [
             'upload_id' => $id, 'index' => $index,
             'chunk' => UploadedFile::fake()->createWithContent('part', $chunks[$index]),
         ]);
@@ -88,7 +88,7 @@ class AndroidReleaseTest extends TestCase
         $this->post('/admin/apk-releases')->assertRedirect('/login');
         $this->actingAs(User::factory()->create(['role' => 'admin_sdm', 'all_offices' => false]))
             ->post('/admin/apk-releases')->assertForbidden();
-        $this->postJson('/admin/apk-releases/chunks')->assertForbidden();
+        $this->postJson('/admin/apk-releases?upload=chunk')->assertForbidden();
         $this->get('/admin/apk-releases')->assertForbidden();
         $this->assertDatabaseCount('android_releases', 0);
     }

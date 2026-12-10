@@ -8,6 +8,7 @@ const chunkBytes = 768 * 1024;
 const maxBytes = 150 * 1024 * 1024;
 
 function uploadError(status: number): string {
+    if (status === 404) return 'Alamat unggah APK tidak ditemukan di server. Pastikan backend dan build web admin sudah diperbarui, lalu muat ulang halaman.';
     if (status === 413) return 'Server menolak ukuran bagian APK. Atur batas unggah PHP dan web server minimal 2 MB.';
     if ([401, 403, 419].includes(status)) return 'Sesi atau izin admin tidak berlaku. Masuk kembali sebelum mengunggah.';
     if (status === 429) return 'Server membatasi jumlah unggahan. Tunggu satu menit, lalu coba lagi.';
@@ -55,7 +56,7 @@ export default function AndroidReleasesPage({releases}: {releases: Release[]}) {
                 body.set('index', String(index));
                 body.set('chunk', apk.slice(current.received, end), 'part');
                 const cookie = document.cookie.split(';').map(value => value.trim()).find(value => value.startsWith('XSRF-TOKEN='));
-                const response = await fetch('/admin/apk-releases/chunks', {
+                const response = await fetch('/admin/apk-releases?upload=chunk', {
                     method: 'POST', body,
                     headers: {Accept: 'application/json', ...(cookie ? {'X-XSRF-TOKEN': decodeURIComponent(cookie.slice(11))} : {})},
                     signal: AbortSignal.any([controller.signal, AbortSignal.timeout(45000)]),

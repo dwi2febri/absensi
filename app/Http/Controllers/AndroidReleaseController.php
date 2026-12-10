@@ -36,8 +36,12 @@ class AndroidReleaseController extends Controller
         return response()->json(['index' => (int) $data['index']]);
     }
 
-    public function store(Request $request): RedirectResponse
+    public function store(Request $request): JsonResponse|RedirectResponse
     {
+        if ($request->query('upload') === 'chunk') {
+            return $this->uploadChunk($request);
+        }
+
         Access::manage($request->user());
         abort_unless(Access::global($request->user()), 403);
         if (! $request->has('upload_id')) {
