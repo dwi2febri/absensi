@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\AdminController;
 use App\Http\Controllers\AndroidReleaseController;
+use App\Http\Controllers\ApkCatalogController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\ReportController;
 use App\Http\Controllers\StorageController;
@@ -27,6 +28,11 @@ Route::get('/', function () {
 })->name('employee.web');
 Route::redirect('/absen', '/');
 
+Route::get('/apk', [ApkCatalogController::class, 'index'])->name('apk.catalog');
+Route::post('/apk', [ApkCatalogController::class, 'unlock'])->middleware('throttle:5,1')->name('apk.unlock');
+Route::post('/apk/lock', [ApkCatalogController::class, 'lock'])->name('apk.lock');
+Route::get('/apk/download/{release}', [ApkCatalogController::class, 'download'])->whereNumber('release')->name('apk.download');
+
 Route::middleware('guest')->group(function () {
     Route::get('/login', [AuthController::class, 'show'])->name('login');
     Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:5,1');
@@ -34,6 +40,8 @@ Route::middleware('guest')->group(function () {
 Route::middleware(['auth', 'active'])->group(function () {
     Route::post('/admin/apk-releases', [AndroidReleaseController::class, 'store'])->middleware('throttle:android-release')->name('android.publish');
     Route::post('/admin/apk-releases/chunks', [AndroidReleaseController::class, 'uploadChunk']);
+    Route::delete('/admin/apk-releases/{release}', [AndroidReleaseController::class, 'destroy'])->whereNumber('release')->name('android.release.destroy');
+    Route::put('/admin/settings/apk-password', [ApkCatalogController::class, 'updatePassword'])->name('apk.password.update');
     Route::put('/admin/settings/application', [AdminController::class, 'updateApplicationSettings'])->name('settings.application.update');
     Route::post('/logout', [AuthController::class, 'logout']);
     Route::get('/admin', [AdminController::class, 'index'])->name('dashboard');

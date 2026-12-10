@@ -38,6 +38,65 @@ class AndroidReleaseTest extends TestCase
         $this->getJson('/api/v1/android/latest')->assertOk()->assertExactJson(['available' => false])->assertHeader('Cache-Control', 'no-store, private');
     }
 
+    public function test_catalog_requires_password_for_release_details_and_download(): void
+    {
+        Storage::fake('local');
+        $this->withoutVite()->actingAs(User::factory()->create(['role' => 'super_admin']))
+            ->post('/admin/apk-releases', ['version' => '1.1.3', 'build_number' => 3012, 'notes' => 'Perbaikan radius kantor', 'apk' => $this->apk()])
+            ->assertSessionHasNoErrors();
+        $release = DB::table('android_releases')->sole();
+        $download = route('apk.download', $release->id);
+        $this->app['auth']->forgetGuards();
+        $this->get('/apk')->assertOk()->assertSee('Kata sandi unduhan')->assertDontSee('Perbaikan radius kantor');
+        $this->get($download)->assertRedirect('/apk');
+        $this->post('/apk', ['password' => 'salah'])->assertRedirect('/apk')->assertSessionHasErrors('password');
+        $this->post('/apk', ['password' => 'bkkbisa'])->assertRedirect('/apk');
+        $this->get('/apk')->assertOk()->assertSee('Build 3012')->assertSee('Perbaikan radius kantor')->assertSee($download);
+        $this->get($download)->assertDownload('SEMAR-1.1.3-3012.apk');
+        $this->post('/apk/lock')->assertRedirect('/apk');
+        $this->get($download)->assertRedirect('/apk');
+    }
+
+    public function test_only_global_admin_can_change_catalog_password_and_the_old_unlock_expires(): void
+    {
+        $this->withoutVite()->actingAs(User::factory()->create(['role' => 'admin_sdm', 'all_offices' => false]));
+        $this->put('/admin/settings/apk-password', ['password' => 'SEMARTes2026'])->assertForbidden();
+        $this->post('/apk', ['password' => 'bkkbisa'])->assertRedirect('/apk');
+        $this->get('/apk')->assertOk()->assertDontSee('Kata sandi unduhan');
+
+        $this->actingAs(User::factory()->create(['role' => 'super_admin']))
+            ->put('/admin/settings/apk-password', ['password' => 'SEMARTes2026'])
+            ->assertRedirect('/admin/settings')->assertSessionHasNoErrors();
+        $value = DB::table('application_settings')->where('key', 'apk_catalog_password')->value('value');
+        $this->assertTrue(password_verify('SEMARTes2026', json_decode($value, true, 512, JSON_THROW_ON_ERROR)));
+        $this->assertDatabaseHas('audit_logs', ['subject' => 'apk_catalog_password', 'changes' => '[]']);
+        $this->get('/apk')->assertOk()->assertSee('Kata sandi unduhan');
+        $this->post('/apk', ['password' => 'bkkbisa'])->assertSessionHasErrors('password');
+        $this->post('/apk', ['password' => 'SEMARTes2026'])->assertRedirect('/apk');
+        $this->get('/apk')->assertOk()->assertSee('Riwayat versi');
+    }
+
+    public function test_deleting_latest_release_removes_the_file_and_falls_back_to_previous_build(): void
+    {
+        Storage::fake('local');
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $this->actingAs($admin);
+        foreach ([3011 => '1.1.2', 3012 => '1.1.3'] as $build => $version) {
+            $this->post('/admin/apk-releases', ['version' => $version, 'build_number' => $build, 'apk' => $this->apk()])->assertSessionHasNoErrors();
+        }
+        $release = DB::table('android_releases')->where('build_number', 3012)->sole();
+        $url = route('android.release.destroy', $release->id);
+        $this->actingAs(User::factory()->create(['role' => 'admin_sdm', 'all_offices' => false]))->delete($url)->assertForbidden();
+        Storage::disk('local')->assertExists($release->path);
+
+        $this->actingAs($admin)->delete($url)->assertRedirect('/admin/apk-releases');
+        $this->assertDatabaseMissing('android_releases', ['id' => $release->id]);
+        $this->assertDatabaseHas('audit_logs', ['action' => 'android.release.delete', 'subject' => (string) $release->id]);
+        Storage::disk('local')->assertMissing($release->path);
+        $this->get(route('android.download', $release->id))->assertNotFound();
+        $this->getJson('/api/v1/android/latest')->assertOk()->assertJsonPath('build_number', 3011);
+    }
+
     public function test_chunks_can_be_retried_and_publish_only_after_the_whole_apk_arrives(): void
     {
         Storage::fake('local');

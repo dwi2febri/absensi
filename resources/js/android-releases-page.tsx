@@ -1,6 +1,6 @@
 import { router, useForm } from '@inertiajs/react';
 import { useEffect, useRef, useState } from 'react';
-import { Download, Upload } from 'lucide-react';
+import { Download, Trash2, Upload } from 'lucide-react';
 import { DataTable, dateTime } from './components';
 
 type Release = {id: number; version: string; build_number: number; size: number; notes: string | null; created_at: string; download_url: string};
@@ -45,7 +45,18 @@ export default function AndroidReleasesPage({releases}: {releases: Release[]}) {
     const [received, setReceived] = useState(0);
     const [retryIn, setRetryIn] = useState<number | null>(null);
     const [failure, setFailure] = useState('');
+    const [deleting, setDeleting] = useState<number | null>(null);
     useEffect(() => () => running.current?.abort(), []);
+
+    function deleteRelease(release: Release, latest: boolean) {
+        const effect = latest ? ' Pembaruan aplikasi akan mengikuti rilis terbaru yang tersisa.' : '';
+        if (!window.confirm(`Hapus permanen SEMAR ${release.version} (build ${release.build_number})?${effect}`)) return;
+        setDeleting(release.id);
+        router.delete(`/admin/apk-releases/${release.id}`, {
+            preserveScroll: true,
+            onFinish: () => setDeleting(null),
+        });
+    }
 
     async function publish() {
         const {apk, ...fields} = form.data;
@@ -176,7 +187,16 @@ export default function AndroidReleasesPage({releases}: {releases: Release[]}) {
             </form>
         </section>
         <section className="panel"><DataTable headers={['Versi / build', 'Ukuran', 'Catatan pembaruan', 'Diterbitkan (WIB)', 'APK']} empty={!releases.length} emptyTitle="Belum ada rilis APK" emptyDescription="Unggah APK pertama untuk mengaktifkan informasi versi.">
-            {releases.map((release, index) => <tr key={release.id}><td><strong>{release.version}</strong><small className="cell-sub">Build {release.build_number}{index === 0 ? ' · Terbaru' : ''}</small></td><td>{(release.size / 1048576).toFixed(1)} MB</td><td className="whitespace-pre-wrap">{release.notes || '—'}</td><td>{dateTime(release.created_at)}</td><td><a className="secondary" href={release.download_url}><Download size={16}/>Unduh</a></td></tr>)}
+            {releases.map((release, index) => <tr key={release.id}>
+                <td><strong>{release.version}</strong><small className="cell-sub">Build {release.build_number}{index === 0 ? ' · Terbaru' : ''}</small></td>
+                <td>{(release.size / 1048576).toFixed(1)} MB</td>
+                <td className="whitespace-pre-wrap">{release.notes || '—'}</td>
+                <td>{dateTime(release.created_at)}</td>
+                <td><div className="flex flex-wrap gap-2">
+                    <a className="secondary" href={release.download_url}><Download size={16}/>Unduh</a>
+                    <button type="button" className="secondary" disabled={deleting !== null || stage !== null} onClick={() => deleteRelease(release, index === 0)} aria-label={`Hapus APK build ${release.build_number}`}><Trash2 size={16}/>{deleting === release.id ? 'Menghapus…' : 'Hapus'}</button>
+                </div></td>
+            </tr>)}
         </DataTable></section>
     </>;
 }

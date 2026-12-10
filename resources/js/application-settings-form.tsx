@@ -6,6 +6,24 @@ import { colorFill, defaultAppearance, foreground, type Appearance } from './app
 
 type SupportContact = {name: string; phone: string};
 type Settings = Appearance & {token_days: number; support_contacts: SupportContact[]};
+function ApkPasswordSettings() {
+    const form = useForm({password: ''});
+    return <section className="panel">
+        <div className="panel-heading"><div><h2>Kata sandi unduhan APK</h2><p>Atur akses untuk halaman katalog SEMAR.</p></div><a className="secondary" href="/apk">Buka katalog</a></div>
+        <form className="settings-content flex flex-wrap items-end gap-4" onSubmit={event => {
+            event.preventDefault();
+            form.put('/admin/settings/apk-password', {preserveScroll: true, onSuccess: () => form.reset()});
+        }}>
+            <label className="settings-label w-full max-w-sm">
+                Kata sandi baru
+                <input type="password" required minLength={7} maxLength={72} autoComplete="new-password" value={form.data.password} onChange={event => form.setData('password', event.target.value)}/>
+                {form.errors.password && <small className="field-error">{form.errors.password}</small>}
+            </label>
+            <button className="primary" disabled={form.processing}><Save size={17}/>Simpan kata sandi APK</button>
+        </form>
+    </section>;
+}
+
 export default function ApplicationSettingsForm({settings, canEdit}: {settings: Settings; canEdit: boolean}) {
     const form = useForm<Settings>({...defaultAppearance, ...settings, sidebar_icon_color: settings.sidebar_icon_color ?? null, support_contacts: settings.support_contacts ?? []});
     const [resetNotice, setResetNotice] = useState(false);
@@ -23,7 +41,7 @@ export default function ApplicationSettingsForm({settings, canEdit}: {settings: 
             <div className={`settings-theme-preview ${field === 'sidebar_colors' ? 'sidebar-preview' : field === 'login_colors' ? 'login-preview' : ''}`} style={{background: colorFill(colors), color: foreground(colors)}}><span>Pratinjau</span><strong>{field === 'login_colors' ? 'Kehadiran tercatat. Layanan tetap dekat.' : field === 'sidebar_colors' ? 'Menu administrasi' : 'SEMAR'}</strong><small>{field === 'login_colors' ? 'Panel kiri halaman login' : field === 'sidebar_colors' ? 'Latar menu sidebar' : 'Warna utama tombol dan aksen dashboard'}</small>{field === 'sidebar_colors' && <div className="sidebar-preview-menu"><span><LayoutDashboard size={16}/>Dashboard</span><span><PanelLeft size={16}/>Pegawai</span></div>}</div>
         </div></section>;
     }
-    return <form className="application-settings" onSubmit={event => {event.preventDefault(); form.put('/admin/settings/application', {preserveScroll: true, onSuccess: () => setResetNotice(false)});}}>
+    return <>{canEdit && <ApkPasswordSettings/>}<form className="application-settings" onSubmit={event => {event.preventDefault(); form.put('/admin/settings/application', {preserveScroll: true, onSuccess: () => setResetNotice(false)});}}>
         <section className="panel"><div className="panel-heading"><div><h2><Clock3 size={20}/>Sesi login aplikasi</h2><p>Masa berlaku login Android dan iOS</p></div></div><div className="settings-content session-setting"><label className="settings-label">Masa berlaku (hari)<input type="number" min={1} max={3650} required disabled={!canEdit} value={form.data.token_days} onChange={event => form.setData('token_days', event.target.valueAsNumber || 0)}/>{errors.token_days && <small className="error">{errors.token_days}</small>}</label><p>Dihitung sejak pegawai login. Perubahan berlaku untuk sesi aktif dan login berikutnya. Setelah masa berlaku berakhir, pegawai masuk kembali dengan akun mereka.</p></div></section>
         <div className="appearance-grid">{palette('theme_colors', 'Tema aplikasi web', 'Pilih warna utama dashboard, satu hingga tiga warna.', Palette)}{palette('sidebar_colors', 'Warna sidebar', 'Atur latar menu dan gradasinya secara terpisah.', PanelLeft)}{palette('login_colors', 'Panel kiri halaman login', 'Atur latar panel ilustrasi secara terpisah.', PanelLeft)}</div>
         <section className="panel">
@@ -50,5 +68,5 @@ export default function ApplicationSettingsForm({settings, canEdit}: {settings: 
         </section>
         {resetNotice && <p className="settings-reset-note" role="status">Warna dikembalikan ke default. Klik Simpan pengaturan untuk menerapkannya.</p>}
         <div className="settings-save"><button type="button" className="secondary" disabled={!canEdit || form.processing} onClick={()=>{form.setData(current=>({...current, sidebar_icon_color:null, theme_colors:[...defaultAppearance.theme_colors], sidebar_colors:[...defaultAppearance.sidebar_colors], login_colors:[...defaultAppearance.login_colors]})); form.clearErrors(); setResetNotice(true);}}><RotateCcw size={16}/>Reset semua warna</button>{!canEdit && <p>Pengaturan global dikelola administrator dengan akses seluruh kantor.</p>}<button type="submit" className="primary" disabled={!canEdit || form.processing}><Save size={17}/>{form.processing ? 'Menyimpan...' : 'Simpan pengaturan'}</button></div>
-    </form>;
+    </form></>;
 }

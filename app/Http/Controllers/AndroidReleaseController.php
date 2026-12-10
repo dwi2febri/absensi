@@ -8,6 +8,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
@@ -128,6 +129,32 @@ class AndroidReleaseController extends Controller
         }
 
         return redirect()->route('admin.page', ['page' => 'apk-releases'])->with('success', 'Rilis APK diterbitkan. APK versi lama wajib diperbarui saat pemeriksaan berikutnya.');
+    }
+
+    public function destroy(Request $request, int $release): RedirectResponse
+    {
+        Access::manage($request->user());
+        abort_unless(Access::global($request->user()), 403);
+
+        $row = DB::transaction(function () use ($request, $release): object {
+            $row = DB::table('android_releases')->lockForUpdate()->find($release);
+            abort_unless($row, 404);
+            DB::table('android_releases')->where('id', $release)->delete();
+            Access::audit($request->user(), 'android.release.delete', (string) $release, [
+                'version' => $row->version, 'build_number' => $row->build_number,
+            ]);
+
+            return $row;
+        });
+
+        $redirect = redirect()->route('admin.page', ['page' => 'apk-releases']);
+        if (! Storage::disk('local')->delete($row->path)) {
+            Log::warning('Could not remove deleted Android release file.', ['release_id' => $release, 'path' => $row->path]);
+
+            return $redirect->with('warning', 'Rilis dihapus dari daftar, tetapi file belum berhasil dibersihkan dari penyimpanan.');
+        }
+
+        return $redirect->with('success', 'Rilis APK dihapus.');
     }
 
     public function latest(): JsonResponse
