@@ -5,9 +5,12 @@ namespace App\Services;
 use App\Models\Employee;
 use App\Models\Shift;
 use App\Models\User;
+use App\Models\WorkSchedule;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonPeriod;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class WorkCalendarService
 {
@@ -99,8 +102,7 @@ class WorkCalendarService
     {
         $today = today('Asia/Jakarta')->toDateString();
         $selected = $this->flexiblePositionsByDate($today, $today)[$today];
-        $options = Employee::where('active', true)->whereNotNull('position')->distinct()->orderBy('position')->pluck('position')
-            ->mapWithKeys(fn (string $title) => [mb_strtolower(trim($title)) => trim($title)])->except(['']);
+        $options = $this->positionLabels();
         foreach ($selected as $position) {
             if (! $options->has($position)) {
                 $options[$position] = $position;
@@ -111,6 +113,61 @@ class WorkCalendarService
             'selected' => $selected,
             'options' => $options->map(fn (string $label, string $value) => compact('label', 'value'))->values()->all(),
         ];
+    }
+
+    /** @return list<array{value: string, label: string}> */
+    public function assignmentPositionOptions(User $actor): array
+    {
+        return $this->positionLabels($actor)
+            ->map(fn (string $label, string $value) => compact('label', 'value'))->values()->all();
+    }
+
+    /** @return Collection<string, string> */
+    private function positionLabels(?User $actor = null): Collection
+    {
+        $employees = Employee::where('active', true)->whereNotNull('position');
+        if ($actor) {
+            Access::scope($employees, $actor);
+        }
+
+        return $employees->distinct()->orderBy('position')->pluck('position')
+            ->mapWithKeys(fn (string $title) => [mb_strtolower(trim($title)) => trim($title)])->except(['']);
+    }
+
+    /** @param array{assignment_target: string, employee_ids?: list<int>, positions?: list<string>, shift_id: int, from: string, to: string, weekdays_only: bool} $data */
+    public function assignSpecialSchedule(User $actor, array $data): void
+    {
+        DB::transaction(function () use ($actor, $data): void {
+            $shift = Shift::whereKey($data['shift_id'])->lockForUpdate()->firstOrFail();
+            $employees = Access::scope(Employee::query(), $actor);
+            if ($data['assignment_target'] === 'positions') {
+                $selected = $employees->where('active', true)->whereNotNull('position')->get(['id', 'position'])->toBase()
+                    ->groupBy(fn (Employee $employee) => mb_strtolower(trim($employee->position)))
+                    ->only($data['positions']);
+                if ($selected->count() !== count($data['positions'])) {
+                    throw ValidationException::withMessages(['positions' => 'Setiap jabatan harus memiliki pegawai aktif dalam cakupan kantor Anda.']);
+                }
+                $employeeIds = $selected->collapse()->pluck('id')->sort()->values();
+            } else {
+                $employeeIds = $employees->whereKey($data['employee_ids'])->orderBy('id')->pluck('id');
+                abort_unless($employeeIds->count() === count($data['employee_ids']), 403, 'Kantor di luar cakupan akses.');
+            }
+
+            $holidays = DB::table('holidays')->whereBetween('date', [$data['from'], $data['to']])->pluck('date')->flip();
+            $batches = $employeeIds->chunk(200);
+            foreach (CarbonPeriod::create($data['from'], $data['to']) as $day) {
+                $date = $day->toDateString();
+                if (($data['weekdays_only'] && $day->isWeekend()) || $holidays->has($date)) {
+                    continue;
+                }
+                foreach ($batches as $batch) {
+                    WorkSchedule::upsert($batch->map(fn (int $id) => [
+                        'employee_id' => $id, 'work_date' => $date, 'shift_id' => $shift->id,
+                    ])->values()->all(), ['employee_id', 'work_date'], ['shift_id']);
+                }
+            }
+            Access::audit($actor, 'schedule.assign', 'bulk', [...$data, 'employee_ids' => $employeeIds->all()]);
+        }, 3);
     }
 
     /** @param list<string> $positions */

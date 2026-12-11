@@ -64,6 +64,43 @@ class WeeklyScheduleTest extends TestCase
         $this->assertSame('Khusus', $rows[1]['name']);
     }
 
+    public function test_special_schedule_by_position_assigns_active_employees_in_scope_and_skips_holidays_and_weekends(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-12-04 09:00', 'Asia/Jakarta'));
+        $admin = User::factory()->create(['role' => 'admin_sdm', 'all_offices' => false]);
+        $shift = $this->activate();
+        $guard = Employee::factory()->create(['position' => 'Satpam']);
+        $driver = Employee::factory()->create(['position' => 'Sopir', 'office_id' => $guard->office_id]);
+        $clerk = Employee::factory()->create(['position' => 'Staf', 'office_id' => $guard->office_id]);
+        Employee::factory()->create(['position' => 'Satpam', 'office_id' => $guard->office_id, 'active' => false]);
+        $outside = Employee::factory()->create(['position' => 'Satpam']);
+        Employee::factory()->create(['position' => 'Kepala Cabang', 'office_id' => $outside->office_id]);
+        DB::table('user_offices')->insert(['user_id' => $admin->id, 'office_id' => $guard->office_id]);
+        DB::table('holidays')->insert(['date' => '2026-12-07', 'name' => 'Libur internal']);
+
+        $this->actingAs($admin)->get('/admin/schedules')->assertInertia(fn (Assert $page) => $page->where('data.assignmentPositions', [
+            ['label' => 'Satpam', 'value' => 'satpam'], ['label' => 'Sopir', 'value' => 'sopir'], ['label' => 'Staf', 'value' => 'staf'],
+        ]));
+        $payload = ['assignment_target' => 'positions', 'positions' => ['satpam', 'sopir'], 'employee_ids' => [$clerk->id],
+            'shift_id' => $shift->id, 'from' => '2026-12-04', 'to' => '2026-12-07', 'weekdays_only' => true];
+        $this->from('/admin/schedules')->post('/admin/schedules', [...$payload, 'positions' => ['satpam', 'kepala cabang']])
+            ->assertSessionHasErrors(['positions']);
+        $this->assertDatabaseCount('work_schedules', 0);
+
+        $this->post('/admin/schedules', $payload)->assertRedirect('/admin/schedules')->assertSessionHasNoErrors();
+        $this->post('/admin/schedules', $payload)->assertSessionHasNoErrors();
+        $this->assertDatabaseCount('work_schedules', 2);
+        foreach ([$guard, $driver] as $employee) {
+            $this->assertDatabaseHas('work_schedules', ['employee_id' => $employee->id, 'shift_id' => $shift->id, 'work_date' => '2026-12-04']);
+        }
+        $this->assertDatabaseHas('audit_logs', ['user_id' => $admin->id, 'action' => 'schedule.assign']);
+        $this->post('/admin/schedules', ['employee_ids' => [$outside->id], 'shift_id' => $shift->id,
+            'from' => '2026-12-05', 'to' => '2026-12-05', 'weekdays_only' => false])->assertForbidden();
+        $this->post('/admin/schedules', ['employee_ids' => [$clerk->id], 'shift_id' => $shift->id,
+            'from' => '2026-12-05', 'to' => '2026-12-05', 'weekdays_only' => false])->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('work_schedules', ['employee_id' => $clerk->id, 'shift_id' => $shift->id, 'work_date' => '2026-12-05']);
+    }
+
     public function test_activation_keeps_previous_period_snapshot(): void
     {
         $this->travelTo(CarbonImmutable::parse('2026-11-23', 'Asia/Jakarta'));
