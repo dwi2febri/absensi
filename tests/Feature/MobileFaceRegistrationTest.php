@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Employee;
 use App\Models\EmployeeDevice;
+use App\Models\Office;
 use App\Models\User;
 use App\Services\ApiError;
 use App\Services\FacePhotoMatcher;
@@ -178,6 +179,30 @@ class MobileFaceRegistrationTest extends TestCase
         $this->get('/admin/employees?face_status=registered')
             ->assertInertia(fn (Assert $page) => $page->where('data.rows.total', 1)->where('data.rows.data.0.id', $employee->id));
         $this->postJson('/admin/employees/'.$employee->id.'/face-enrollment', $payload)->assertMethodNotAllowed();
+    }
+
+    public function test_employee_directory_counts_active_face_registrations_within_admin_scope(): void
+    {
+        $this->withoutVite();
+        $office = Office::factory()->create();
+        $admin = User::factory()->create(['role' => 'admin_sdm', 'all_offices' => false]);
+        DB::table('user_offices')->insert(['user_id' => $admin->id, 'office_id' => $office->id]);
+        $registered = Employee::factory()->create(['office_id' => $office->id]);
+        $inactive = Employee::factory()->create(['office_id' => $office->id, 'active' => false]);
+        Employee::factory()->create(['office_id' => $office->id]);
+        $outside = Employee::factory()->create();
+        DB::table('face_enrollments')->insert(array_map(fn (Employee $employee) => [
+            'employee_id' => $employee->id, 'provider_reference' => 'test-'.$employee->id, 'enrolled_by' => $admin->id,
+        ], [$registered, $inactive, $outside]));
+        DB::table('face_registration_photos')->insert([
+            'employee_id' => $registered->id, 'encrypted_path' => 'demo.enc',
+            'device_id' => 'demo', 'platform' => 'android', 'consent_accepted_at' => now(),
+        ]);
+
+        $this->actingAs($admin)->get('/admin/employees?face_status=missing')->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->where('data.rows.total', 1)
+                ->where('data.faceRegistrationCounts.registered', 1)
+                ->where('data.faceRegistrationCounts.missing', 1));
     }
 
     public function test_other_employee_challenge_and_injected_employee_id_are_rejected(): void

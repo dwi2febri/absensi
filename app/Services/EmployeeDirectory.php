@@ -16,6 +16,9 @@ class EmployeeDirectory
     {
         $scope = Access::scope(Employee::query(), $user);
         $query = clone $scope;
+        $canViewFace = Access::admin($user);
+        $registeredEmployees = DB::table('face_enrollments')->select('employee_id')
+            ->union(DB::table('face_registration_photos')->select('employee_id'));
         if (! empty($filters['branch_id'])) {
             $query->whereIn('office_id', app(ReportService::class)->offices($user, $filters));
         }
@@ -41,16 +44,12 @@ class EmployeeDirectory
             $query->where('active', $state === 'active');
         }
         $faceStatus = $filters['face_status'] ?? null;
-        if ($faceStatus && Access::admin($user)) {
-            $query->where(function ($query) use ($faceStatus) {
-                $enrollments = DB::table('face_enrollments')->select('employee_id');
-                $photos = DB::table('face_registration_photos')->select('employee_id');
-                if ($faceStatus === 'registered') {
-                    $query->whereIn('id', $enrollments)->orWhereIn('id', $photos);
-                } else {
-                    $query->whereNotIn('id', $enrollments)->whereNotIn('id', $photos);
-                }
-            });
+        if ($faceStatus && $canViewFace) {
+            if ($faceStatus === 'registered') {
+                $query->whereIn('id', $registeredEmployees);
+            } else {
+                $query->whereNotIn('id', $registeredEmployees);
+            }
         }
         $locations = app(EmployeeLocationService::class);
         $locationStatus = $filters['location_status'] ?? null;
@@ -76,6 +75,9 @@ class EmployeeDirectory
         $officeIds = Access::scope(Office::query(), $user, 'id')->pluck('id');
         $lastSyncedAt = (clone $scope)->max('synced_at');
         $leaveYear = (int) ($filters['leave_year'] ?? now('Asia/Jakarta')->format('Y'));
+        $activeEmployees = (clone $scope)->where('active', true);
+        $registeredCount = $canViewFace ? (clone $activeEmployees)->whereIn('id', $registeredEmployees)->count() : null;
+        $activeCount = $activeEmployees->count();
 
         return [
             'rows' => $rows,
@@ -91,7 +93,11 @@ class EmployeeDirectory
             'history' => DB::table('employee_assignments')->whereIn('employee_id', $pageIds)->orderByDesc('id')->get(),
             'filterOptions' => $options,
             'lastSyncedAt' => $lastSyncedAt ? CarbonImmutable::parse($lastSyncedAt, 'UTC')->toIso8601String() : null,
-            'activeCount' => (clone $scope)->where('active', true)->count(),
+            'activeCount' => $activeCount,
+            'faceRegistrationCounts' => $registeredCount === null ? null : [
+                'registered' => $registeredCount,
+                'missing' => max(0, $activeCount - $registeredCount),
+            ],
             'canSync' => Access::global($user),
             'ssoPasswordReset' => app(EmployeeSso::class)->enabled(),
             'simpegSync' => app(SimpegService::class)->status(),
