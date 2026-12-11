@@ -43,6 +43,7 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::delete('/admin/apk-releases/{release}', [AndroidReleaseController::class, 'destroy'])->whereNumber('release')->name('android.release.destroy');
     Route::put('/admin/settings/apk-password', [ApkCatalogController::class, 'updatePassword'])->name('apk.password.update');
     Route::put('/admin/settings/application', [AdminController::class, 'updateApplicationSettings'])->name('settings.application.update');
+    Route::put('/admin/settings/simpeg-source', [AdminController::class, 'updateSimpegSource'])->name('settings.simpeg-source.update');
     Route::post('/logout', [AuthController::class, 'logout']);
     Route::get('/admin', [AdminController::class, 'index'])->name('dashboard');
     Route::get('/admin/offices/export', [ReportController::class, 'exportOffices'])->name('offices.export');

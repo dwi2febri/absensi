@@ -25,5 +25,10 @@ return [
     ],
     'simpeg_url' => env('SIMPEG_URL'),
     'simpeg_token' => env('SIMPEG_TOKEN'),
+    'simpeg_api' => [
+        'url' => env('SIMPEG_API_URL'),
+        'app' => env('SIMPEG_API_APP'),
+        'token' => env('SIMPEG_API_TOKEN'),
+    ],
     'token_days' => 60,
 ];

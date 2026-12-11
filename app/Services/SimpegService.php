@@ -10,10 +10,37 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
+use RuntimeException;
 use Throwable;
 
 class SimpegService
 {
+    public function driver(): string
+    {
+        $stored = DB::table('application_settings')->where('key', 'simpeg_source')->value('value');
+
+        return $stored === null ? config('hadir.simpeg_driver') : json_decode($stored, true, flags: JSON_THROW_ON_ERROR)['driver'];
+    }
+
+    public function availableSources(): array
+    {
+        return [
+            'mysql' => filled(config('hadir.simpeg_db.database')) && filled(config('hadir.simpeg_db.username')),
+            'api' => parse_url((string) config('hadir.simpeg_api.url'), PHP_URL_SCHEME) === 'https'
+                && filled(config('hadir.simpeg_api.app')) && filled(config('hadir.simpeg_api.token')),
+        ];
+    }
+
+    public function saveDriver(User $actor, string $driver): void
+    {
+        DB::transaction(function () use ($actor, $driver): void {
+            DB::table('application_settings')->upsert([
+                ['key' => 'simpeg_source', 'value' => json_encode(['driver' => $driver], JSON_THROW_ON_ERROR), 'created_at' => now(), 'updated_at' => now()],
+            ], ['key'], ['value', 'updated_at']);
+            Access::audit($actor, 'simpeg.source.update', 'simpeg_source', ['driver' => $driver]);
+        });
+    }
+
     public function sync(): int
     {
         return Cache::lock('hadir:simpeg-sync', 1800)->block(3, function (): int {
@@ -58,16 +85,18 @@ class SimpegService
 
     private function synchronize(): int
     {
-        $driver = config('hadir.simpeg_driver');
+        $driver = $this->driver();
         if ($driver === 'mysql') {
             $response = ['data' => app(ReadOnlySimpegSource::class)->fetch()];
+        } elseif ($driver === 'api') {
+            $response = ['data' => $this->fetchActiveRoster()];
         } elseif ($driver === 'http') {
             if (! config('hadir.simpeg_url') || ! config('hadir.simpeg_token')) {
-                throw new \RuntimeException('Isi SIMPEG_URL dan SIMPEG_TOKEN.');
+                throw new RuntimeException('Isi SIMPEG_URL dan SIMPEG_TOKEN.');
             }
             $response = Http::withToken(config('hadir.simpeg_token'))->acceptJson()->timeout(30)->get(config('hadir.simpeg_url'))->throw()->json();
         } else {
-            throw new \RuntimeException('SIMPEG_DRIVER harus http atau mysql.');
+            throw new RuntimeException('Sumber SIMPEG tidak dikenal.');
         }
         $data = Validator::make($response ?? [], [
             'data' => 'required|array|min:1', 'data.*.id' => 'required|string|max:100|distinct', 'data.*.nip' => 'required|string|max:100|distinct',
@@ -77,14 +106,21 @@ class SimpegService
         ])->validate()['data'];
 
         return DB::transaction(function () use ($data, $driver): int {
+            $employeeIds = [];
             foreach ($data as $row) {
                 $office = Office::where('code', $row['kode_kantor_detail'])->firstOrFail();
-                $employee = Employee::where('simpeg_id', $row['id'])->lockForUpdate()->first();
+                $employee = Employee::where($driver === 'api' ? 'nip' : 'simpeg_id', $driver === 'api' ? $row['nip'] : $row['id'])->lockForUpdate()->first();
+                if ($driver === 'mysql' && ! $employee) {
+                    $employee = Employee::where('nip', $row['nip'])->where('simpeg_id', 'api:'.$row['nip'])->lockForUpdate()->first();
+                }
                 $oldOffice = $employee?->office_id;
-                $employee = Employee::updateOrCreate(['simpeg_id' => $row['id']], ['nip' => $row['nip'], 'name' => $row['nama'], 'email' => $row['email'] ?? null, 'position' => $row['jabatan'] ?? null, 'work_unit' => $row['work_unit'] ?? null, 'job_level' => $row['job_level'] ?? null, 'job_group' => $row['job_group'] ?? null, 'office_id' => $office->id, 'active' => $row['aktif'], 'synced_at' => now()]);
-                if ($oldOffice !== $office->id) {
+                $officeId = $driver === 'api' ? ($oldOffice ?? $office->id) : $office->id;
+                $employee ??= new Employee;
+                $employee->fill(['simpeg_id' => $driver === 'api' ? ($employee->simpeg_id ?? $row['id']) : $row['id'], 'nip' => $row['nip'], 'name' => $row['nama'], 'email' => $row['email'] ?? null, 'position' => $row['jabatan'] ?? null, 'work_unit' => $row['work_unit'] ?? null, 'job_level' => $row['job_level'] ?? null, 'job_group' => $row['job_group'] ?? null, 'office_id' => $officeId, 'active' => $row['aktif'], 'synced_at' => now()])->save();
+                $employeeIds[] = $employee->id;
+                if ($oldOffice !== $officeId) {
                     DB::table('employee_assignments')->where('employee_id', $employee->id)->whereNull('valid_until')->update(['valid_until' => today('Asia/Jakarta')->toDateString(), 'updated_at' => now()]);
-                    DB::table('employee_assignments')->insert(['employee_id' => $employee->id, 'office_id' => $office->id, 'valid_from' => today('Asia/Jakarta')->toDateString(), 'created_at' => now(), 'updated_at' => now()]);
+                    DB::table('employee_assignments')->insert(['employee_id' => $employee->id, 'office_id' => $officeId, 'valid_from' => today('Asia/Jakarta')->toDateString(), 'created_at' => now(), 'updated_at' => now()]);
                 }
                 if ($employee->active && ! $employee->user_id) {
                     app(EmployeeAccountService::class)->provision($employee);
@@ -101,10 +137,41 @@ class SimpegService
             if ($driver === 'mysql') {
                 $this->deactivateMissingEmployees($simpegIds);
             }
-            app(AnnualLeaveService::class)->initializeYear((int) now('Asia/Jakarta')->format('Y'), Employee::whereIn('simpeg_id', $simpegIds)->pluck('id')->all());
+            app(AnnualLeaveService::class)->initializeYear((int) now('Asia/Jakarta')->format('Y'), $employeeIds);
 
             return count($data);
         });
+    }
+
+    private function fetchActiveRoster(): array
+    {
+        if (! $this->availableSources()['api']) {
+            throw new RuntimeException('Konfigurasi API SIMPEG belum lengkap.');
+        }
+        $config = config('hadir.simpeg_api');
+        $response = Http::acceptJson()->withHeaders(['App' => $config['app'], 'X-App-Token' => $config['token']])
+            ->withoutRedirecting()->connectTimeout(5)->timeout(30)->get($config['url']);
+        if (! $response->ok() || $response->json('status') !== 200) {
+            throw new RuntimeException('API SIMPEG gagal mengembalikan daftar pegawai.');
+        }
+        $data = Validator::make($response->json(), [
+            'data' => 'required|array|list|min:1|max:10000',
+            'data.*.employee_id' => 'required|string|max:96',
+            'data.*.full_name' => 'required|string|max:255',
+            'data.*.kode_kantor_detail' => ['required', 'string', 'regex:/^\d{1,6}$/D'],
+            'data.*.email' => 'nullable|email',
+            'data.*.job_position' => 'nullable|string|max:255',
+            'data.*.unit_kerja' => 'nullable|string|max:255',
+            'data.*.level' => 'nullable|string|max:255',
+            'data.*.group_jabatan' => 'nullable|string|max:255',
+        ])->validate()['data'];
+
+        return array_map(fn (array $row) => [
+            'id' => 'api:'.trim($row['employee_id']), 'nip' => trim($row['employee_id']), 'nama' => trim($row['full_name']),
+            'kode_kantor_detail' => str_pad($row['kode_kantor_detail'], 6, '0', STR_PAD_LEFT), 'aktif' => true,
+            'email' => $row['email'] ?? null, 'jabatan' => $row['job_position'] ?? null, 'work_unit' => $row['unit_kerja'] ?? null,
+            'job_level' => $row['level'] ?? null, 'job_group' => $row['group_jabatan'] ?? null,
+        ], $data);
     }
 
     /** @param list<string> $simpegIds */

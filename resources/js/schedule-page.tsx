@@ -76,7 +76,7 @@ function FlexiblePositions({rules, options}: FlexiblePositionSettings) {
         : rule));
     const missingWeekdays = form.data.rules.some(rule => rule.weekdays.length === 0);
 
-    return <section className="panel mb-5">
+    return <section className="panel">
         <div className="panel-heading"><div><h2>Absen 24 jam berdasarkan jabatan</h2><p>Clock In dan Clock Out tersedia 24 jam pada hari yang dipilih, termasuk hari libur yang jatuh pada hari tersebut.</p></div><Clock3 size={22} aria-hidden="true"/></div>
         <form className="weekly-settings-body flex flex-col gap-4" onSubmit={event => {
             event.preventDefault();
@@ -131,12 +131,16 @@ export default function SchedulePage({data,isAdmin,serverDate,filters,open}:any)
         open(spec);
     };
     return <><div className="weekly-page-summary"><span><Clock3 size={17}/>{data.shifts.length} pola jadwal</span><span><Users size={17}/>{data.employeeCount.toLocaleString('id-ID')} pegawai aktif</span></div>
-        {data.flexiblePositions && <FlexiblePositions key={JSON.stringify(data.flexiblePositions.rules)} {...data.flexiblePositions}/>}
         <div className="weekly-page-grid"><section className="panel weekly-settings"><div className="panel-heading"><div><h2>Pola kerja mingguan</h2><p>Pilih pola dan tentukan hari kerja pegawai.</p></div>{isAdmin&&<button type="button" className="text-button" onClick={()=>open({title:'Tambah pola kerja',url:'/admin/shifts',initial:{grace_minutes:0},fields:[{name:'name',label:'Nama pola',required:true},{name:'start_time',label:'Jam masuk (WIB)',type:'time',required:true},{name:'end_time',label:'Jam pulang (WIB)',type:'time',required:true},{name:'grace_minutes',label:'Toleransi keterlambatan (menit)',type:'number',min:0,max:120,required:true}]})}><Plus size={16}/>Tambah pola</button>}</div>
             <div className="weekly-settings-body">{active?<div className="weekly-active-note"><span><Check size={16}/></span><div><strong>{snapshot.name} aktif untuk seluruh pegawai</strong><small>{patternSummary(snapshot,decode(active.weekdays))} WIB | sejak {active.effective_from}</small></div></div>:<div className="info-line"><Info size={17}/>Belum ada pola mingguan yang diaktifkan untuk seluruh pegawai.</div>}
             <div className="weekly-pattern-options">{data.shifts.map((shift:any,index:number)=><div key={shift.id} className={`weekly-pattern-row ${selected?.id===shift.id?'is-selected':''}`}><label><span className="weekly-pattern-number">{index+1}.</span><input type="checkbox" checked={selected?.id===shift.id} onChange={()=>setSelectedId(shift.id)} aria-label={`Pilih pola ${shift.name}`}/><div><strong>{shift.name}</strong><small>{patternSummary(shift,shift.weekdays??[1,2,3,4,5])} WIB</small></div>{active?.shift_id===shift.id&&<span className="weekly-active-badge">Aktif</span>}</label>{isAdmin&&data.canActivateAll&&<button type="button" className="employee-action" style={{color:active?.shift_id===shift.id?undefined:'#bd3446'}} disabled={active?.shift_id===shift.id} title={active?.shift_id===shift.id?'Pola aktif tidak dapat dihapus':'Hapus pola'} aria-label={`Hapus pola ${shift.name}`} onClick={()=>open({title:`Hapus pola ${shift.name}?`,description:'Pola akan dihapus dari pilihan. Riwayat jadwal yang telah tercatat tetap tersimpan.',url:`/admin/shifts/${shift.id}`,method:'delete',submitLabel:'Hapus pola',initial:{},fields:[]})}><Trash2 size={17}/></button>}</div>)}</div>
             {selected?(isAdmin?<PatternForm key={selected.id+':'+selected.updated_at} shift={selected} canActivate={data.canActivateAll} employeeCount={data.employeeCount}/>:<p className="muted">{(selected.weekdays??[1,2,3,4,5]).map((day:number)=>days[day-1]).join(', ')}</p>):<p className="muted">Tambahkan pola kerja untuk memulai.</p>}
-            </div></section><HolidayCalendar {...{data,isAdmin,serverDate,filters,open}}/></div>
+            </div></section>
+            <div className="min-w-0">
+                <HolidayCalendar {...{data,isAdmin,serverDate,filters,open}}/>
+                {data.flexiblePositions && <FlexiblePositions key={JSON.stringify(data.flexiblePositions.rules)} {...data.flexiblePositions}/>}
+            </div>
+        </div>
         <section className="panel weekly-manual"><div className="panel-heading"><div><h2>Penugasan jadwal khusus</h2><p>Tetapkan pola jadwal untuk pegawai atau jabatan pada rentang tanggal tertentu.</p></div>{isAdmin&&<button type="button" className="secondary" onClick={openSpecialSchedule}><Plus size={16}/>Penugasan khusus</button>}</div><DataTable headers={['Tanggal','Pegawai','Pola jadwal']} empty={!data.rows.data.length} emptyTitle="Belum ada penugasan khusus" emptyDescription="Pegawai mengikuti pola mingguan yang aktif. Penugasan khusus hanya diperlukan untuk pengecualian.">{data.rows.data.map((row:any)=><tr key={row.id}><td>{row.work_date}</td><td>{data.employees.find((employee:any)=>employee.id===row.employee_id)?.name}</td><td>{data.shiftNames?.[row.shift_id] || data.shifts.find((shift:any)=>shift.id===row.shift_id)?.name}</td></tr>)}</DataTable><Pagination rows={data.rows}/></section>
     </>;
 }

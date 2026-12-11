@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\AttendanceLocation;
 use App\Models\Employee;
 use App\Models\Office;
 use App\Models\User;
@@ -10,6 +11,9 @@ use App\Services\SimpegService;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
 use RuntimeException;
 use Tests\TestCase;
 
@@ -98,5 +102,46 @@ class AutomaticSimpegSyncTest extends TestCase
         } finally {
             $lock->release();
         }
+    }
+
+    public function test_selected_api_source_updates_by_nip_and_preserves_local_attendance_data(): void
+    {
+        $url = 'https://simpeg.test/api/simpeg/list-pegawai-aktif';
+        config(['hadir.simpeg_driver' => 'mysql', 'hadir.simpeg_api' => ['url' => $url, 'app' => 'semar-test', 'token' => 'test-token']]);
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $employee = Employee::factory()->create(['simpeg_id' => 'internal-001', 'nip' => '102-157']);
+        $otherOffice = Office::factory()->create();
+        $missing = Employee::factory()->create(['synced_at' => now()]);
+        $point = AttendanceLocation::factory()->create(['office_id' => $employee->office_id]);
+        $assignment = ['employee_id' => $employee->id, 'attendance_location_id' => $point->id, 'valid_from' => '2026-12-01', 'assigned_by' => $admin->id, 'assignment_reason' => 'Penugasan'];
+        DB::table('employee_attendance_locations')->insert($assignment);
+        $photo = ['employee_id' => $employee->id, 'encrypted_path' => 'face/demo.bin', 'device_id' => 'android-test', 'platform' => 'android', 'consent_accepted_at' => now()];
+        DB::table('face_registration_photos')->insert($photo);
+        $disk = Storage::fake('local');
+        $disk->put($photo['encrypted_path'], 'photo');
+        $device = ['employee_id' => $employee->id, 'device_id' => 'android-test', 'name' => 'Android', 'platform' => 'android', 'active' => true];
+        DB::table('employee_devices')->insert($device);
+        Http::preventStrayRequests();
+        Http::fake([$url => Http::response(['status' => 200, 'data' => [[
+            'employee_id' => $employee->nip, 'full_name' => 'Profil Terbaru', 'kode_kantor_detail' => $otherOffice->code,
+            'job_position' => 'Analis', 'unit_kerja' => 'Operasional', 'level' => 'Staf', 'group_jabatan' => 'Layanan',
+        ]]])]);
+
+        $endpoint = route('settings.simpeg-source.update');
+        $scoped = User::factory()->create(['role' => 'admin_sdm', 'all_offices' => false]);
+        $this->actingAs($scoped)->put($endpoint, ['driver' => 'api'])->assertForbidden();
+        $this->actingAs($admin)->from('/admin/settings')->put($endpoint, ['driver' => 'api'])->assertRedirect('/admin/settings')->assertSessionHasNoErrors();
+        $this->mock(ReadOnlySimpegSource::class)->shouldNotReceive('fetch');
+        $this->artisan('simpeg:sync')->assertSuccessful();
+
+        Http::assertSent(fn ($request) => $request->url() === $url && $request->hasHeader('App', 'semar-test') && $request->hasHeader('X-App-Token', 'test-token'));
+        $this->assertDatabaseHas('employees', ['id' => $employee->id, 'simpeg_id' => 'internal-001', 'user_id' => $employee->user_id, 'office_id' => $employee->office_id, 'name' => 'Profil Terbaru', 'position' => 'Analis']);
+        $this->assertDatabaseHas('employees', ['id' => $missing->id, 'active' => true]);
+        $this->assertDatabaseCount('employees', 2);
+        $this->assertDatabaseCount('employee_assignments', 0);
+        $this->assertDatabaseHas('employee_attendance_locations', $assignment);
+        $this->assertDatabaseHas('face_registration_photos', ['employee_id' => $employee->id, 'encrypted_path' => $photo['encrypted_path']]);
+        $this->assertDatabaseHas('employee_devices', $device);
+        $disk->assertExists($photo['encrypted_path']);
     }
 }
