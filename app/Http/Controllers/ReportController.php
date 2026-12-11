@@ -71,28 +71,60 @@ class ReportController extends Controller
         abort_if($r->user()->role === 'pegawai', 403);
         $data = $r->validate(['from' => 'required|date_format:Y-m-d', 'to' => 'required|date_format:Y-m-d|after_or_equal:from', 'office_id' => 'nullable|integer', 'similarity_range' => 'nullable|integer|in:0,25,50,75', 'branch_id' => 'nullable|integer', 'status' => 'nullable|in:hadir,terlambat,alpha', 'q' => 'nullable|string|max:100', 'view' => 'nullable|in:recap', 'format' => 'required|in:xlsx,pdf,csv']);
         $recap = ($data['view'] ?? null) === 'recap' ? $reports->attendanceRecap($r->user(), $data) : null;
+        $export = [
+            'user_id' => $r->user()->id,
+            'format' => $data['format'],
+            'filters' => json_encode($data),
+            'office_ids' => json_encode($reports->offices($r->user(), $data)),
+            'expires_at' => now()->addDay(),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ];
         if ($recap !== null ? $recap->count() > 5000 : $reports->attendanceExceeds($r->user(), $data, 5000)) {
-            $id = DB::table('report_exports')->insertGetId(['user_id' => $r->user()->id, 'format' => $data['format'], 'filters' => json_encode($data), 'office_ids' => json_encode($reports->offices($r->user(), $data)), 'status' => 'pending', 'expires_at' => now()->addDay(), 'created_at' => now(), 'updated_at' => now()]);
+            $id = DB::table('report_exports')->insertGetId([...$export, 'status' => 'pending']);
             GenerateReport::dispatch($id);
 
             return redirect()->route('admin.page', ['page' => 'attendance', ...collect($data)->except('format')->all()])->with('success', 'Laporan besar masuk antrean. Unduhan tersedia 24 jam setelah permintaan.');
         }
-        Storage::disk('local')->makeDirectory('reports');
-        $path = Storage::disk('local')->path('reports/'.Str::uuid().'.'.$data['format']);
-        $writer->write($r->user(), $data, $data['format'], $path, $recap);
-        Access::audit($r->user(), 'report.export', $data['format'], $data);
+        $disk = Storage::disk('local');
+        $disk->makeDirectory('reports');
+        $path = 'reports/'.Str::uuid().'.'.$data['format'];
+        try {
+            $writer->write($r->user(), $data, $data['format'], $disk->path($path), $recap);
+            DB::transaction(function () use ($r, $data, $export, $path): void {
+                DB::table('report_exports')->insert([...$export, 'status' => 'ready', 'path' => $path]);
+                Access::audit($r->user(), 'report.export', $data['format'], $data);
+            });
+        } catch (\Throwable $exception) {
+            $disk->delete($path);
+            throw $exception;
+        }
 
-        return response()->download($path, ($recap !== null ? 'rekap-kehadiran.' : 'kehadiran.').$data['format'])->deleteFileAfterSend(true);
+        return response()->download($disk->path($path), $this->downloadName($data, $data['format']), ['Cache-Control' => 'private, no-store']);
     }
 
     public function download(Request $r, int $id): StreamedResponse
     {
+        abort_if($r->user()->role === 'pegawai', 403);
         $export = DB::table('report_exports')->where('id', $id)->where('user_id', $r->user()->id)->first();
-        abort_unless($export && $export->status === 'ready' && now()->lt($export->expires_at), 404);
+        abort_unless($export && $export->status === 'ready' && $export->path && now()->lt($export->expires_at), 404);
         foreach (json_decode($export->office_ids, true) as $officeId) {
             Access::office($r->user(), $officeId);
         }
 
-        return Storage::disk('local')->download($export->path, ((json_decode($export->filters, true)['view'] ?? null) === 'recap' ? 'rekap-kehadiran.' : 'kehadiran.').$export->format);
+        $disk = Storage::disk('local');
+        abort_unless($disk->exists($export->path), 404);
+
+        return $disk->download($export->path, $this->downloadName(json_decode($export->filters, true), $export->format), ['Cache-Control' => 'private, no-store']);
+    }
+
+    private function downloadName(array $filters, string $format): string
+    {
+        $name = ($filters['view'] ?? null) === 'recap' ? 'rekap-kehadiran' : 'kehadiran';
+        if ($format === 'xlsx' && isset($filters['from'], $filters['to'])) {
+            $name .= '-'.$filters['from'].'_sd_'.$filters['to'];
+        }
+
+        return $name.'.'.$format;
     }
 }

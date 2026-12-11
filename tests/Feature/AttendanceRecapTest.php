@@ -13,6 +13,7 @@ use App\Services\WorkCalendarService;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Inertia\Testing\AssertableInertia as Assert;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 use Tests\TestCase;
@@ -96,7 +97,8 @@ class AttendanceRecapTest extends TestCase
             ->assertOk()->assertInertia(fn (Assert $page) => $page->where('data.rows.total', 51)->has('data.rows.data', 50));
         $this->get('/admin/attendance?'.http_build_query([...$filters, 'page' => 2]))
             ->assertOk()->assertInertia(fn (Assert $page) => $page->where('data.rows.total', 51)->has('data.rows.data', 1));
-        $excel = $this->get('/reports/export?'.http_build_query([...$filters, 'format' => 'xlsx']))->assertOk()->assertDownload('rekap-kehadiran.xlsx');
+        $excel = $this->get('/reports/export?'.http_build_query([...$filters, 'format' => 'xlsx']))->assertOk()
+            ->assertDownload('rekap-kehadiran-'.$filters['from'].'_sd_'.$filters['to'].'.xlsx');
         $path = $excel->baseResponse->getFile()->getPathname();
         try {
             $book = IOFactory::load($path);
@@ -119,5 +121,31 @@ class AttendanceRecapTest extends TestCase
         }
         $scoped = User::factory()->create(['role' => 'admin_sdm', 'all_offices' => false]);
         $this->assertCount(0, app(ReportService::class)->attendanceRecap($scoped, $filters));
+    }
+
+    public function test_download_history_lists_ready_exports_and_reuses_the_original_excel_file(): void
+    {
+        Storage::fake('local');
+        $this->withoutVite();
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $filters = ['from' => '2026-11-30', 'to' => '2026-12-01'];
+        DB::table('report_exports')->insert([
+            'user_id' => $admin->id, 'format' => 'xlsx', 'status' => 'pending',
+            'filters' => json_encode($filters), 'office_ids' => '[]', 'expires_at' => now()->addDay(),
+        ]);
+
+        $name = 'kehadiran-2026-11-30_sd_2026-12-01.xlsx';
+        $export = $this->actingAs($admin)->get('/reports/export?'.http_build_query([...$filters, 'format' => 'xlsx']))
+            ->assertOk()->assertDownload($name);
+        $history = $this->get('/admin/attendance')->assertOk()->assertInertia(
+            fn (Assert $page) => $page->reloadOnly('data.exports', fn (Assert $partial) => $partial
+                ->has('data.exports', 1)->missing('data.rows')
+                ->where('data.exports.0.from', $filters['from'])->where('data.exports.0.to', $filters['to'])
+                ->has('data.exports.0.download_url')),
+        );
+        $url = data_get($history->viewData('page'), 'props.data.exports.0.download_url');
+        $original = file_get_contents($export->baseResponse->getFile()->getPathname());
+        $this->assertSame($original, $this->get($url)->assertOk()->assertDownload($name)->streamedContent());
+        $this->assertSame($original, $this->get($url)->assertOk()->assertDownload($name)->streamedContent());
     }
 }

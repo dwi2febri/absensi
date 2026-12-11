@@ -88,7 +88,24 @@ class AdminController extends Controller
             'dashboard' => $reports->dashboard($user, $filters),
             'offices' => ['mapConfig' => ['apiKey' => config('hadir.google_maps_browser_key'), 'mapId' => config('hadir.google_maps_map_id')], 'locations' => AttendanceLocation::whereIn('office_id', $ids)->where('assignment_only', false)->get(), 'assignments' => LocationAssignment::whereIn('attendance_location_id', AttendanceLocation::whereIn('office_id', $ids)->select('id'))->get()],
             'employees' => app(EmployeeDirectory::class)->data($user, $filters),
-            'attendance' => ['rows' => ($filters['view'] ?? null) === 'recap' ? $reports->paginateAttendanceRecap($user, $filters) : $reports->paginateAttendance($user, $filters), 'exports' => DB::table('report_exports')->where('user_id', $user->id)->where('expires_at', '>', now())->orderByDesc('id')->limit(10)->get()->map(fn ($export) => [...(array) $export, 'download_url' => $export->status === 'ready' ? URL::temporarySignedRoute('reports.download', Carbon::parse($export->expires_at), ['id' => $export->id]) : null])],
+            'attendance' => [
+                'rows' => fn () => ($filters['view'] ?? null) === 'recap' ? $reports->paginateAttendanceRecap($user, $filters) : $reports->paginateAttendance($user, $filters),
+                'exports' => fn () => DB::table('report_exports')->where('user_id', $user->id)
+                    ->where('status', 'ready')->whereNotNull('path')->where('expires_at', '>', now())
+                    ->latest('id')->limit(10)->get(['id', 'format', 'filters', 'created_at', 'expires_at'])
+                    ->map(function (object $export): array {
+                        $filters = json_decode($export->filters, true);
+
+                        return [
+                            'id' => $export->id,
+                            'format' => $export->format,
+                            'from' => $filters['from'] ?? null,
+                            'to' => $filters['to'] ?? null,
+                            'created_at' => $export->created_at,
+                            'download_url' => URL::temporarySignedRoute('reports.download', Carbon::parse($export->expires_at), ['id' => $export->id]),
+                        ];
+                    }),
+            ],
             'leave-types' => ['rows' => DB::table('leave_types')->orderByDesc('active')->orderBy('name')->paginate(20)],
             'requests', 'claims', 'overtime' => $this->requestData($r, $ids, $page, $filters),
             'schedules' => ['customSchedules' => DB::table('employee_custom_schedules')->whereNull('stopped_on')->whereIn('employee_id', Employee::whereIn('office_id', $ids)->select('id'))->orderByDesc('id')->paginate(15, ['*'], 'custom_page')->withQueryString(), 'shifts' => Shift::where('assignment_only', false)->orderBy('id')->get(), 'shiftNames' => Shift::withTrashed()->pluck('name', 'id'), 'rows' => WorkSchedule::whereIn('employee_id', Employee::whereIn('office_id', $ids)->select('id'))->orderByDesc('work_date')->paginate(20)->withQueryString(), 'employees' => Employee::whereIn('office_id', $ids)->orderBy('name')->get(['id', 'name', 'nip', 'office_id', 'position', 'active']), 'holidays' => DB::table('holidays')->whereYear('date', $filters['calendar_year'] ?? today('Asia/Jakarta')->year)->orderBy('date')->get(), 'calendarYear' => (int) ($filters['calendar_year'] ?? today('Asia/Jakarta')->year), 'holidaySync' => DB::table('holiday_syncs')->where('year', $filters['calendar_year'] ?? today('Asia/Jakarta')->year)->first(), 'activePattern' => DB::table('weekly_schedule_activations')->where('effective_from', '<=', today('Asia/Jakarta')->toDateString())->orderByDesc('effective_from')->first(), 'canActivateAll' => Access::global($user), 'employeeCount' => Employee::where('active', true)->whereIn('office_id', $ids)->count(), 'flexiblePositions' => Access::admin($user) && Access::global($user) ? app(WorkCalendarService::class)->flexiblePositionSettings() : null, 'assignmentPositions' => Access::admin($user) ? app(WorkCalendarService::class)->assignmentPositionOptions($user) : []],
