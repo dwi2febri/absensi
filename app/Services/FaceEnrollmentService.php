@@ -76,7 +76,7 @@ class FaceEnrollmentService
         $currentPassword = $data['current_password'] ?? null;
         $useSso = $currentPassword !== null && $this->sso->enabled();
         if ($useSso) {
-            $this->sso->verify($employee->simpeg_id, $currentPassword);
+            $this->sso->verify($employee->ssoEmployeeId(), $currentPassword);
         }
 
         $storedPath = null;

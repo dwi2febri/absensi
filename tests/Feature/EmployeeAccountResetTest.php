@@ -102,7 +102,7 @@ class EmployeeAccountResetTest extends TestCase
             'status' => 200, 'data' => ['temporary_password' => '010293'],
         ])]);
         $admin = User::factory()->create(['role' => 'super_admin']);
-        $employee = Employee::factory()->create(['simpeg_id' => 'EMP-112', 'nip' => '000112']);
+        $employee = Employee::factory()->create(['simpeg_id' => 'api:EMP-112', 'nip' => 'EMP-112']);
         $user = User::findOrFail($employee->user_id);
         $originalHash = $user->password;
         $token = $user->createToken('Android', ['mobile'])->accessToken;

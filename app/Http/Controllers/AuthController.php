@@ -44,12 +44,14 @@ class AuthController extends Controller
         ] : ['username' => 'required_without:email|string|max:255', 'email' => 'nullable|email', 'password' => 'required|string|max:128']);
         $useSso = $mobile && $sso->enabled();
         if ($useSso) {
-            $employee = Employee::where('simpeg_id', trim($data['login'] ?? ''))->first();
+            $employeeId = trim($data['login'] ?? '');
+            $employee = Employee::where('simpeg_id', $employeeId)->first()
+                ?? Employee::where('simpeg_id', 'api:'.$employeeId)->first();
             $user = $employee?->user_id ? User::find($employee->user_id) : null;
             if (! $employee?->active || ! $user?->active || $user->role !== 'pegawai') {
                 ApiError::fail('INVALID_CREDENTIALS', 'ID pegawai atau kata sandi SSO tidak sesuai.', 401);
             }
-            $sso->verify($employee->simpeg_id, $data['password']);
+            $sso->verify($employee->ssoEmployeeId(), $data['password']);
         } elseif ($mobile && ! empty($data['login']) && ! filter_var($data['login'], FILTER_VALIDATE_EMAIL)) {
             $employee = Employee::where('nip', trim($data['login']))->first();
             $user = $employee?->user_id ? User::find($employee->user_id) : null;

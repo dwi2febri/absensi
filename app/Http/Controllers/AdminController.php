@@ -1156,7 +1156,7 @@ class AdminController extends Controller
             if (blank($employee->simpeg_id) || User::find($employee->user_id)?->role !== 'pegawai') {
                 throw ValidationException::withMessages(['employee' => 'Pegawai belum memiliki akun mobile atau ID SIMPEG yang valid.']);
             }
-            $temporaryPassword = $sso->resetPasswordByAdmin($employee->simpeg_id);
+            $temporaryPassword = $sso->resetPasswordByAdmin($employee->ssoEmployeeId());
         }
 
         DB::transaction(function () use ($request, $employee, $useSso): void {

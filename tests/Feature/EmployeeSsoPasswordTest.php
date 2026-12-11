@@ -61,7 +61,7 @@ class EmployeeSsoPasswordTest extends TestCase
     public function test_password_change_reauthenticates_the_signed_in_employee_and_keeps_the_local_password(): void
     {
         $user = User::factory()->create(['role' => 'pegawai', 'active' => true]);
-        Employee::factory()->create(['simpeg_id' => '102-001', 'user_id' => $user->id, 'active' => true]);
+        Employee::factory()->create(['simpeg_id' => 'api:102-001', 'nip' => '102-001', 'user_id' => $user->id, 'active' => true]);
         $active = $user->createToken('current', ['mobile']);
         $other = $user->createToken('other', ['mobile']);
         $hash = $user->password;

@@ -146,7 +146,7 @@ class MobileController extends Controller
     {
         $data = $r->validate(['current_password' => 'required|string|max:128', 'password' => 'required|string|min:12|max:128|confirmed']);
         if ($sso->enabled()) {
-            $sso->changePassword($this->employee($r)->simpeg_id, $data['current_password'], $data['password']);
+            $sso->changePassword($this->employee($r)->ssoEmployeeId(), $data['current_password'], $data['password']);
         } else {
             abort_unless(Hash::check($data['current_password'], $r->user()->password), 422, 'Kata sandi saat ini tidak sesuai.');
             $r->user()->forceFill(['password' => $data['password'], 'initial_password' => false])->save();
