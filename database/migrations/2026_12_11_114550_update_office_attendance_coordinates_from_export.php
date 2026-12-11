@@ -165,7 +165,7 @@ return new class extends Migration
             $unchanged = 0;
             $missing = [];
             $ambiguous = [];
-            foreach (self::LOCATIONS as $code => [$name, $latitude, $longitude, $radius]) {
+            foreach (self::LOCATIONS as $code => [$name, $latitude, $longitude]) {
                 $officeId = $offices->get($code);
                 $points = $officeId === null ? null : $pointsByOffice->get($officeId);
                 if ($points === null) {
@@ -186,13 +186,13 @@ return new class extends Migration
                 }
 
                 $point = $points->first();
-                if ($this->matchesCoordinates($point, $latitude, $longitude) && (int) $point->radius_m === $radius) {
+                if ($this->matchesCoordinates($point, $latitude, $longitude)) {
                     $unchanged++;
 
                     continue;
                 }
                 DB::table('attendance_locations')->where('id', $point->id)->update([
-                    'latitude' => $latitude, 'longitude' => $longitude, 'radius_m' => $radius, 'updated_at' => now(),
+                    'latitude' => $latitude, 'longitude' => $longitude, 'updated_at' => now(),
                 ]);
                 $updated++;
             }

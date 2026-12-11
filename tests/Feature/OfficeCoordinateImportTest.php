@@ -89,7 +89,7 @@ class OfficeCoordinateImportTest extends TestCase
         $this->assertDatabaseCount('attendance_locations', 3);
         $this->assertDatabaseHas('attendance_locations', [
             'id' => $point->id, 'office_id' => $office->id, 'name' => $point->name, 'latitude' => -6.9752363,
-            'longitude' => 110.4158259, 'radius_m' => 99, 'active' => false, 'requires_review' => true,
+            'longitude' => 110.4158259, 'radius_m' => 300, 'active' => false, 'requires_review' => true,
         ]);
         $this->assertEquals($assignment->getAttributes(), $assignment->fresh()->getAttributes());
         $this->assertEquals($tawangmangu->getAttributes(), $tawangmangu->fresh()->getAttributes());
@@ -112,10 +112,40 @@ class OfficeCoordinateImportTest extends TestCase
 
         $migration->up();
 
-        $this->assertSame(100, $valid->fresh()->radius_m);
+        $this->assertSame(250, $valid->fresh()->radius_m);
         $this->assertEquals($invalid->getAttributes(), $invalid->fresh()->getAttributes());
         $this->assertSame([250, 250], AttendanceLocation::where('office_id', $solo->id)->orderBy('id')->pluck('radius_m')->all());
         $audit = json_decode(DB::table('audit_logs')->where('action', 'office.coordinates.refresh_from_export')->value('changes'), true);
         $this->assertSame(['000002'], $audit['ambiguous_location']);
+    }
+
+    public function test_regional_migration_fills_missing_default_points_once(): void
+    {
+        $semarang = Office::factory()->create(['code' => '000001', 'type' => 'KW']);
+        $solo = Office::factory()->create(['code' => '000002', 'type' => 'KW']);
+        $banyumas = Office::factory()->create(['code' => '000003', 'type' => 'KW']);
+        $pekalongan = Office::factory()->create(['code' => '000004', 'type' => 'KW']);
+        $outside = Office::factory()->create(['code' => '000005', 'type' => 'KW']);
+        AttendanceLocation::factory()->create(['office_id' => $semarang->id, 'assignment_only' => true]);
+        $existing = AttendanceLocation::factory()->create(['office_id' => $pekalongan->id, 'radius_m' => 250]);
+        $migration = require database_path('migrations/2026_12_11_115836_fill_missing_regional_office_attendance_locations.php');
+
+        $migration->up();
+        $migration->up();
+
+        $this->assertDatabaseCount('attendance_locations', 5);
+        $this->assertDatabaseHas('attendance_locations', [
+            'office_id' => $semarang->id, 'latitude' => -6.90039, 'longitude' => 110.6285, 'radius_m' => 100,
+            'assignment_only' => false, 'active' => true, 'requires_review' => false,
+        ]);
+        $this->assertDatabaseHas('attendance_locations', [
+            'office_id' => $solo->id, 'latitude' => -7.647159, 'longitude' => 110.8339467, 'radius_m' => 100,
+        ]);
+        $this->assertDatabaseHas('attendance_locations', [
+            'office_id' => $banyumas->id, 'latitude' => -7.397092, 'longitude' => 109.696577, 'radius_m' => 99,
+        ]);
+        $this->assertSame(250, $existing->fresh()->radius_m);
+        $this->assertDatabaseMissing('attendance_locations', ['office_id' => $outside->id]);
+        $this->assertSame(1, DB::table('audit_logs')->where('action', 'office.coordinates.fill_regional_locations')->count());
     }
 }
