@@ -5,11 +5,17 @@ namespace App\Services;
 use App\Models\Employee;
 use App\Models\Office;
 use App\Models\User;
+use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Database\QueryException;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\ValidationException;
+use PDOException;
 use RuntimeException;
 use Throwable;
 
@@ -44,7 +50,7 @@ class SimpegService
     public function sync(): int
     {
         return Cache::lock('hadir:simpeg-sync', 1800)->block(3, function (): int {
-            $status = array_replace($this->status(), ['state' => 'running', 'started_at' => now()->toIso8601String(), 'finished_at' => null]);
+            $status = array_replace($this->status(), ['state' => 'running', 'started_at' => now()->toIso8601String(), 'finished_at' => null, 'failure' => null]);
             $this->saveStatus($status);
 
             try {
@@ -56,31 +62,47 @@ class SimpegService
 
                 return $count;
             } catch (Throwable $exception) {
-                $this->saveStatus(array_replace($status, ['state' => 'failed', 'finished_at' => now()->toIso8601String()]));
-                Log::warning('Sinkronisasi SIMPEG gagal.', ['exception_type' => $exception::class]);
+                $failure = self::failureMessage($exception);
+                $this->saveStatus(array_replace($status, ['state' => 'failed', 'finished_at' => now()->toIso8601String(), 'failure' => $failure]));
+                Log::warning('Sinkronisasi SIMPEG gagal.', ['exception_type' => $exception::class, 'failure' => $failure]);
 
                 throw $exception;
             }
         });
     }
 
-    /** @return array{state: string, started_at: ?string, finished_at: ?string, last_success_at: ?string, count: int} */
+    /** @return array{state: string, started_at: ?string, finished_at: ?string, last_success_at: ?string, count: int, failure: ?string} */
     public function status(): array
     {
         $value = DB::table('application_settings')->where('key', 'simpeg_sync_status')->value('value');
 
         return array_replace([
             'state' => 'waiting', 'started_at' => null, 'finished_at' => null,
-            'last_success_at' => null, 'count' => 0,
+            'last_success_at' => null, 'count' => 0, 'failure' => null,
         ], $value ? json_decode($value, true, 512, JSON_THROW_ON_ERROR) : []);
     }
 
-    /** @param array{state: string, started_at: ?string, finished_at: ?string, last_success_at: ?string, count: int} $status */
+    /** @param array{state: string, started_at: ?string, finished_at: ?string, last_success_at: ?string, count: int, failure: ?string} $status */
     private function saveStatus(array $status): void
     {
         DB::table('application_settings')->upsert([
             ['key' => 'simpeg_sync_status', 'value' => json_encode($status, JSON_THROW_ON_ERROR), 'created_at' => now(), 'updated_at' => now()],
         ], ['key'], ['value', 'updated_at']);
+    }
+
+    public static function failureMessage(Throwable $exception): string
+    {
+        return match (true) {
+            $exception instanceof LockTimeoutException => 'Sinkronisasi lain sedang berjalan.',
+            $exception instanceof ConnectionException => 'Server SEMAR tidak bisa terhubung ke API SIMPEG atau koneksi kehabisan waktu.',
+            $exception instanceof RequestException => 'API SIMPEG mengembalikan HTTP '.$exception->response->status().'. Periksa URL dan kredensial API.',
+            $exception instanceof ValidationException => collect(array_keys($exception->errors()))->contains(fn (string $key) => str_ends_with($key, '.kode_kantor_detail'))
+                ? 'Ada kode kantor SIMPEG yang tidak valid atau belum terdaftar di SEMAR.'
+                : 'Format daftar pegawai SIMPEG tidak valid. Periksa struktur respons, ID pegawai ganda, atau daftar kosong.',
+            $exception instanceof QueryException => 'Gagal menyimpan data ke database SEMAR. Periksa migrasi dan konflik ID pegawai.',
+            $exception instanceof PDOException => 'Koneksi atau kueri database MySQL SIMPEG gagal.',
+            default => 'Sumber SIMPEG tidak siap atau responsnya tidak sesuai. Periksa konfigurasi dan log server.',
+        };
     }
 
     private function synchronize(): int
@@ -100,23 +122,26 @@ class SimpegService
         }
         $data = Validator::make($response ?? [], [
             'data' => 'required|array|min:1', 'data.*.id' => 'required|string|max:100|distinct', 'data.*.nip' => 'required|string|max:100|distinct',
-            'data.*.nama' => 'required|string|max:255', 'data.*.email' => 'nullable|email', 'data.*.jabatan' => 'nullable|string|max:255',
-            'data.*.kode_kantor_detail' => 'required|string|exists:offices,code', 'data.*.aktif' => 'required|boolean',
+            'data.*.nama' => 'required|string|max:255', 'data.*.email' => 'nullable|email|max:255', 'data.*.phone' => 'nullable|string|max:32', 'data.*.jabatan' => 'nullable|string|max:255',
+            'data.*.kode_kantor_detail' => $driver === 'api' ? 'required|string' : 'required|string|exists:offices,code', 'data.*.aktif' => 'required|boolean',
             'data.*.work_unit' => 'nullable|string|max:255', 'data.*.job_level' => 'nullable|string|max:255', 'data.*.job_group' => 'nullable|string|max:255',
         ])->validate()['data'];
 
         return DB::transaction(function () use ($data, $driver): int {
             $employeeIds = [];
-            foreach ($data as $row) {
-                $office = Office::where('code', $row['kode_kantor_detail'])->firstOrFail();
+            foreach ($data as $index => $row) {
                 $employee = Employee::where($driver === 'api' ? 'nip' : 'simpeg_id', $driver === 'api' ? $row['nip'] : $row['id'])->lockForUpdate()->first();
                 if ($driver === 'mysql' && ! $employee) {
                     $employee = Employee::where('nip', $row['nip'])->where('simpeg_id', 'api:'.$row['nip'])->lockForUpdate()->first();
                 }
                 $oldOffice = $employee?->office_id;
-                $officeId = $driver === 'api' ? ($oldOffice ?? $office->id) : $office->id;
+                $officeId = $driver === 'api' ? $oldOffice : null;
+                $officeId ??= Office::where('code', $row['kode_kantor_detail'])->value('id');
+                if ($officeId === null) {
+                    throw ValidationException::withMessages(['data.'.$index.'.kode_kantor_detail' => 'Kode kantor belum terdaftar.']);
+                }
                 $employee ??= new Employee;
-                $employee->fill(['simpeg_id' => $driver === 'api' ? ($employee->simpeg_id ?? $row['id']) : $row['id'], 'nip' => $row['nip'], 'name' => $row['nama'], 'email' => $row['email'] ?? null, 'position' => $row['jabatan'] ?? null, 'work_unit' => $row['work_unit'] ?? null, 'job_level' => $row['job_level'] ?? null, 'job_group' => $row['job_group'] ?? null, 'office_id' => $officeId, 'active' => $row['aktif'], 'synced_at' => now()])->save();
+                $employee->fill(['simpeg_id' => $driver === 'api' ? ($employee->simpeg_id ?? $row['id']) : $row['id'], 'nip' => $row['nip'], 'name' => $row['nama'], 'email' => $row['email'] ?? $employee->email, 'phone' => $row['phone'] ?? $employee->phone, 'position' => $row['jabatan'] ?? null, 'work_unit' => $row['work_unit'] ?? null, 'job_level' => $row['job_level'] ?? null, 'job_group' => $row['job_group'] ?? null, 'office_id' => $officeId, 'active' => $row['aktif'], 'synced_at' => now()])->save();
                 $employeeIds[] = $employee->id;
                 if ($oldOffice !== $officeId) {
                     DB::table('employee_assignments')->where('employee_id', $employee->id)->whereNull('valid_until')->update(['valid_until' => today('Asia/Jakarta')->toDateString(), 'updated_at' => now()]);
@@ -150,8 +175,8 @@ class SimpegService
         }
         $config = config('hadir.simpeg_api');
         $response = Http::acceptJson()->withHeaders(['App' => $config['app'], 'X-App-Token' => $config['token']])
-            ->withoutRedirecting()->connectTimeout(5)->timeout(30)->get($config['url']);
-        if (! $response->ok() || $response->json('status') !== 200) {
+            ->withoutRedirecting()->connectTimeout(5)->timeout(30)->get($config['url'])->throw();
+        if (! $response->ok() || ! in_array($response->json('status'), [200, '200'], true)) {
             throw new RuntimeException('API SIMPEG gagal mengembalikan daftar pegawai.');
         }
         $data = Validator::make($response->json(), [
@@ -159,7 +184,8 @@ class SimpegService
             'data.*.employee_id' => 'required|string|max:96',
             'data.*.full_name' => 'required|string|max:255',
             'data.*.kode_kantor_detail' => ['required', 'string', 'regex:/^\d{1,6}$/D'],
-            'data.*.email' => 'nullable|email',
+            'data.*.email' => 'nullable',
+            'data.*.telp' => 'nullable',
             'data.*.job_position' => 'nullable|string|max:255',
             'data.*.unit_kerja' => 'nullable|string|max:255',
             'data.*.level' => 'nullable|string|max:255',
@@ -169,9 +195,22 @@ class SimpegService
         return array_map(fn (array $row) => [
             'id' => 'api:'.trim($row['employee_id']), 'nip' => trim($row['employee_id']), 'nama' => trim($row['full_name']),
             'kode_kantor_detail' => str_pad($row['kode_kantor_detail'], 6, '0', STR_PAD_LEFT), 'aktif' => true,
-            'email' => $row['email'] ?? null, 'jabatan' => $row['job_position'] ?? null, 'work_unit' => $row['unit_kerja'] ?? null,
+            'email' => $this->email($row['email'] ?? null), 'phone' => $this->phone($row['telp'] ?? null),
+            'jabatan' => $row['job_position'] ?? null, 'work_unit' => $row['unit_kerja'] ?? null,
             'job_level' => $row['level'] ?? null, 'job_group' => $row['group_jabatan'] ?? null,
         ], $data);
+    }
+
+    private function email(mixed $value): ?string
+    {
+        return is_string($value) && strlen(trim($value)) <= 255 && filter_var(trim($value), FILTER_VALIDATE_EMAIL) ? trim($value) : null;
+    }
+
+    private function phone(mixed $value): ?string
+    {
+        $phone = is_string($value) || is_int($value) ? preg_replace('/[\s().-]/', '', trim((string) $value)) : '';
+
+        return preg_match('/^\+?\d{5,25}$/D', $phone) ? $phone : null;
     }
 
     /** @param list<string> $simpegIds */

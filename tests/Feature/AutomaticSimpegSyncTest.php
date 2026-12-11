@@ -110,7 +110,6 @@ class AutomaticSimpegSyncTest extends TestCase
         config(['hadir.simpeg_driver' => 'mysql', 'hadir.simpeg_api' => ['url' => $url, 'app' => 'semar-test', 'token' => 'test-token']]);
         $admin = User::factory()->create(['role' => 'super_admin']);
         $employee = Employee::factory()->create(['simpeg_id' => 'internal-001', 'nip' => '102-157']);
-        $otherOffice = Office::factory()->create();
         $missing = Employee::factory()->create(['synced_at' => now()]);
         $point = AttendanceLocation::factory()->create(['office_id' => $employee->office_id]);
         $assignment = ['employee_id' => $employee->id, 'attendance_location_id' => $point->id, 'valid_from' => '2026-12-01', 'assigned_by' => $admin->id, 'assignment_reason' => 'Penugasan'];
@@ -123,7 +122,8 @@ class AutomaticSimpegSyncTest extends TestCase
         DB::table('employee_devices')->insert($device);
         Http::preventStrayRequests();
         Http::fake([$url => Http::response(['status' => 200, 'data' => [[
-            'employee_id' => $employee->nip, 'full_name' => 'Profil Terbaru', 'kode_kantor_detail' => $otherOffice->code,
+            'employee_id' => $employee->nip, 'full_name' => 'Profil Terbaru', 'kode_kantor_detail' => '999999',
+            'email' => ' user@example.test ', 'telp' => '+62 812-3456-7890',
             'job_position' => 'Analis', 'unit_kerja' => 'Operasional', 'level' => 'Staf', 'group_jabatan' => 'Layanan',
         ]]])]);
 
@@ -136,6 +136,7 @@ class AutomaticSimpegSyncTest extends TestCase
 
         Http::assertSent(fn ($request) => $request->url() === $url && $request->hasHeader('App', 'semar-test') && $request->hasHeader('X-App-Token', 'test-token'));
         $this->assertDatabaseHas('employees', ['id' => $employee->id, 'simpeg_id' => 'internal-001', 'user_id' => $employee->user_id, 'office_id' => $employee->office_id, 'name' => 'Profil Terbaru', 'position' => 'Analis']);
+        $this->assertDatabaseHas('employees', ['id' => $employee->id, 'email' => 'user@example.test', 'phone' => '+6281234567890']);
         $this->assertDatabaseHas('employees', ['id' => $missing->id, 'active' => true]);
         $this->assertDatabaseCount('employees', 2);
         $this->assertDatabaseCount('employee_assignments', 0);
@@ -143,5 +144,18 @@ class AutomaticSimpegSyncTest extends TestCase
         $this->assertDatabaseHas('face_registration_photos', ['employee_id' => $employee->id, 'encrypted_path' => $photo['encrypted_path']]);
         $this->assertDatabaseHas('employee_devices', $device);
         $disk->assertExists($photo['encrypted_path']);
+    }
+
+    public function test_cron_reports_api_status_without_disclosing_the_error_body(): void
+    {
+        $url = 'https://simpeg.test/roster';
+        config(['hadir.simpeg_driver' => 'api', 'hadir.simpeg_api' => ['url' => $url, 'app' => 'test', 'token' => 'test']]);
+        Http::fake([$url => Http::response(['message' => 'private response'], 401)]);
+
+        $this->artisan('simpeg:sync')->expectsOutputToContain('HTTP 401')->assertFailed();
+        $status = app(SimpegService::class)->status();
+        $this->assertSame('failed', $status['state']);
+        $this->assertStringContainsString('HTTP 401', $status['failure']);
+        $this->assertStringNotContainsString('private response', json_encode($status));
     }
 }

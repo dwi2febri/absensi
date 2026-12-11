@@ -43,6 +43,7 @@ Artisan::command('simpeg:sync', function (SimpegService $service) {
         $this->info($service->sync().' pegawai disinkronkan.');
     } catch (Throwable $e) {
         $this->error('Sinkronisasi gagal. Periksa koneksi SIMPEG dan kesesuaian kode kantor.');
+        $this->line(SimpegService::failureMessage($e));
 
         return 1;
     }
