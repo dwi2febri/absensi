@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\AttendanceLocation;
 use App\Models\Employee;
+use App\Models\EmployeeDevice;
 use App\Models\LocationAssignment;
 use App\Models\Office;
 use App\Models\User;
@@ -65,6 +66,7 @@ class EmployeeDirectory
             $options[$column] = (clone $scope)->whereNotNull($column)->where($column, '!=', '')
                 ->distinct()->orderBy($column)->pluck($column)->map(fn ($value) => ['value' => $value, 'label' => $value])->values();
         }
+        $filteredEmployees = clone $query;
         $rows = $query->orderBy('name')->orderBy('id')->paginate((int) ($filters['per_page'] ?? 50))->withQueryString();
         $photos = app(EmployeePhotos::class);
         $rows->getCollection()->each(function (Employee $employee) use ($photos): void {
@@ -75,9 +77,18 @@ class EmployeeDirectory
         $officeIds = Access::scope(Office::query(), $user, 'id')->pluck('id');
         $lastSyncedAt = (clone $scope)->max('synced_at');
         $leaveYear = (int) ($filters['leave_year'] ?? now('Asia/Jakarta')->format('Y'));
-        $activeEmployees = (clone $scope)->where('active', true);
-        $registeredCount = $canViewFace ? (clone $activeEmployees)->whereIn('id', $registeredEmployees)->count() : null;
-        $activeCount = $activeEmployees->count();
+        $registeredCount = null;
+        $deviceCounts = null;
+        if ($canViewFace) {
+            $registeredCount = match ($faceStatus) {
+                'registered' => $rows->total(),
+                'missing' => 0,
+                default => (clone $filteredEmployees)->whereIn('id', $registeredEmployees)->count(),
+            };
+            $deviceCounts = EmployeeDevice::where('active', true)->whereIn('platform', ['android', 'web'])
+                ->whereIn('employee_id', $filteredEmployees->select('id'))
+                ->selectRaw('platform, COUNT(*) AS total')->groupBy('platform')->pluck('total', 'platform');
+        }
 
         return [
             'rows' => $rows,
@@ -93,10 +104,14 @@ class EmployeeDirectory
             'history' => DB::table('employee_assignments')->whereIn('employee_id', $pageIds)->orderByDesc('id')->get(),
             'filterOptions' => $options,
             'lastSyncedAt' => $lastSyncedAt ? CarbonImmutable::parse($lastSyncedAt, 'UTC')->toIso8601String() : null,
-            'activeCount' => $activeCount,
+            'activeCount' => (clone $scope)->where('active', true)->count(),
             'faceRegistrationCounts' => $registeredCount === null ? null : [
                 'registered' => $registeredCount,
-                'missing' => max(0, $activeCount - $registeredCount),
+                'missing' => max(0, $rows->total() - $registeredCount),
+            ],
+            'deviceCounts' => $deviceCounts === null ? null : [
+                'apk' => (int) ($deviceCounts['android'] ?? 0),
+                'pwa' => (int) ($deviceCounts['web'] ?? 0),
             ],
             'canSync' => Access::global($user),
             'ssoPasswordReset' => app(EmployeeSso::class)->enabled(),

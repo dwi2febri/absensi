@@ -181,28 +181,55 @@ class MobileFaceRegistrationTest extends TestCase
         $this->postJson('/admin/employees/'.$employee->id.'/face-enrollment', $payload)->assertMethodNotAllowed();
     }
 
-    public function test_employee_directory_counts_active_face_registrations_within_admin_scope(): void
+    public function test_employee_directory_face_and_device_counts_follow_filters_and_admin_scope(): void
     {
         $this->withoutVite();
-        $office = Office::factory()->create();
+        $office = Office::factory()->create(['type' => 'KP']);
+        $otherOffice = Office::factory()->create();
         $admin = User::factory()->create(['role' => 'admin_sdm', 'all_offices' => false]);
-        DB::table('user_offices')->insert(['user_id' => $admin->id, 'office_id' => $office->id]);
+        DB::table('user_offices')->insert([
+            ['user_id' => $admin->id, 'office_id' => $office->id],
+            ['user_id' => $admin->id, 'office_id' => $otherOffice->id],
+        ]);
         $registered = Employee::factory()->create(['office_id' => $office->id]);
         $inactive = Employee::factory()->create(['office_id' => $office->id, 'active' => false]);
-        Employee::factory()->create(['office_id' => $office->id]);
+        $missing = Employee::factory()->create(['office_id' => $office->id]);
+        $other = Employee::factory()->create(['office_id' => $otherOffice->id]);
         $outside = Employee::factory()->create();
         DB::table('face_enrollments')->insert(array_map(fn (Employee $employee) => [
             'employee_id' => $employee->id, 'provider_reference' => 'test-'.$employee->id, 'enrolled_by' => $admin->id,
-        ], [$registered, $inactive, $outside]));
+        ], [$registered, $inactive, $other, $outside]));
         DB::table('face_registration_photos')->insert([
             'employee_id' => $registered->id, 'encrypted_path' => 'demo.enc',
             'device_id' => 'demo', 'platform' => 'android', 'consent_accepted_at' => now(),
         ]);
+        DB::table('employee_devices')->insert([
+            ['employee_id' => $registered->id, 'device_id' => 'android-1', 'name' => 'Android', 'platform' => 'android', 'active' => true],
+            ['employee_id' => $registered->id, 'device_id' => 'android-2', 'name' => 'Android lain', 'platform' => 'android', 'active' => true],
+            ['employee_id' => $registered->id, 'device_id' => 'revoked', 'name' => 'Android lama', 'platform' => 'android', 'active' => false],
+            ['employee_id' => $registered->id, 'device_id' => 'ios-1', 'name' => 'iPhone', 'platform' => 'ios', 'active' => true],
+            ['employee_id' => $inactive->id, 'device_id' => 'inactive-web', 'name' => 'Browser', 'platform' => 'web', 'active' => true],
+            ['employee_id' => $missing->id, 'device_id' => 'web-1', 'name' => 'Browser', 'platform' => 'web', 'active' => true],
+            ['employee_id' => $other->id, 'device_id' => 'other-web', 'name' => 'Browser', 'platform' => 'web', 'active' => true],
+            ['employee_id' => $outside->id, 'device_id' => 'outside-web', 'name' => 'Browser', 'platform' => 'web', 'active' => true],
+        ]);
 
-        $this->actingAs($admin)->get('/admin/employees?face_status=missing')->assertOk()
-            ->assertInertia(fn (Assert $page) => $page->where('data.rows.total', 1)
+        $this->actingAs($admin)->get('/admin/employees')->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->where('data.rows.total', 3)
+                ->where('data.faceRegistrationCounts.registered', 2)
+                ->where('data.faceRegistrationCounts.missing', 1)
+                ->where('data.deviceCounts.apk', 2)->where('data.deviceCounts.pwa', 2));
+        $branchFilter = '/admin/employees?branch_id=-'.$office->id;
+        $this->get($branchFilter)->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->where('data.rows.total', 2)
                 ->where('data.faceRegistrationCounts.registered', 1)
-                ->where('data.faceRegistrationCounts.missing', 1));
+                ->where('data.faceRegistrationCounts.missing', 1)
+                ->where('data.deviceCounts.apk', 2)->where('data.deviceCounts.pwa', 1));
+        $this->get($branchFilter.'&face_status=missing')->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->where('data.rows.total', 1)
+                ->where('data.faceRegistrationCounts.registered', 0)
+                ->where('data.faceRegistrationCounts.missing', 1)
+                ->where('data.deviceCounts.apk', 0)->where('data.deviceCounts.pwa', 1));
     }
 
     public function test_other_employee_challenge_and_injected_employee_id_are_rejected(): void
