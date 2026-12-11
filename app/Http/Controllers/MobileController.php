@@ -100,11 +100,13 @@ class MobileController extends Controller
 
     public function leaveBalance(Request $r): array
     {
-        $data = $r->validate(['year' => 'nullable|integer|between:2020,2100']);
+        $data = $r->validate(['year' => 'nullable|integer|between:2020,2100', 'by_type' => 'sometimes|boolean']);
         $employee = $this->employee($r);
         $year = (int) ($data['year'] ?? now('Asia/Jakarta')->format('Y'));
+        $leave = app(AnnualLeaveService::class);
+        $balances = $r->boolean('by_type') ? $leave->summariesByType([$employee->id], $year) : $leave->summaries([$employee->id], $year);
 
-        return ['data' => app(AnnualLeaveService::class)->summaries([$employee->id], $year)[$employee->id]];
+        return ['data' => $balances[$employee->id]];
     }
 
     public function me(Request $r, MobileProfile $profiles): array

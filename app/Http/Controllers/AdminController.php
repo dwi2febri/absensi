@@ -207,6 +207,7 @@ class AdminController extends Controller
         $data = $r->validate([
             'name' => ['required', 'string', 'max:100', Rule::unique('leave_types')->ignore($id)],
             'active' => 'required|boolean',
+            'default_days' => 'sometimes|required|integer|between:0,366',
         ]);
 
         DB::transaction(function () use ($r, $id, $types, $data): void {
@@ -241,6 +242,17 @@ class AdminController extends Controller
             $version = $photos->version($employee);
             $employee->setAttribute('photo_url', $version === null ? null : route('employees.photo', ['employee' => $employee, 'v' => $version], absolute: false));
         });
+
+        $leaveService = app(AnnualLeaveService::class);
+        $leaveRequestsByYear = $rows->getCollection()->where('type', 'cuti')
+            ->groupBy(fn (EmployeeRequest $item) => (int) substr($item->start_date, 0, 4));
+        foreach ($leaveRequestsByYear as $year => $leaveRequests) {
+            $balances = $leaveService->summariesByType($leaveRequests->pluck('employee_id')->unique()->all(), $year);
+            foreach ($leaveRequests as $item) {
+                $typeId = (int) ($item->details['leave_type_id'] ?? AnnualLeaveService::ANNUAL_TYPE_ID);
+                $item->setAttribute('leave_balance', collect($balances[$item->employee_id] ?? [])->firstWhere('leave_type_id', $typeId));
+            }
+        }
 
         return [
             'rows' => $rows,
@@ -850,18 +862,27 @@ class AdminController extends Controller
     {
         abort_if($r->user()->role === 'pegawai', 403);
         Access::office($r->user(), $employee->office_id);
-        $data = $r->validate(['year' => 'nullable|integer|between:2020,2100']);
+        $data = $r->validate(['year' => 'nullable|integer|between:2020,2100', 'by_type' => 'sometimes|boolean']);
         $year = (int) ($data['year'] ?? now('Asia/Jakarta')->format('Y'));
+        $leave = app(AnnualLeaveService::class);
+        $balances = $r->boolean('by_type') ? $leave->summariesByType([$employee->id], $year) : $leave->summaries([$employee->id], $year);
 
-        return response()->json(['data' => app(AnnualLeaveService::class)->summaries([$employee->id], $year)[$employee->id]]);
+        return response()->json(['data' => $balances[$employee->id]])->header('Cache-Control', 'private, no-store');
     }
 
     public function balance(Request $r, Employee $employee): RedirectResponse
     {
         Access::manage($r->user());
-        $data = $r->validate(['year' => 'required|integer|between:2020,2100', 'days' => 'required|integer|between:0,366']);
+        $data = $r->validate([
+            'year' => 'required|integer|between:2020,2100',
+            'days' => 'required|integer|between:0,366',
+            'leave_type_id' => 'sometimes|required|integer|exists:leave_types,id',
+        ]);
         Access::office($r->user(), $employee->office_id);
-        app(AnnualLeaveService::class)->setGrant($r->user(), $employee, (int) $data['year'], (int) $data['days']);
+        app(AnnualLeaveService::class)->setGrant(
+            $r->user(), $employee, (int) $data['year'], (int) $data['days'],
+            (int) ($data['leave_type_id'] ?? AnnualLeaveService::ANNUAL_TYPE_ID),
+        );
 
         return back()->with('success', 'Saldo cuti disimpan.');
     }

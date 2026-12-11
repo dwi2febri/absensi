@@ -13,11 +13,15 @@ class AnnualLeaveService
 {
     public const DEFAULT_DAYS = 10;
 
-    private function usage(array $employeeIds, int $year, string $status): Collection
+    public const ANNUAL_TYPE_ID = 1;
+
+    private function usage(array $employeeIds, int $year): Collection
     {
-        return EmployeeRequest::whereIn('employee_id', $employeeIds)->where('type', 'cuti')->where('status', $status)
+        return EmployeeRequest::whereIn('employee_id', $employeeIds)->where('type', 'cuti')->whereIn('status', ['approved', 'submitted'])
             ->whereBetween('start_date', [$year.'-01-01', $year.'-12-31'])
-            ->selectRaw('employee_id, SUM(duration) AS total')->groupBy('employee_id')->pluck('total', 'employee_id');
+            ->get(['employee_id', 'details', 'duration', 'status'])
+            ->groupBy(['employee_id', fn (EmployeeRequest $request) => $request->details['leave_type_id'] ?? self::ANNUAL_TYPE_ID, 'status'])
+            ->map(fn (Collection $types) => $types->map(fn (Collection $statuses) => $statuses->map(fn (Collection $requests) => (int) $requests->sum('duration'))));
     }
 
     public function initializeYear(int $year, ?array $employeeIds = null): int
@@ -26,16 +30,22 @@ class AnnualLeaveService
             throw ValidationException::withMessages(['year' => 'Tahun harus antara 2020 dan 2100.']);
         }
         $created = 0;
+        $grant = (int) (DB::table('leave_types')->where('id', self::ANNUAL_TYPE_ID)->value('default_days') ?? self::DEFAULT_DAYS);
         Employee::query()->when($employeeIds !== null, fn ($query) => $query->whereIn('id', $employeeIds))
-            ->select('id')->chunkById(250, function ($employees) use ($year, &$created) {
-                $created += DB::transaction(function () use ($employees, $year) {
+            ->select('id')->chunkById(250, function ($employees) use ($year, $grant, &$created) {
+                $created += DB::transaction(function () use ($employees, $year, $grant) {
                     $ids = $employees->pluck('id')->all();
                     Employee::whereIn('id', $ids)->orderBy('id')->lockForUpdate()->get(['id']);
-                    $used = $this->usage($ids, $year, 'approved');
+                    $ids = array_values(array_diff($ids, DB::table('leave_balances')->whereIn('employee_id', $ids)
+                        ->where('year', $year)->where('leave_type_id', self::ANNUAL_TYPE_ID)->pluck('employee_id')->all()));
+                    if ($ids === []) {
+                        return 0;
+                    }
+                    $usage = $this->usage($ids, $year);
                     $now = now();
                     $rows = array_map(fn ($id) => [
-                        'employee_id' => $id, 'year' => $year, 'granted_days' => self::DEFAULT_DAYS,
-                        'days' => max(0, self::DEFAULT_DAYS - (int) ($used[$id] ?? 0)),
+                        'employee_id' => $id, 'year' => $year, 'leave_type_id' => self::ANNUAL_TYPE_ID, 'granted_days' => $grant,
+                        'days' => max(0, $grant - ($usage[$id][self::ANNUAL_TYPE_ID]['approved'] ?? 0)),
                         'created_at' => $now, 'updated_at' => $now,
                     ], $ids);
 
@@ -48,45 +58,85 @@ class AnnualLeaveService
 
     public function summaries(array $employeeIds, int $year): array
     {
+        return array_map(fn (array $types) => $types[self::ANNUAL_TYPE_ID], $this->summarizeTypes($employeeIds, $year, self::ANNUAL_TYPE_ID));
+    }
+
+    public function summariesByType(array $employeeIds, int $year): array
+    {
+        return array_map('array_values', $this->summarizeTypes($employeeIds, $year));
+    }
+
+    private function summarizeTypes(array $employeeIds, int $year, ?int $typeId = null): array
+    {
         if (! $employeeIds) {
             return [];
         }
-        $balances = DB::table('leave_balances')->whereIn('employee_id', $employeeIds)->where('year', $year)->get()->keyBy('employee_id');
-        $used = $this->usage($employeeIds, $year, 'approved');
-        $pending = $this->usage($employeeIds, $year, 'submitted');
+        $types = DB::table('leave_types')->when($typeId !== null, fn ($query) => $query->where('id', $typeId))->orderByDesc('active')->orderBy('name')->get();
+        $balances = DB::table('leave_balances')->whereIn('employee_id', $employeeIds)->where('year', $year)
+            ->when($typeId !== null, fn ($query) => $query->where('leave_type_id', $typeId))
+            ->get()->groupBy('employee_id')->map(fn (Collection $rows) => $rows->keyBy('leave_type_id'));
+        $usage = $this->usage($employeeIds, $year);
         $result = [];
         foreach ($employeeIds as $id) {
-            $balance = $balances[$id] ?? null;
-            $granted = (int) ($balance?->granted_days ?? self::DEFAULT_DAYS);
-            $spent = (int) ($used[$id] ?? 0);
-            $result[$id] = [
-                'year' => $year, 'granted_days' => $granted, 'used_days' => $spent,
-                'remaining_days' => (int) ($balance?->days ?? max(0, $granted - $spent)),
-                'pending_days' => (int) ($pending[$id] ?? 0),
-            ];
+            foreach ($types as $type) {
+                $balance = $balances[$id][$type->id] ?? null;
+                $spent = $usage[$id][$type->id]['approved'] ?? 0;
+                $grant = (int) ($balance?->grant_overridden ? $balance->granted_days : $type->default_days);
+                $summary = [
+                    'year' => $year, 'granted_days' => $grant, 'used_days' => $spent,
+                    'remaining_days' => $this->remaining($balance, $grant, $spent),
+                    'pending_days' => $usage[$id][$type->id]['submitted'] ?? 0,
+                ];
+                $result[$id][$type->id] = $typeId === null
+                    ? ['leave_type_id' => (int) $type->id, 'name' => $type->name, 'active' => (bool) $type->active, ...$summary]
+                    : $summary;
+            }
         }
 
         return $result;
     }
 
-    public function lockedBalance(int $employeeId, int $year): object
+    private function remaining(?object $balance, int $grant, int $spent): int
     {
-        Employee::where('id', $employeeId)->lockForUpdate()->firstOrFail();
-        $this->initializeYear($year, [$employeeId]);
-
-        return DB::table('leave_balances')->where('employee_id', $employeeId)->where('year', $year)->lockForUpdate()->firstOrFail();
+        return $balance !== null && (int) $balance->granted_days === $grant
+            ? (int) $balance->days
+            : max(0, $grant - $spent);
     }
 
-    public function setGrant(User $actor, Employee $employee, int $year, int $days): void
+    public function lockedBalance(int $employeeId, int $year, int $typeId = self::ANNUAL_TYPE_ID): object
     {
-        DB::transaction(function () use ($actor, $employee, $year, $days) {
-            $balance = $this->lockedBalance($employee->id, $year);
-            $used = (int) ($this->usage([$employee->id], $year, 'approved')[$employee->id] ?? 0);
+        Employee::where('id', $employeeId)->lockForUpdate()->firstOrFail();
+        $type = DB::table('leave_types')->where('id', $typeId)->sharedLock()->firstOrFail();
+        $key = ['employee_id' => $employeeId, 'year' => $year, 'leave_type_id' => $typeId];
+        $query = DB::table('leave_balances')->where($key);
+        $balance = $query->lockForUpdate()->first();
+        $grant = (int) ($balance?->grant_overridden ? $balance->granted_days : $type->default_days);
+        if ($balance === null || (int) $balance->granted_days !== $grant) {
+            $spent = $this->usage([$employeeId], $year)[$employeeId][$typeId]['approved'] ?? 0;
+            $values = ['granted_days' => $grant, 'days' => max(0, $grant - $spent), 'updated_at' => now()];
+            if ($balance !== null) {
+                $query->update($values);
+                $id = $balance->id;
+            } else {
+                $id = DB::table('leave_balances')->insertGetId([...$key, ...$values, 'created_at' => now()]);
+            }
+
+            return (object) ['id' => $id, ...$values];
+        }
+
+        return $balance;
+    }
+
+    public function setGrant(User $actor, Employee $employee, int $year, int $days, int $typeId = self::ANNUAL_TYPE_ID): void
+    {
+        DB::transaction(function () use ($actor, $employee, $year, $days, $typeId) {
+            $balance = $this->lockedBalance($employee->id, $year, $typeId);
+            $used = $this->usage([$employee->id], $year)[$employee->id][$typeId]['approved'] ?? 0;
             if ($days < $used) {
                 throw ValidationException::withMessages(['days' => 'Jatah tidak boleh kurang dari '.$used.' hari cuti yang sudah digunakan.']);
             }
-            DB::table('leave_balances')->where('id', $balance->id)->update(['granted_days' => $days, 'days' => $days - $used, 'updated_at' => now()]);
-            Access::audit($actor, 'leave.balance', (string) $employee->id, ['year' => $year, 'before' => ['granted_days' => $balance->granted_days, 'remaining_days' => $balance->days], 'after' => ['granted_days' => $days, 'remaining_days' => $days - $used]]);
+            DB::table('leave_balances')->where('id', $balance->id)->update(['granted_days' => $days, 'days' => $days - $used, 'grant_overridden' => true, 'updated_at' => now()]);
+            Access::audit($actor, 'leave.balance', (string) $employee->id, ['year' => $year, 'leave_type_id' => $typeId, 'before' => ['granted_days' => $balance->granted_days, 'remaining_days' => $balance->days], 'after' => ['granted_days' => $days, 'remaining_days' => $days - $used]]);
         }, 3);
     }
 }

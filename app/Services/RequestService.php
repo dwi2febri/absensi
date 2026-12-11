@@ -116,7 +116,11 @@ class RequestService
                 ApiError::fail('REQUEST_ALREADY_DECIDED', 'Pengajuan sudah diputuskan atau dibatalkan.', 409);
             }
             if ($decision === 'approved' && $request->type === 'cuti') {
-                $balance = app(AnnualLeaveService::class)->lockedBalance($request->employee_id, (int) substr($request->start_date, 0, 4));
+                $balance = app(AnnualLeaveService::class)->lockedBalance(
+                    $request->employee_id,
+                    (int) substr($request->start_date, 0, 4),
+                    (int) ($request->details['leave_type_id'] ?? AnnualLeaveService::ANNUAL_TYPE_ID),
+                );
                 if (! $balance || $balance->days < $request->duration) {
                     ApiError::fail('LEAVE_BALANCE_INSUFFICIENT', 'Saldo cuti tidak mencukupi.');
                 }
