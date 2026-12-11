@@ -64,6 +64,45 @@ class WeeklyScheduleTest extends TestCase
         $this->assertSame('Khusus', $rows[1]['name']);
     }
 
+    public function test_admin_assigns_custom_workdays_and_hours_to_multiple_employees_in_scope(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-12-04 09:00', 'Asia/Jakarta'));
+        $admin = User::factory()->create(['role' => 'admin_sdm', 'all_offices' => false]);
+        $regular = $this->activate();
+        $first = Employee::factory()->create(['position' => 'Sopir']);
+        $second = Employee::factory()->create(['office_id' => $first->office_id, 'position' => 'Sopir']);
+        $outside = Employee::factory()->create(['position' => 'Sopir']);
+        DB::table('user_offices')->insert(['user_id' => $admin->id, 'office_id' => $first->office_id]);
+        DB::table('holidays')->insert(['date' => '2026-12-11', 'name' => 'Libur internal']);
+        $payload = [
+            'name' => 'Pickup setoran', 'employee_ids' => [$first->id, $second->id], 'from' => '2026-12-04', 'to' => '2026-12-11',
+            'days' => [
+                ['weekday' => 5, 'start_time' => '06:30', 'end_time' => '15:00', 'grace_minutes' => 0],
+                ['weekday' => 7, 'start_time' => '08:00', 'end_time' => '12:00', 'grace_minutes' => 5],
+            ],
+        ];
+        $endpoint = route('schedules.custom.store');
+        $this->actingAs($admin)->from('/admin/schedules');
+        $this->post($endpoint, [...$payload, 'employee_ids' => [$first->id, $outside->id]])->assertForbidden();
+        $this->post($endpoint, [...$payload, 'days' => [['weekday' => 7, 'start_time' => '08:00', 'end_time' => '08:00', 'grace_minutes' => 0]]])
+            ->assertSessionHasErrors('days.0.end_time');
+        $this->assertDatabaseCount('work_schedules', 0);
+        $this->post($endpoint, $payload)->assertRedirect('/admin/schedules')->assertSessionHasNoErrors();
+        $this->assertDatabaseCount('work_schedules', 4);
+
+        $calendar = app(WorkCalendarService::class);
+        foreach ([$first, $second] as $employee) {
+            $rows = collect($calendar->range($employee, '2026-12-04', '2026-12-11'))->keyBy('work_date');
+            $this->assertSame('06:30', $rows['2026-12-04']['start_time']);
+            $this->assertSame('12:00', $rows['2026-12-06']['end_time']);
+            $this->assertSame('Reguler', $rows['2026-12-07']['name']);
+            $this->assertFalse($rows->has('2026-12-11'));
+        }
+        $this->assertSame('Reguler', $calendar->range($outside, '2026-12-04', '2026-12-04')[0]['name']);
+        $this->get('/admin/schedules')->assertInertia(fn (Assert $page) => $page
+            ->has('data.shifts', 1)->where('data.shifts.0.id', $regular->id)->has('data.employees', 2));
+    }
+
     public function test_special_schedule_by_position_assigns_active_employees_in_scope_and_skips_holidays_and_weekends(): void
     {
         $this->travelTo(CarbonImmutable::parse('2026-12-04 09:00', 'Asia/Jakarta'));

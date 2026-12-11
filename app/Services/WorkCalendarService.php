@@ -41,6 +41,7 @@ class WorkCalendarService
             DB::table('shifts')->orderBy('id')->lockForUpdate()->get();
             $shift->refresh();
             abort_if($shift->trashed(), 404);
+            abort_if($shift->assignment_only, 422, 'Jadwal khusus hanya berlaku untuk pegawai yang ditugaskan.');
             DB::table('weekly_schedule_activations')->updateOrInsert(
                 ['effective_from' => today('Asia/Jakarta')->toDateString()],
                 ['shift_id' => $shift->id, 'shift_snapshot' => json_encode($shift->only(['name', 'start_time', 'end_time', 'grace_minutes', 'daily_times'])),
@@ -156,11 +157,12 @@ class WorkCalendarService
             ->mapWithKeys(fn (string $title) => [mb_strtolower(trim($title)) => trim($title)])->except(['']);
     }
 
-    /** @param array{assignment_target: string, employee_ids?: list<int>, positions?: list<string>, shift_id: int, from: string, to: string, weekdays_only: bool} $data */
-    public function assignSpecialSchedule(User $actor, array $data): void
+    public function assignSpecialSchedule(User $actor, array $data, ?array $customTimes = null): void
     {
-        DB::transaction(function () use ($actor, $data): void {
-            $shift = Shift::whereKey($data['shift_id'])->lockForUpdate()->firstOrFail();
+        DB::transaction(function () use ($actor, $data, $customTimes): void {
+            $shift = $customTimes === null
+                ? Shift::where('assignment_only', false)->whereKey($data['shift_id'])->lockForUpdate()->firstOrFail()
+                : null;
             $employees = Access::scope(Employee::query(), $actor);
             if ($data['assignment_target'] === 'positions') {
                 $selected = $employees->where('active', true)->whereNotNull('position')->get(['id', 'position'])->toBase()
@@ -171,24 +173,35 @@ class WorkCalendarService
                 }
                 $employeeIds = $selected->collapse()->pluck('id')->sort()->values();
             } else {
-                $employeeIds = $employees->whereKey($data['employee_ids'])->orderBy('id')->pluck('id');
+                $employeeIds = $employees->whereKey($data['employee_ids'])
+                    ->when($customTimes !== null, fn ($query) => $query->where('active', true))
+                    ->orderBy('id')->pluck('id');
                 abort_unless($employeeIds->count() === count($data['employee_ids']), 403, 'Kantor di luar cakupan akses.');
             }
 
             $holidays = DB::table('holidays')->whereBetween('date', [$data['from'], $data['to']])->pluck('date')->flip();
             $batches = $employeeIds->chunk(200);
+            $savedDates = 0;
             foreach (CarbonPeriod::create($data['from'], $data['to']) as $day) {
                 $date = $day->toDateString();
-                if (($data['weekdays_only'] && $day->isWeekend()) || $holidays->has($date)) {
+                if ($holidays->has($date) || ($customTimes === null ? $data['weekdays_only'] && $day->isWeekend() : ! isset($customTimes[$day->isoWeekday()]))) {
                     continue;
                 }
+                $shift ??= Shift::create([
+                    ...reset($customTimes), 'name' => $data['name'], 'weekdays' => array_keys($customTimes),
+                    'daily_times' => $customTimes, 'assignment_only' => true,
+                ]);
                 foreach ($batches as $batch) {
                     WorkSchedule::upsert($batch->map(fn (int $id) => [
                         'employee_id' => $id, 'work_date' => $date, 'shift_id' => $shift->id,
                     ])->values()->all(), ['employee_id', 'work_date'], ['shift_id']);
                 }
+                $savedDates++;
             }
-            Access::audit($actor, 'schedule.assign', 'bulk', [...$data, 'employee_ids' => $employeeIds->all()]);
+            if ($customTimes !== null && $savedDates === 0) {
+                throw ValidationException::withMessages(['from' => 'Tidak ada hari kerja terpilih dalam rentang ini setelah hari libur dilewati.']);
+            }
+            Access::audit($actor, 'schedule.assign', 'bulk', [...$data, 'shift_id' => $shift->id, 'employee_ids' => $employeeIds->all()]);
         }, 3);
     }
 

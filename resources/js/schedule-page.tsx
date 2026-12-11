@@ -105,11 +105,62 @@ function FlexiblePositions({rules, options}: FlexiblePositionSettings) {
     </section>;
 }
 
-export default function SchedulePage({data,isAdmin,serverDate,filters,open}:any) {
+export default function SchedulePage({data,isAdmin,serverDate,filters,offices,open}:any) {
     const active=data.activePattern;
     const snapshot=active?decode(active.shift_snapshot):null;
     const [selectedId,setSelectedId]=useState<number|undefined>(active?.shift_id??data.shifts[0]?.id);
     const selected=data.shifts.find((shift:any)=>shift.id===selectedId)??data.shifts[0];
+    const openCustomSchedule = () => {
+        type Candidate = {id: number; name: string; nip: string; office_id: number; position: string | null; active: boolean};
+        const candidates = (data.employees as Candidate[]).filter(employee => employee.active);
+        const matchOffice = (officeId: unknown) => candidates.filter(employee => !officeId || String(employee.office_id) === String(officeId));
+        const matchPosition = (officeId: unknown, position: unknown) => matchOffice(officeId).filter(employee => !position || employee.position === position);
+        const officeIds = new Set(candidates.map(employee => employee.office_id));
+        const all = {value: '', label: 'Semua'};
+        const spec: FormSpec = {
+            title: 'Jadwal khusus pegawai',
+            description: 'Pilih pegawai dan tentukan jam kerja untuk setiap hari yang dipilih. Hari libur perusahaan dilewati.',
+            url: '/admin/schedules/custom',
+            wide: true,
+            initial: {
+                office_id: '', position: '', employee_ids: [], name: '', from: serverDate, to: serverDate, weekdays: [],
+                ...Object.fromEntries(days.map((_, index) => [`grace_${index + 1}`, 0])),
+            },
+            fields: [
+                {name: 'office_id', label: 'Kantor', type: 'select', resetOnChange: ['position', 'employee_ids'], options: [
+                    {...all, label: 'Semua kantor'},
+                    ...offices.filter((office: {id: number}) => officeIds.has(office.id)).map((office: {id: number; name: string}) => ({value: office.id, label: office.name})),
+                ]},
+                {name: 'position', label: 'Jabatan', type: 'select', resetOnChange: ['employee_ids'], options: values => [
+                    {...all, label: 'Semua jabatan'},
+                    ...[...new Set(matchOffice(values.office_id).flatMap(employee => employee.position ? [employee.position] : []))]
+                        .sort((a, b) => a.localeCompare(b, 'id')).map(position => ({value: position, label: position})),
+                ]},
+                {name: 'employee_ids', label: 'Pegawai', type: 'multiselect', required: true, options: values =>
+                    matchPosition(values.office_id, values.position).map(employee => ({value: employee.id, label: `${employee.name} · ${employee.nip}`}))},
+                {name: 'name', label: 'Nama jadwal khusus', required: true},
+                {name: 'from', label: 'Dari tanggal', type: 'date', required: true},
+                {name: 'to', label: 'Sampai tanggal', type: 'date', required: true},
+                {name: 'weekdays', label: 'Hari kerja', type: 'multiselect', required: true, options: days.map((label, index) => ({value: index + 1, label}))},
+                ...days.flatMap((label, index) => {
+                    const day = index + 1;
+                    const visibleWhen = (values: Record<string, unknown>) => Array.isArray(values.weekdays) && values.weekdays.includes(String(day));
+                    return [
+                        {name: `start_${day}`, label: `Jam masuk ${label} (WIB)`, type: 'time', required: true, visibleWhen},
+                        {name: `end_${day}`, label: `Jam pulang ${label} (WIB)`, type: 'time', required: true, visibleWhen},
+                        {name: `grace_${day}`, label: `Toleransi ${label} (menit)`, type: 'number', min: 0, max: 120, required: true, visibleWhen},
+                    ];
+                }),
+            ],
+            transform: values => ({
+                name: values.name, employee_ids: values.employee_ids, from: values.from, to: values.to,
+                days: (values.weekdays as string[]).map(day => ({
+                    weekday: Number(day), start_time: values[`start_${day}`], end_time: values[`end_${day}`], grace_minutes: values[`grace_${day}`],
+                })),
+            }),
+        };
+        open(spec);
+    };
     const openSpecialSchedule = () => {
         const spec: FormSpec = {
             title: 'Penugasan jadwal khusus',
@@ -141,6 +192,6 @@ export default function SchedulePage({data,isAdmin,serverDate,filters,open}:any)
                 {data.flexiblePositions && <FlexiblePositions key={JSON.stringify(data.flexiblePositions.rules)} {...data.flexiblePositions}/>}
             </div>
         </div>
-        <section className="panel weekly-manual"><div className="panel-heading"><div><h2>Penugasan jadwal khusus</h2><p>Tetapkan pola jadwal untuk pegawai atau jabatan pada rentang tanggal tertentu.</p></div>{isAdmin&&<button type="button" className="secondary" onClick={openSpecialSchedule}><Plus size={16}/>Penugasan khusus</button>}</div><DataTable headers={['Tanggal','Pegawai','Pola jadwal']} empty={!data.rows.data.length} emptyTitle="Belum ada penugasan khusus" emptyDescription="Pegawai mengikuti pola mingguan yang aktif. Penugasan khusus hanya diperlukan untuk pengecualian.">{data.rows.data.map((row:any)=><tr key={row.id}><td>{row.work_date}</td><td>{data.employees.find((employee:any)=>employee.id===row.employee_id)?.name}</td><td>{data.shiftNames?.[row.shift_id] || data.shifts.find((shift:any)=>shift.id===row.shift_id)?.name}</td></tr>)}</DataTable><Pagination rows={data.rows}/></section>
+        <section className="panel weekly-manual"><div className="panel-heading"><div><h2>Penugasan jadwal khusus</h2><p>Tetapkan hari dan jam kerja untuk pegawai pada rentang tanggal tertentu.</p></div>{isAdmin&&<div className="flex flex-wrap gap-2"><button type="button" className="secondary" onClick={openSpecialSchedule}>Pakai pola tersimpan</button><button type="button" className="primary" onClick={openCustomSchedule}><Plus size={16}/>Jadwal khusus pegawai</button></div>}</div><DataTable headers={['Tanggal','Pegawai','Pola jadwal']} empty={!data.rows.data.length} emptyTitle="Belum ada penugasan khusus" emptyDescription="Pegawai mengikuti pola mingguan yang aktif. Penugasan khusus hanya diperlukan untuk pengecualian.">{data.rows.data.map((row:any)=><tr key={row.id}><td>{row.work_date}</td><td>{data.employees.find((employee:any)=>employee.id===row.employee_id)?.name}</td><td>{data.shiftNames?.[row.shift_id] || data.shifts.find((shift:any)=>shift.id===row.shift_id)?.name}</td></tr>)}</DataTable><Pagination rows={data.rows}/></section>
     </>;
 }
