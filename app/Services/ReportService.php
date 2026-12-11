@@ -249,17 +249,18 @@ class ReportService
         $officeIds = $this->offices($user, $filters);
         $dates = $sessionRows->clone()->select('work_date')->distinct()->pluck('work_date')->merge(array_keys($alphaDates))->unique();
         $dates = $descending ? $dates->sortDesc() : $dates->sort();
+        $flexiblePositions = $this->calendar->flexiblePositionsByDate($filters['from'], $lastClosedDay);
         foreach ($dates as $date) {
             $rows = $sessionRows->clone()->where('work_date', $date);
             if (array_key_exists($date, $alphaDates)) {
-                $rows->unionAll($this->alphaRows($date, $alphaDates[$date], $officeIds, $filters['employee_id'] ?? null, $filters['q'] ?? null));
+                $rows->unionAll($this->alphaRows($date, $alphaDates[$date], $officeIds, $flexiblePositions[$date], $filters['employee_id'] ?? null, $filters['q'] ?? null));
             }
 
             yield DB::query()->fromSub($rows, 'attendance_rows')->orderBy('id', $direction)->orderBy('employee_id');
         }
     }
 
-    private function alphaRows(string $date, bool $weekly, array $officeIds, ?int $employeeId, ?string $search = null): Query
+    private function alphaRows(string $date, bool $weekly, array $officeIds, array $flexiblePositions, ?int $employeeId, ?string $search = null): Query
     {
         $placement = DB::table('employee_assignments')->select('office_id')->whereColumn('employee_id', 'employees.id')
             ->where('valid_from', '<=', $date)->where(fn ($query) => $query->whereNull('valid_until')->orWhere('valid_until', '>=', $date))
@@ -269,6 +270,7 @@ class ReportService
             ->where('active', true)->where(fn ($query) => $query->whereNull('created_at')->orWhere('created_at', '<', $dayEnd))
             ->when($employeeId, fn ($query) => $query->whereKey($employeeId))
             ->when(trim($search ?? ''), fn ($query, $name) => $query->where('employees.name', 'like', '%'.$name.'%'))
+            ->when($flexiblePositions, fn ($query) => $query->whereNotIn(DB::raw("LOWER(TRIM(COALESCE(employees.position, '')))"), $flexiblePositions))
             ->when(! $weekly, fn ($query) => $query->whereExists(
                 DB::table('work_schedules')->whereColumn('employee_id', 'employees.id')->where('work_date', $date)
             ))

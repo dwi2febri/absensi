@@ -43,7 +43,7 @@ class RequestService
             if (substr($data['start_date'], 0, 4) !== substr($data['end_date'], 0, 4)) {
                 ApiError::fail('LEAVE_YEAR_BOUNDARY', 'Pisahkan pengajuan cuti per tahun.');
             }
-            $duration = count(app(WorkCalendarService::class)->range($employee, $data['start_date'], $data['end_date']));
+            $duration = count(app(WorkCalendarService::class)->range($employee, $data['start_date'], $data['end_date'], includeFlexible: false));
             if (! $duration) {
                 ApiError::fail('NO_WORK_DAYS', 'Tidak ada jadwal kerja pada periode cuti.');
             }

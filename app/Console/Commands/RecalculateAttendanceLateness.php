@@ -55,7 +55,7 @@ class RecalculateAttendanceLateness extends Command
     private function recalculate(AttendanceSession $session, bool $apply): ?bool
     {
         $schedule = $session->schedule_snapshot ?? [];
-        if (! $session->check_in_at || ! in_array($session->status, ['hadir', 'terlambat'], true) || ! is_string($schedule['start'] ?? null) || trim($schedule['start']) === '') {
+        if (! empty($schedule['flexible']) || ! $session->check_in_at || ! in_array($session->status, ['hadir', 'terlambat'], true) || ! is_string($schedule['start'] ?? null) || trim($schedule['start']) === '') {
             return null;
         }
         try {

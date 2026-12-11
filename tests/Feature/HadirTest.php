@@ -15,6 +15,7 @@ use App\Models\User;
 use App\Models\WorkSchedule;
 use App\Services\FacePhotoMatcher;
 use App\Services\ReadOnlySimpegSource;
+use App\Services\ReportService;
 use App\Services\ReportWriter;
 use App\Services\SimpegService;
 use App\Services\WorkCalendarService;
@@ -409,6 +410,59 @@ class HadirTest extends TestCase
             ->assertOk()->assertJsonPath('attendance_session.work_date', '2026-11-30')->assertJsonPath('attendance_session.early_minutes', 0);
 
         Http::assertSentCount(3);
+    }
+
+    public function test_selected_position_can_clock_in_on_a_holiday_and_clock_out_the_next_morning(): void
+    {
+        [$employee, $user, $admin] = $this->staff();
+        $employee->update(['position' => 'Satpam']);
+        $this->location($employee, $admin);
+        $this->face();
+        DB::table('holidays')->insert(['date' => '2026-12-05', 'name' => 'Libur internal']);
+
+        $this->actingAs($admin)->from('/admin/schedules')->put('/admin/schedules/flexible-positions', ['positions' => ['satpam']])
+            ->assertRedirect('/admin/schedules')->assertSessionHasNoErrors();
+        $this->get('/admin/schedules')->assertInertia(fn (Assert $page) => $page
+            ->where('data.flexiblePositions.selected', ['satpam'])
+            ->where('data.flexiblePositions.options.0.label', 'Satpam'));
+        $this->assertDatabaseHas('audit_logs', ['action' => 'schedule.flexible_positions', 'subject' => '2026-11-30']);
+
+        $this->travelTo(CarbonImmutable::parse('2026-12-05 21:00:00', 'Asia/Jakarta'));
+        auth()->forgetGuards();
+        $token = $user->createToken('holiday shift', ['mobile'], now()->addDay())->plainTextToken;
+        $this->withToken($token)->getJson('/api/v1/me/schedule?from=2026-12-05&to=2026-12-06')
+            ->assertOk()->assertJsonCount(2, 'data')->assertJsonPath('data.0.flexible', true);
+        $this->withHeader('Idempotency-Key', 'flex-in')->postJson('/api/v1/attendance/check-in', $this->capture($token))
+            ->assertOk()->assertJsonPath('attendance_session.work_date', '2026-12-05')
+            ->assertJsonPath('attendance_session.status', 'hadir')->assertJsonPath('attendance_session.late_minutes', 0);
+
+        $this->travelTo(CarbonImmutable::parse('2026-12-06 05:00:00', 'Asia/Jakarta'));
+        $this->withHeader('Idempotency-Key', 'flex-out')->postJson('/api/v1/attendance/check-out', $this->capture($token, 'check-out'))
+            ->assertOk()->assertJsonPath('attendance_session.work_date', '2026-12-05')->assertJsonPath('attendance_session.early_minutes', 0);
+        $this->assertDatabaseCount('attendance_sessions', 1);
+        $this->getJson('/api/v1/attendance/summary?from=2026-12-04&to=2026-12-06')
+            ->assertOk()->assertJsonPath('data.absent', 0)->assertJsonPath('data.no_clock_in', 0);
+    }
+
+    public function test_flexible_position_settings_validate_access_and_do_not_rewrite_past_rules(): void
+    {
+        [$employee, $user, $admin] = $this->staff();
+        $employee->update(['position' => 'Satpam']);
+        $other = Employee::factory()->create(['position' => 'Staf']);
+        $calendar = app(WorkCalendarService::class);
+        $calendar->activate($admin, Shift::sole());
+
+        $this->actingAs($user)->put('/admin/schedules/flexible-positions', ['positions' => ['satpam']])->assertForbidden();
+        $this->actingAs($admin)->from('/admin/schedules')->put('/admin/schedules/flexible-positions', ['positions' => ['jabatan-baru']])
+            ->assertSessionHasErrors('positions.0');
+        $this->put('/admin/schedules/flexible-positions', ['positions' => ['satpam']])->assertSessionHasNoErrors();
+        $this->travelTo(CarbonImmutable::parse('2026-12-01 09:00:00', 'Asia/Jakarta'));
+
+        $rows = app(ReportService::class)->attendanceRows($admin, ['from' => '2026-11-30', 'to' => '2026-11-30', 'status' => 'alpha']);
+        $this->assertSame([$other->id], $rows->pluck('employee_id')->map(fn ($id) => (int) $id)->all());
+        $this->put('/admin/schedules/flexible-positions', ['positions' => []])->assertSessionHasNoErrors();
+        $schedules = $calendar->range($employee, '2026-11-30', '2026-12-01');
+        $this->assertSame(['Absen 24 jam', 'Pagi'], array_column($schedules, 'name'));
     }
 
     public static function clockBoundaries(): array

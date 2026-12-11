@@ -80,21 +80,19 @@ class AttendanceCorrection
             }
             $schedule = $this->calendar->snapshot($row);
         }
-        $start = Carbon::parse($schedule['start']);
-        $end = Carbon::parse($schedule['end']);
-        if (($proposedEntry && ! $proposedEntry->between($start->subHours(4), $end->addHours(4)))
-            || ($proposedExit && ! $proposedExit->between($start->subHours(4), $end->addHours(4)))
+        if (($proposedEntry && ! AttendanceService::clockTimeFitsSchedule($schedule, $proposedEntry))
+            || ($proposedExit && ! AttendanceService::clockTimeFitsSchedule($schedule, $proposedExit, $entry))
             || ($entry && $exit && $exit <= $entry)) {
             ApiError::fail('INVALID_CORRECTION', 'Waktu koreksi harus sesuai jadwal dan Clock Out harus setelah Clock In.');
         }
         if (! $legacy && ($proposedEntry?->isFuture() || $proposedExit?->isFuture())) {
             ApiError::fail('FUTURE_CLOCK_TIME', 'Waktu Clock In atau Clock Out belum terjadi.');
         }
-        $late = $entry ? AttendanceService::lateMinutes($start, $entry, (int) ($schedule['grace_minutes'] ?? 0)) : 0;
+        [$late, $early] = AttendanceService::timingMinutes($schedule, $entry, $exit);
 
         return [[
             'check_in_at' => $entry, 'check_out_at' => $exit,
-            'late_minutes' => $late, 'early_minutes' => $exit ? max(0, (int) ceil($exit->diffInMinutes($end, false))) : 0,
+            'late_minutes' => $late, 'early_minutes' => $early,
             'status' => $late ? 'terlambat' : 'hadir',
         ], $schedule];
     }

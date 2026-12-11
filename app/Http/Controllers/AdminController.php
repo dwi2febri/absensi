@@ -92,7 +92,7 @@ class AdminController extends Controller
             'attendance' => ['rows' => ($filters['view'] ?? null) === 'recap' ? $reports->paginateAttendanceRecap($user, $filters) : $reports->paginateAttendance($user, $filters), 'exports' => DB::table('report_exports')->where('user_id', $user->id)->where('expires_at', '>', now())->orderByDesc('id')->limit(10)->get()->map(fn ($export) => [...(array) $export, 'download_url' => $export->status === 'ready' ? URL::temporarySignedRoute('reports.download', Carbon::parse($export->expires_at), ['id' => $export->id]) : null])],
             'leave-types' => ['rows' => DB::table('leave_types')->orderByDesc('active')->orderBy('name')->paginate(20)],
             'requests', 'claims', 'overtime' => $this->requestData($r, $ids, $page, $filters),
-            'schedules' => ['shifts' => Shift::orderBy('id')->get(), 'shiftNames' => Shift::withTrashed()->pluck('name', 'id'), 'rows' => WorkSchedule::whereIn('employee_id', Employee::whereIn('office_id', $ids)->select('id'))->orderByDesc('work_date')->paginate(20)->withQueryString(), 'employees' => Employee::whereIn('office_id', $ids)->get(['id', 'name', 'nip']), 'holidays' => DB::table('holidays')->whereYear('date', $filters['calendar_year'] ?? today('Asia/Jakarta')->year)->orderBy('date')->get(), 'calendarYear' => (int) ($filters['calendar_year'] ?? today('Asia/Jakarta')->year), 'holidaySync' => DB::table('holiday_syncs')->where('year', $filters['calendar_year'] ?? today('Asia/Jakarta')->year)->first(), 'activePattern' => DB::table('weekly_schedule_activations')->where('effective_from', '<=', today('Asia/Jakarta')->toDateString())->orderByDesc('effective_from')->first(), 'canActivateAll' => Access::global($user), 'employeeCount' => Employee::where('active', true)->whereIn('office_id', $ids)->count()],
+            'schedules' => ['shifts' => Shift::orderBy('id')->get(), 'shiftNames' => Shift::withTrashed()->pluck('name', 'id'), 'rows' => WorkSchedule::whereIn('employee_id', Employee::whereIn('office_id', $ids)->select('id'))->orderByDesc('work_date')->paginate(20)->withQueryString(), 'employees' => Employee::whereIn('office_id', $ids)->get(['id', 'name', 'nip']), 'holidays' => DB::table('holidays')->whereYear('date', $filters['calendar_year'] ?? today('Asia/Jakarta')->year)->orderBy('date')->get(), 'calendarYear' => (int) ($filters['calendar_year'] ?? today('Asia/Jakarta')->year), 'holidaySync' => DB::table('holiday_syncs')->where('year', $filters['calendar_year'] ?? today('Asia/Jakarta')->year)->first(), 'activePattern' => DB::table('weekly_schedule_activations')->where('effective_from', '<=', today('Asia/Jakarta')->toDateString())->orderByDesc('effective_from')->first(), 'canActivateAll' => Access::global($user), 'employeeCount' => Employee::where('active', true)->whereIn('office_id', $ids)->count(), 'flexiblePositions' => Access::admin($user) && Access::global($user) ? app(WorkCalendarService::class)->flexiblePositionSettings() : null],
             'documents' => ['rows' => Document::where(fn ($q) => $q->where(fn ($q) => $q->whereNull('employee_id')->where(fn ($q) => $q->whereNull('office_id')->orWhereIn('office_id', $ids)))->orWhereIn('employee_id', Employee::whereIn('office_id', $ids)->select('id')))->orderByDesc('id')->paginate(15), 'employees' => Employee::whereIn('office_id', $ids)->where('active', true)->orderBy('name')->get(['id', 'name']), 'announcements' => Announcement::where(fn ($q) => $q->whereNull('office_id')->orWhereIn('office_id', $ids))->orderByDesc('id')->get()],
             'users' => ['rows' => User::whereIn('role', ['super_admin', 'admin_sdm', 'admin'])->when(! Access::global($user), fn ($q) => $q->where(fn ($q) => $q->whereIn('id', DB::table('audit_logs')->where('user_id', $user->id)->where('action', 'user.create')->select('subject'))->orWhere('id', $user->id)))->when(! empty($filters['q']), fn ($q) => $q->where(fn ($q) => $q->where('name', 'like', '%'.$filters['q'].'%')->orWhere('username', 'like', '%'.$filters['q'].'%')->orWhere('email', 'like', '%'.$filters['q'].'%')))->orderBy('name')->paginate(20)->withQueryString()],
             'audit-logs' => ['rows' => DB::table('audit_logs')->leftJoin('users', 'users.id', '=', 'audit_logs.user_id')->when(! Access::global($user), fn ($q) => $q->where('audit_logs.user_id', $user->id))->when(! empty($filters['q']), fn ($q) => $q->where(fn ($q) => $q->where('users.name', 'like', '%'.$filters['q'].'%')->orWhere('audit_logs.subject', 'like', '%'.$filters['q'].'%')))->when(! empty($filters['audit_action']), fn ($q) => $q->where('audit_logs.action', $filters['audit_action']))->whereBetween('audit_logs.created_at', [Carbon::parse($filters['from'], 'Asia/Jakarta')->startOfDay()->setTimezone(config('app.timezone')), Carbon::parse($filters['to'], 'Asia/Jakarta')->endOfDay()->setTimezone(config('app.timezone'))])->orderByDesc('audit_logs.id')->select('audit_logs.id', 'audit_logs.action', 'audit_logs.subject', 'audit_logs.created_at', 'users.name as user_name')->paginate(25)->withQueryString(), 'actions' => AuditLog::when(! Access::global($user), fn ($q) => $q->where('user_id', $user->id))->distinct()->orderBy('action')->pluck('action')],
@@ -135,19 +135,17 @@ class AdminController extends Controller
             if (empty($schedule['start']) || empty($schedule['end'])) {
                 throw ValidationException::withMessages(['operation' => 'Jadwal pada catatan kehadiran belum tersedia.']);
             }
-            $start = CarbonImmutable::parse($schedule['start']);
-            $end = CarbonImmutable::parse($schedule['end']);
             foreach (['check_in_time' => $entry, 'check_out_time' => $exit] as $field => $time) {
-                if ($time && ! $time->between($start->subHours(4), $end->addHours(4))) {
+                if ($time && ! AttendanceService::clockTimeFitsSchedule($schedule, $time, $field === 'check_out_time' ? $entry : null)) {
                     throw ValidationException::withMessages([$field => 'Waktu harus sesuai tanggal dan jadwal kehadiran.']);
                 }
             }
             $fields = ['check_in_at', 'check_out_at', 'late_minutes', 'early_minutes', 'status'];
             $before = $session->only($fields);
-            $late = $entry ? AttendanceService::lateMinutes($start, $entry, (int) ($schedule['grace_minutes'] ?? 0)) : 0;
+            [$late, $early] = AttendanceService::timingMinutes($schedule, $entry, $exit);
             $session->update([
                 'check_in_at' => $entry, 'check_out_at' => $exit, 'late_minutes' => $late,
-                'early_minutes' => $exit ? max(0, (int) ceil($exit->diffInMinutes($end, false))) : 0,
+                'early_minutes' => $early,
                 'status' => $late > 0 ? 'terlambat' : 'hadir',
             ]);
             Access::audit($r->user(), 'attendance.correct', (string) $session->id, [
@@ -718,6 +716,19 @@ class AdminController extends Controller
         $ok = $holidays->sync((int) $data['year'], $r->boolean('force'));
 
         return back()->with($ok ? 'success' : 'warning', $ok ? 'Hari libur nasional berhasil diperbarui.' : 'Sumber hari libur belum tersedia. Data terakhir tetap ditampilkan; coba kembali nanti.');
+    }
+
+    public function updateFlexiblePositions(Request $request, WorkCalendarService $calendar): RedirectResponse
+    {
+        Access::manage($request->user());
+        abort_unless(Access::global($request->user()), 403);
+        $data = $request->validate([
+            'positions' => ['present', 'array', 'list'],
+            'positions.*' => ['string', 'distinct', Rule::in(array_column($calendar->flexiblePositionSettings()['options'], 'value'))],
+        ], ['positions.*.in' => 'Pilih jabatan yang tersedia dari SIMPEG.']);
+        $calendar->saveFlexiblePositions($request->user(), $data['positions']);
+
+        return back()->with('success', 'Jabatan dengan akses absen 24 jam berhasil disimpan.');
     }
 
     public function schedule(Request $r): RedirectResponse

@@ -25,8 +25,14 @@ class AttendanceService
             return $currentSnapshot;
         }
         if ($action === 'check-out') {
-            $previousSnapshot = $sessions->get($yesterday)?->schedule_snapshot;
-            if (isset($previousSnapshot['end'])) {
+            $previous = $sessions->get($yesterday);
+            $previousSnapshot = $previous?->schedule_snapshot;
+            if (! empty($previousSnapshot['flexible'])) {
+                if ($previous->check_in_at && $now->lte(Carbon::instance($previous->check_in_at)->addHours(24))
+                    && ($previous->check_out_at === null || $previous->check_out_at->copy()->setTimezone('Asia/Jakarta')->toDateString() === $today)) {
+                    return $previousSnapshot;
+                }
+            } elseif (isset($previousSnapshot['end'])) {
                 $end = Carbon::parse($previousSnapshot['end']);
                 if ($end->gte($now->startOfDay()) && $now->lte($end->addHours(4))) {
                     return $previousSnapshot;
@@ -66,6 +72,33 @@ class AttendanceService
         return max(0, (int) $boundary->diffInMinutes($clockIn, false));
     }
 
+    /** @return array{int, int} */
+    public static function timingMinutes(array $schedule, ?CarbonInterface $entry, ?CarbonInterface $exit): array
+    {
+        if (! empty($schedule['flexible'])) {
+            return [0, 0];
+        }
+
+        return [
+            $entry ? self::lateMinutes(Carbon::parse($schedule['start']), $entry, (int) ($schedule['grace_minutes'] ?? 0)) : 0,
+            $exit ? max(0, (int) ceil($exit->diffInMinutes(Carbon::parse($schedule['end']), false))) : 0,
+        ];
+    }
+
+    public static function clockTimeFitsSchedule(array $schedule, CarbonInterface $time, ?CarbonInterface $entry = null): bool
+    {
+        $start = Carbon::parse($schedule['start']);
+        $end = Carbon::parse($schedule['end']);
+        if (empty($schedule['flexible'])) {
+            return $time->between($start->subHours(4), $end->addHours(4));
+        }
+        if ($entry) {
+            return $time->gt($entry) && $time->lte(Carbon::instance($entry)->addHours(24));
+        }
+
+        return $time->between($start, $end);
+    }
+
     public function summary(Employee $employee, string $from, string $to): array
     {
         $counts = ['absent' => 0, 'late_clock_in' => 0, 'early_clock_out' => 0, 'no_clock_in' => 0, 'no_clock_out' => 0];
@@ -87,13 +120,16 @@ class AttendanceService
             $counts['late_clock_in'] += (int) ($session->status === 'terlambat' || $session->late_minutes > 0);
             $counts['early_clock_out'] += (int) ($session->check_out_at !== null && $session->early_minutes > 0);
             $end = $session->schedule_snapshot['end'] ?? ($schedules->has($date) ? $calendar->snapshot($schedules[$date])['end'] : null);
+            if (! empty($session->schedule_snapshot['flexible']) && $session->check_in_at) {
+                $end = Carbon::instance($session->check_in_at)->addHours(24);
+            }
             $finished = $end === null ? $date < $today : $now->gte(Carbon::parse($end));
             $counts['no_clock_out'] += (int) ($finished && $session->check_in_at !== null && $session->check_out_at === null);
         }
 
         foreach ($schedules as $date => $schedule) {
             $session = $sessions->get($date);
-            if ($session?->check_in_at !== null || $excused->contains(fn (EmployeeRequest $request) => $request->getRawOriginal('start_date') <= $date && $request->getRawOriginal('end_date') >= $date)) {
+            if (! empty($schedule['flexible']) || $session?->check_in_at !== null || $excused->contains(fn (EmployeeRequest $request) => $request->getRawOriginal('start_date') <= $date && $request->getRawOriginal('end_date') >= $date)) {
                 continue;
             }
             $snapshot = $calendar->snapshot($schedule);
@@ -173,10 +209,11 @@ class AttendanceService
                 $session = AttendanceSession::create(['employee_id' => $employee->id, 'work_date' => $schedule['work_date'], 'status' => 'hadir', 'check_in_at' => null, 'schedule_snapshot' => $schedule, 'employee_snapshot' => ['name' => $employee->name, 'nip' => $employee->nip, 'office_id' => $employee->office_id, 'office_name' => DB::table('offices')->where('id', $employee->office_id)->value('name')]]);
             }
             if ($action === 'check-in' && $session->check_in_at === null) {
-                $late = self::lateMinutes(Carbon::parse($schedule['start']), $now, (int) $schedule['grace_minutes']);
+                [$late] = self::timingMinutes($schedule, $now, null);
                 $session->update(['check_in_at' => $now, 'status' => $late ? 'terlambat' : 'hadir', 'late_minutes' => $late]);
             } elseif ($action === 'check-out') {
-                $session->update(['check_out_at' => $now, 'early_minutes' => max(0, (int) ceil($now->diffInMinutes(Carbon::parse($schedule['end']), false)))]);
+                [, $early] = self::timingMinutes($schedule, null, $now);
+                $session->update(['check_out_at' => $now, 'early_minutes' => $early]);
             }
             $event = AttendanceEvent::create(['attendance_session_id' => $session->id, 'attendance_location_id' => $match['location']->id, 'action' => $action, 'server_time' => $now, 'location_snapshot' => $match['location']->only(['id', 'name', 'office_id', 'latitude', 'longitude', 'radius_m']), 'latitude' => $data['latitude'], 'longitude' => $data['longitude'], 'accuracy_m' => $data['accuracy_m'], 'distance_m' => round($match['distance'], 2), 'face_result' => $face, 'device_id' => $data['device_id']]);
             if ($usesPhoto) {
