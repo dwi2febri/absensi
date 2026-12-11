@@ -92,7 +92,7 @@ class AdminController extends Controller
             'leave-types' => ['rows' => DB::table('leave_types')->orderByDesc('active')->orderBy('name')->paginate(20)],
             'requests', 'claims', 'overtime' => $this->requestData($r, $ids, $page, $filters),
             'schedules' => ['shifts' => Shift::orderBy('id')->get(), 'shiftNames' => Shift::withTrashed()->pluck('name', 'id'), 'rows' => WorkSchedule::whereIn('employee_id', Employee::whereIn('office_id', $ids)->select('id'))->orderByDesc('work_date')->paginate(20)->withQueryString(), 'employees' => Employee::whereIn('office_id', $ids)->get(['id', 'name', 'nip']), 'holidays' => DB::table('holidays')->whereYear('date', $filters['calendar_year'] ?? today('Asia/Jakarta')->year)->orderBy('date')->get(), 'calendarYear' => (int) ($filters['calendar_year'] ?? today('Asia/Jakarta')->year), 'holidaySync' => DB::table('holiday_syncs')->where('year', $filters['calendar_year'] ?? today('Asia/Jakarta')->year)->first(), 'activePattern' => DB::table('weekly_schedule_activations')->where('effective_from', '<=', today('Asia/Jakarta')->toDateString())->orderByDesc('effective_from')->first(), 'canActivateAll' => Access::global($user), 'employeeCount' => Employee::where('active', true)->whereIn('office_id', $ids)->count(), 'flexiblePositions' => Access::admin($user) && Access::global($user) ? app(WorkCalendarService::class)->flexiblePositionSettings() : null, 'assignmentPositions' => Access::admin($user) ? app(WorkCalendarService::class)->assignmentPositionOptions($user) : []],
-            'documents' => ['rows' => Document::where(fn ($q) => $q->where(fn ($q) => $q->whereNull('employee_id')->where(fn ($q) => $q->whereNull('office_id')->orWhereIn('office_id', $ids)))->orWhereIn('employee_id', Employee::whereIn('office_id', $ids)->select('id')))->orderByDesc('id')->paginate(15), 'employees' => Employee::whereIn('office_id', $ids)->where('active', true)->orderBy('name')->get(['id', 'name']), 'announcements' => Announcement::where(fn ($q) => $q->whereNull('office_id')->orWhereIn('office_id', $ids))->orderByDesc('id')->get()],
+            'documents' => ['rows' => Document::where(fn ($q) => $q->where(fn ($q) => $q->whereNull('employee_id')->where(fn ($q) => $q->whereNull('office_id')->orWhereIn('office_id', $ids)))->orWhereIn('employee_id', Employee::whereIn('office_id', $ids)->select('id')))->orderByDesc('id')->paginate(15), 'employees' => Employee::whereIn('office_id', $ids)->where('active', true)->orderBy('name')->get(['id', 'name']), 'announcements' => Announcement::where(fn ($q) => $q->whereNull('office_id')->orWhereIn('office_id', $ids))->orderByDesc('id')->get(), 'canDeleteCompanyContent' => Access::admin($user) && Access::global($user)],
             'users' => ['rows' => User::whereIn('role', ['super_admin', 'admin_sdm', 'admin'])->when(! Access::global($user), fn ($q) => $q->where(fn ($q) => $q->whereIn('id', DB::table('audit_logs')->where('user_id', $user->id)->where('action', 'user.create')->select('subject'))->orWhere('id', $user->id)))->when(! empty($filters['q']), fn ($q) => $q->where(fn ($q) => $q->where('name', 'like', '%'.$filters['q'].'%')->orWhere('username', 'like', '%'.$filters['q'].'%')->orWhere('email', 'like', '%'.$filters['q'].'%')))->orderBy('name')->paginate(20)->withQueryString()],
             'audit-logs' => ['rows' => DB::table('audit_logs')->leftJoin('users', 'users.id', '=', 'audit_logs.user_id')->when(! Access::global($user), fn ($q) => $q->where('audit_logs.user_id', $user->id))->when(! empty($filters['q']), fn ($q) => $q->where(fn ($q) => $q->where('users.name', 'like', '%'.$filters['q'].'%')->orWhere('audit_logs.subject', 'like', '%'.$filters['q'].'%')))->when(! empty($filters['audit_action']), fn ($q) => $q->where('audit_logs.action', $filters['audit_action']))->whereBetween('audit_logs.created_at', [Carbon::parse($filters['from'], 'Asia/Jakarta')->startOfDay()->setTimezone(config('app.timezone')), Carbon::parse($filters['to'], 'Asia/Jakarta')->endOfDay()->setTimezone(config('app.timezone'))])->orderByDesc('audit_logs.id')->select('audit_logs.id', 'audit_logs.action', 'audit_logs.subject', 'audit_logs.created_at', 'users.name as user_name')->paginate(25)->withQueryString(), 'actions' => AuditLog::when(! Access::global($user), fn ($q) => $q->where('user_id', $user->id))->distinct()->orderBy('action')->pluck('action')],
             'storage' => app(StorageManager::class)->data($user, $filters),
@@ -809,6 +809,33 @@ class AdminController extends Controller
         return Storage::disk('local')->download($document->path, $document->original_name);
     }
 
+    public function deleteDocument(Request $request, Document $document): RedirectResponse
+    {
+        $actor = $request->user();
+        Access::manage($actor);
+        DB::transaction(function () use ($actor, $document): void {
+            $locked = Document::query()->lockForUpdate()->findOrFail($document->id);
+            if ($locked->employee_id) {
+                abort_unless(Access::scope(Employee::query(), $actor)->whereKey($locked->employee_id)->exists(), 403);
+            } elseif ($locked->office_id) {
+                Access::office($actor, $locked->office_id);
+            } else {
+                abort_unless(Access::global($actor), 403);
+            }
+
+            $locked->delete();
+            Access::audit($actor, 'document.delete', (string) $locked->id, [
+                'title' => $locked->title, 'office_id' => $locked->office_id, 'employee_id' => $locked->employee_id,
+            ]);
+            if (! Storage::disk('local')->delete($locked->path)) {
+                Log::warning('File dokumen gagal dihapus.', ['document_id' => $locked->id]);
+                throw ValidationException::withMessages(['operation' => 'Berkas belum berhasil dihapus. Silakan coba lagi.']);
+            }
+        });
+
+        return back()->with('success', 'Dokumen dan berkasnya berhasil dihapus.');
+    }
+
     public function requestAttachment(Request $r, EmployeeRequest $request, ?int $index = null): StreamedResponse
     {
         abort_if($r->user()->role === 'pegawai', 403);
@@ -843,6 +870,26 @@ class AdminController extends Controller
         Announcement::create([...$data, 'created_by' => $r->user()->id]);
 
         return back()->with('success', 'Pengumuman diterbitkan.');
+    }
+
+    public function deleteAnnouncement(Request $request, Announcement $announcement): RedirectResponse
+    {
+        $actor = $request->user();
+        Access::manage($actor);
+        DB::transaction(function () use ($actor, $announcement): void {
+            $locked = Announcement::query()->lockForUpdate()->findOrFail($announcement->id);
+            if ($locked->office_id) {
+                Access::office($actor, $locked->office_id);
+            } else {
+                abort_unless(Access::global($actor), 403);
+            }
+            $locked->delete();
+            Access::audit($actor, 'announcement.delete', (string) $locked->id, [
+                'title' => $locked->title, 'office_id' => $locked->office_id,
+            ]);
+        });
+
+        return back()->with('success', 'Pengumuman berhasil dihapus.');
     }
 
     public function user(Request $r): RedirectResponse

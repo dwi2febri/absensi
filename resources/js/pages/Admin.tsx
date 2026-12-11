@@ -193,7 +193,50 @@ export default function Admin() {
     {['requests','claims','overtime'].includes(page)&&<RequestsPage {...{data,offices,auth,filters,update}}/>}
     {page==='apk-releases'&&<AndroidReleasesPage releases={data.releases}/>}
     {page==='schedules'&&<SchedulePage {...{data,isAdmin,serverDate,filters,open}}/>}
-    {page==='documents'&&<><div className="section-toolbar"><span className="muted">Penyimpanan privat · Maks. 10 MB per dokumen</span>{isAdmin&&<div className="row-actions"><button className="secondary" onClick={()=>open({title:'Buat pengumuman',url:'/admin/announcements',fields:[f('title','Judul'),f('body','Isi pengumuman','textarea'),f('office_id','Kantor (kosong = semua)','select',{required:false,options:officeOptions})]})}><Plus size={17}/>Pengumuman</button><button className="primary" onClick={()=>open({title:'Unggah dokumen',url:'/admin/documents',fields:[f('title','Judul dokumen'),f('employee_id','Pegawai (kosong = dokumen perusahaan)','select',{required:false,options:data.employees.map((e:any)=>({value:e.id,label:e.name}))}),f('office_id','Kantor (kosong = semua)','select',{required:false,options:officeOptions}),f('file','Berkas','file')]})}><Plus size={17}/>Unggah dokumen</button></div>}</div><section className="panel"><DataTable headers={['Dokumen','Berkas','Cakupan','Diunggah','']} empty={!data.rows.data.length} emptyTitle="Belum ada dokumen" emptyDescription="Dokumen yang dibagikan admin akan ditampilkan di sini.">{data.rows.data.map((d:any)=><tr key={d.id}><td><div className="person-cell"><FileText size={20}/><strong>{d.title}</strong></div></td><td>{d.original_name}</td><td>{d.employee_id?('Pribadi: '+(data.employees.find((e:any)=>e.id===d.employee_id)?.name||'Pegawai')):(offices.find((o:any)=>o.id===d.office_id)?.name||'Seluruh kantor')}</td><td>{dateTime(d.created_at)}</td><td><a href={`/admin/documents/${d.id}/download`} className="text-button"><Download size={16}/>Unduh</a></td></tr>)}</DataTable><Pagination rows={data.rows}/></section><section className="panel"><div className="panel-heading"><h2>Pengumuman</h2></div>{!data.announcements.length?<Empty title="Belum ada pengumuman"/>:data.announcements.map((a:any)=><article className="announcement" key={a.id}><span className="eyebrow">{offices.find((o:any)=>o.id===a.office_id)?.name||'SELURUH KANTOR'}</span><h3>{a.title}</h3><p>{a.body}</p><small>{dateTime(a.created_at)}</small></article>)}</section></>}
+    {page==='documents'&&<>
+        <div className="section-toolbar">
+            <span className="muted">Penyimpanan privat · Maks. 10 MB per dokumen</span>
+            {isAdmin&&<div className="row-actions">
+                <button type="button" className="secondary" onClick={()=>open({title:'Buat pengumuman',url:'/admin/announcements',fields:[f('title','Judul'),f('body','Isi pengumuman','textarea'),f('office_id','Kantor (kosong = semua)','select',{required:false,options:officeOptions})]})}><Plus size={17}/>Pengumuman</button>
+                <button type="button" className="primary" onClick={()=>open({title:'Unggah dokumen',url:'/admin/documents',fields:[f('title','Judul dokumen'),f('employee_id','Pegawai (kosong = dokumen perusahaan)','select',{required:false,options:data.employees.map((e:any)=>({value:e.id,label:e.name}))}),f('office_id','Kantor (kosong = semua)','select',{required:false,options:officeOptions}),f('file','Berkas','file')]})}><Plus size={17}/>Unggah dokumen</button>
+            </div>}
+        </div>
+        <section className="panel">
+            <DataTable headers={['Dokumen','Berkas','Cakupan','Diunggah','Tindakan']} empty={!data.rows.data.length} emptyTitle="Belum ada dokumen" emptyDescription="Dokumen yang dibagikan admin akan ditampilkan di sini.">
+                {data.rows.data.map((d:any)=><tr key={d.id}>
+                    <td><div className="person-cell"><FileText size={20}/><strong>{d.title}</strong></div></td>
+                    <td>{d.original_name}</td>
+                    <td>{d.employee_id?('Pribadi: '+(data.employees.find((e:any)=>e.id===d.employee_id)?.name||'Pegawai')):(offices.find((o:any)=>o.id===d.office_id)?.name||'Seluruh kantor')}</td>
+                    <td>{dateTime(d.created_at)}</td>
+                    <td><div className="row-actions">
+                        <a href={`/admin/documents/${d.id}/download`} className="text-button"><Download size={16}/>Unduh</a>
+                        {isAdmin&&(d.employee_id||d.office_id||data.canDeleteCompanyContent)?<button type="button" className="danger-button" aria-label={`Hapus dokumen ${d.title}`} onClick={()=>open({
+                            title:'Hapus dokumen?',
+                            description:`Dokumen “${d.title}” dan berkasnya akan dihapus permanen.`,
+                            url:`/admin/documents/${d.id}`,
+                            method:'delete',submitLabel:'Hapus dokumen',fields:[],
+                        })}><Trash2 size={16} aria-hidden="true"/>Hapus</button>:null}
+                    </div></td>
+                </tr>)}
+            </DataTable>
+            <Pagination rows={data.rows}/>
+        </section>
+        <section className="panel">
+            <div className="panel-heading"><h2>Pengumuman</h2></div>
+            {!data.announcements.length?<Empty title="Belum ada pengumuman"/>:data.announcements.map((a:any)=><article className="announcement flex flex-wrap items-start justify-between gap-3" key={a.id}>
+                <div className="min-w-0 flex-1 wrap-break-word">
+                    <span className="eyebrow">{offices.find((o:any)=>o.id===a.office_id)?.name||'SELURUH KANTOR'}</span>
+                    <h3>{a.title}</h3><p>{a.body}</p><small>{dateTime(a.created_at)}</small>
+                </div>
+                {isAdmin&&(a.office_id||data.canDeleteCompanyContent)?<button type="button" className="danger-button" aria-label={`Hapus pengumuman ${a.title}`} onClick={()=>open({
+                    title:'Hapus pengumuman?',
+                    description:`Pengumuman “${a.title}” akan dihapus permanen dari daftar pegawai.`,
+                    url:`/admin/announcements/${a.id}`,
+                    method:'delete',submitLabel:'Hapus pengumuman',fields:[],
+                })}><Trash2 size={16} aria-hidden="true"/>Hapus</button>:null}
+            </article>)}
+        </section>
+    </>}
     {page==='attendance'&&data.exports?.length>0&&<section className="panel"><div className="panel-heading"><h2>Antrean ekspor laporan</h2><button className="text-button" onClick={()=>router.reload()}>Perbarui status</button></div><DataTable headers={['Diminta','Format','Status','Unduhan']}>{data.exports.map((e:any)=><tr key={e.id}><td>{dateTime(e.created_at)}</td><td>{e.format.toUpperCase()}</td><td>{({pending:'Dalam antrean',generating:'Diproses',ready:'Siap diunduh',failed:'Gagal'} as any)[e.status]}</td><td>{e.download_url?<a className="text-button" href={e.download_url}>Unduh</a>:'?'}</td></tr>)}</DataTable></section>}{page==='users'&&<UserManagement data={data} filters={filters} open={open} auth={auth}/>} {page==='audit-logs'&&<AuditLogs data={data} filters={filters}/>} {page==='settings'&&<SettingsPage data={data}/>} {page==='storage'&&<StoragePage data={data} filters={filters}/>}
     <footer className="page-footer"><span>SEMAR BKK Jateng <span className="footer-sep">/</span> Sistem Kehadiran Pegawai</span><span>Zona waktu Asia/Jakarta · WIB</span></footer></main></div><AdminErrorBoundary onDismiss={dismissFailedDialog}>{passwordEmployee&&<EmployeePasswordResetDialog employee={passwordEmployee} onClose={()=>setPasswordEmployee(null)}/>}{form&&<ActionForm key={form.title} spec={form} onClose={()=>setForm(null)}/>}{page==='employees'&&employeeHistoryMode&&<EmployeeHistoryDialog key={employeeHistoryMode} mode={employeeHistoryMode} employees={data.rows.data} assignments={data.assignments} history={data.history} locations={data.locations} offices={offices} canManage={isAdmin} today={serverDate} onClose={()=>setEmployeeHistoryMode(null)}/>} {bulkLocationOpen&&<BulkLocationAssignmentDialog offices={offices} locations={data.locations} mapConfig={data.mapConfig} today={serverDate} onClose={()=>setBulkLocationOpen(false)}/>} {locationEmployee&&<EmployeeLocationDialog key={locationEmployee.id} employee={locationEmployee} assignments={data.assignments} locations={data.locations} offices={offices} defaultLocations={data.locationAccess?.[locationEmployee.id]?.default_locations ?? []} today={serverDate} onClose={()=>setLocationEmployee(null)}/>} {attendanceId!==null&&<AttendanceDetailDialog id={attendanceId} onClose={()=>setAttendanceId(null)}/>} {devicesEmployee&&<EmployeeDevicesDialog key={devicesEmployee.id} employee={devicesEmployee} onClose={()=>setDevicesEmployee(null)}/>} {faceEmployee&&<FaceEnrollmentDialog employee={faceEmployee} onClose={()=>setFaceEmployee(null)}/>}{leaveEmployee&&<LeaveBalanceDialog employee={leaveEmployee} initial={data.leaveBalances[leaveEmployee.id]} years={data.leaveYears} onClose={()=>setLeaveEmployee(null)}/>}</AdminErrorBoundary>
 </div>;

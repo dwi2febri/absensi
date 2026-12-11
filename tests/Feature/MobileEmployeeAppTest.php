@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\Announcement;
 use App\Models\Document;
 use App\Models\Employee;
 use App\Models\EmployeeDevice;
@@ -135,6 +136,67 @@ class MobileEmployeeAppTest extends TestCase
         $this->withToken($token)->get('/api/v1/documents/'.$document->id.'/download')->assertNotFound();
         $this->withToken($token)->getJson('/api/v1/payslips')->assertOk()->assertJsonCount(0, 'data');
         $this->withToken($token)->get('/api/v1/payslips/'.$id.'/download')->assertNotFound();
+    }
+
+    public function test_admin_deletes_documents_and_announcements_from_employee_lists_and_removes_the_document_file(): void
+    {
+        $disk = Storage::fake('local');
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $employee = Employee::factory()->create();
+        $document = Document::create(['title' => 'Panduan', 'path' => 'documents/guide.pdf', 'original_name' => 'guide.pdf', 'uploaded_by' => $admin->id]);
+        $disk->put($document->path, 'Guide');
+        $announcement = Announcement::create(['title' => 'Rapat', 'body' => 'Jadwal rapat.', 'created_by' => $admin->id]);
+        $token = User::findOrFail($employee->user_id)->createToken('mobile')->plainTextToken;
+
+        $this->withToken($token)->getJson('/api/v1/documents')->assertOk()->assertJsonPath('data.0.id', $document->id);
+        $this->getJson('/api/v1/announcements')->assertOk()->assertJsonPath('data.0.id', $announcement->id);
+
+        auth()->forgetGuards();
+        $this->withHeader('Authorization', '')->actingAs($admin)->from('/admin/documents');
+        $this->delete(route('documents.destroy', $document))->assertRedirect('/admin/documents')->assertSessionHasNoErrors();
+        $this->delete(route('announcements.destroy', $announcement))->assertRedirect('/admin/documents')->assertSessionHasNoErrors();
+        $this->assertModelMissing($document);
+        $this->assertModelMissing($announcement);
+        $disk->assertMissing($document->path);
+        $this->assertDatabaseHas('audit_logs', ['user_id' => $admin->id, 'action' => 'document.delete', 'subject' => (string) $document->id]);
+        $this->assertDatabaseHas('audit_logs', ['user_id' => $admin->id, 'action' => 'announcement.delete', 'subject' => (string) $announcement->id]);
+
+        auth()->forgetGuards();
+        $this->withToken($token)->getJson('/api/v1/documents')->assertOk()->assertJsonCount(0, 'data');
+        $this->get('/api/v1/documents/'.$document->id.'/download')->assertNotFound();
+        $this->getJson('/api/v1/announcements')->assertOk()->assertJsonCount(0, 'data');
+    }
+
+    public function test_scoped_admin_cannot_delete_company_wide_or_out_of_scope_content(): void
+    {
+        $disk = Storage::fake('local');
+        $admin = User::factory()->create(['role' => 'admin_sdm', 'all_offices' => false]);
+        $employee = Employee::factory()->create();
+        $outside = Employee::factory()->create();
+        DB::table('user_offices')->insert(['user_id' => $admin->id, 'office_id' => $employee->office_id]);
+        $this->actingAs($admin)->from('/admin/documents');
+
+        foreach ([null, $outside->office_id, $employee->office_id] as $officeId) {
+            $path = 'documents/guide-'.($officeId ?? 'all').'.pdf';
+            $disk->put($path, 'Guide');
+            $document = Document::create(['title' => 'Panduan', 'path' => $path, 'original_name' => 'guide.pdf', 'office_id' => $officeId, 'uploaded_by' => $admin->id]);
+            $announcement = Announcement::create(['title' => 'Rapat', 'body' => 'Jadwal rapat.', 'office_id' => $officeId, 'created_by' => $admin->id]);
+            $deleteDocument = $this->delete(route('documents.destroy', $document));
+            $deleteAnnouncement = $this->delete(route('announcements.destroy', $announcement));
+            if ($officeId === $employee->office_id) {
+                $deleteDocument->assertRedirect('/admin/documents');
+                $deleteAnnouncement->assertRedirect('/admin/documents');
+                $this->assertModelMissing($document);
+                $this->assertModelMissing($announcement);
+                $disk->assertMissing($path);
+            } else {
+                $deleteDocument->assertForbidden();
+                $deleteAnnouncement->assertForbidden();
+                $this->assertModelExists($document);
+                $this->assertModelExists($announcement);
+                $disk->assertExists($path);
+            }
+        }
     }
 
     public function test_mobile_profile_exposes_office_and_coworkers_only_from_current_office(): void

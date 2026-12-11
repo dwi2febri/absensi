@@ -87,8 +87,10 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::post('/admin/employees/{employee}/face-enrollment/photo/rotate', [AdminController::class, 'rotateEmployeeFace'])->name('employees.face-photo.rotate');
     Route::get('/admin/employees/{employee}/face-enrollment/photo', [AdminController::class, 'faceEnrollmentPhoto'])->name('employees.face-photo');
     Route::post('/admin/documents', [AdminController::class, 'document']);
+    Route::delete('/admin/documents/{document}', [AdminController::class, 'deleteDocument'])->name('documents.destroy');
     Route::get('/admin/documents/{document}/download', [AdminController::class, 'download']);
     Route::post('/admin/announcements', [AdminController::class, 'announcement']);
+    Route::delete('/admin/announcements/{announcement}', [AdminController::class, 'deleteAnnouncement'])->name('announcements.destroy');
     Route::post('/admin/users', [AdminController::class, 'user']);
     Route::put('/admin/users/{user}', [AdminController::class, 'updateUser'])->name('users.update');
     Route::put('/admin/users/{user}/password', [AdminController::class, 'updateUserPassword'])->name('users.password');
