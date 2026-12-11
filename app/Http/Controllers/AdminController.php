@@ -721,11 +721,31 @@ class AdminController extends Controller
     {
         Access::manage($request->user());
         abort_unless(Access::global($request->user()), 403);
-        $data = $request->validate([
-            'positions' => ['present', 'array', 'list'],
-            'positions.*' => ['string', 'distinct', Rule::in(array_column($calendar->flexiblePositionSettings()['options'], 'value'))],
-        ], ['positions.*.in' => 'Pilih jabatan yang tersedia dari SIMPEG.']);
-        $calendar->saveFlexiblePositions($request->user(), $data['positions']);
+        $settings = $calendar->flexiblePositionSettings();
+        $available = Rule::in(array_column($settings['options'], 'value'));
+        if ($request->has('rules')) {
+            $data = $request->validate([
+                'rules' => ['present', 'array', 'list'],
+                'rules.*' => ['array:position,weekdays'],
+                'rules.*.position' => ['required', 'string', 'distinct', $available],
+                'rules.*.weekdays' => ['required', 'array', 'list', 'min:1', 'max:7'],
+                'rules.*.weekdays.*' => ['required', 'integer', 'between:1,7'],
+            ], [
+                'rules.*.position.in' => 'Pilih jabatan yang tersedia dari SIMPEG.',
+                'rules.*.weekdays.required' => 'Pilih minimal satu hari kerja untuk setiap jabatan.',
+            ]);
+            $rules = $data['rules'];
+        } else {
+            $data = $request->validate([
+                'positions' => ['present', 'array', 'list'],
+                'positions.*' => ['string', 'distinct', $available],
+            ], ['positions.*.in' => 'Pilih jabatan yang tersedia dari SIMPEG.']);
+            $current = array_column($settings['rules'], 'weekdays', 'position');
+            $rules = array_map(fn (string $position) => [
+                'position' => $position, 'weekdays' => $current[$position] ?? WorkCalendarService::ALL_WEEKDAYS,
+            ], $data['positions']);
+        }
+        $calendar->saveFlexiblePositions($request->user(), $rules);
 
         return back()->with('success', 'Jabatan dengan akses absen 24 jam berhasil disimpan.');
     }

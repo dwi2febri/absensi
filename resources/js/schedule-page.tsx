@@ -10,7 +10,8 @@ const months = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 
 const decode = (value: any) => typeof value === 'string' ? JSON.parse(value) : value;
 
 type DayTimes = {start_time:string;end_time:string;grace_minutes:number};
-type FlexiblePositionSettings = {selected: string[]; options: {value: string; label: string}[]};
+type FlexiblePositionRule = {position: string; weekdays: number[]};
+type FlexiblePositionSettings = {rules: FlexiblePositionRule[]; options: {value: string; label: string}[]};
 const patternSummary = (shift:any, weekdays:number[]) => shift.daily_times
     ? weekdays.map(day=>`${days[day-1].slice(0,3)} ${shift.daily_times[day]?.start_time?.slice(0,5)??shift.start_time.slice(0,5)} - ${shift.daily_times[day]?.end_time?.slice(0,5)??shift.end_time.slice(0,5)}`).join(' | ')
     : `${weekdays.map(day=>days[day-1].slice(0,3)).join(', ')} | ${shift.start_time.slice(0,5)} - ${shift.end_time.slice(0,5)}`;
@@ -65,20 +66,39 @@ function HolidayCalendar({data,isAdmin,serverDate,filters,open}:any) {
     </section>;
 }
 
-function FlexiblePositions({selected, options}: FlexiblePositionSettings) {
-    const form = useForm({positions: selected});
+function FlexiblePositions({rules, options}: FlexiblePositionSettings) {
+    const form = useForm({rules});
+    const setPositions = (positions: string[]) => form.setData('rules', positions.map(position =>
+        form.data.rules.find(rule => rule.position === position) ?? {position, weekdays: [1, 2, 3, 4, 5, 6, 7]},
+    ));
+    const toggleDay = (position: string, day: number) => form.setData('rules', form.data.rules.map(rule => rule.position === position
+        ? {...rule, weekdays: rule.weekdays.includes(day) ? rule.weekdays.filter(value => value !== day) : [...rule.weekdays, day].sort((a, b) => a - b)}
+        : rule));
+    const missingWeekdays = form.data.rules.some(rule => rule.weekdays.length === 0);
 
     return <section className="panel mb-5">
-        <div className="panel-heading"><div><h2>Absen 24 jam berdasarkan jabatan</h2><p>Clock In dan Clock Out tersedia setiap hari, termasuk hari libur, tanpa hitungan terlambat atau pulang awal.</p></div><Clock3 size={22} aria-hidden="true"/></div>
-        <form className="weekly-settings-body" onSubmit={event => {
+        <div className="panel-heading"><div><h2>Absen 24 jam berdasarkan jabatan</h2><p>Clock In dan Clock Out tersedia 24 jam pada hari yang dipilih, termasuk hari libur yang jatuh pada hari tersebut.</p></div><Clock3 size={22} aria-hidden="true"/></div>
+        <form className="weekly-settings-body flex flex-col gap-4" onSubmit={event => {
             event.preventDefault();
             form.put('/admin/schedules/flexible-positions', {preserveScroll: true});
         }}>
-            <div className="flex flex-wrap items-end gap-3">
-                <label className="min-w-0 flex-[1_1_18rem]">Jabatan
-                    <SelectControl label="Jabatan absen 24 jam" placeholder="Pilih jabatan dari SIMPEG" value={form.data.positions} options={options} multiple disabled={form.processing} onChange={positions => form.setData('positions', positions)}/>
-                </label>
-                <button type="submit" className="primary" disabled={form.processing || !form.isDirty}>{form.processing ? 'Menyimpan…' : 'Simpan jadwal jabatan'}</button>
+            <label>Jabatan
+                <SelectControl label="Jabatan absen 24 jam" placeholder="Pilih jabatan dari SIMPEG" value={form.data.rules.map(rule => rule.position)} options={options} multiple disabled={form.processing} onChange={setPositions}/>
+            </label>
+            {form.data.rules.map(rule => <fieldset key={rule.position} disabled={form.processing}>
+                <legend className="mb-2 text-sm font-semibold">Hari kerja {options.find(option => option.value === rule.position)?.label ?? rule.position}</legend>
+                <div className="weekly-days">{days.map((label, index) => {
+                    const day = index + 1;
+                    const checked = rule.weekdays.includes(day);
+                    return <label className={checked ? 'checked' : ''} key={label}>
+                        <input type="checkbox" checked={checked} aria-label={label} onChange={() => toggleDay(rule.position, day)}/>
+                        {label.slice(0, 3)}
+                    </label>;
+                })}</div>
+            </fieldset>)}
+            <div className="flex flex-wrap items-center justify-end gap-3">
+                {missingWeekdays && <p className="field-error" role="alert">Pilih minimal satu hari kerja untuk setiap jabatan.</p>}
+                <button type="submit" className="primary" disabled={form.processing || !form.isDirty || missingWeekdays}>{form.processing ? 'Menyimpan…' : 'Simpan jadwal jabatan'}</button>
             </div>
             {Object.values(form.errors).length > 0 && <p className="field-error mt-2" role="alert">{Object.values(form.errors)[0]}</p>}
         </form>
@@ -111,7 +131,7 @@ export default function SchedulePage({data,isAdmin,serverDate,filters,open}:any)
         open(spec);
     };
     return <><div className="weekly-page-summary"><span><Clock3 size={17}/>{data.shifts.length} pola jadwal</span><span><Users size={17}/>{data.employeeCount.toLocaleString('id-ID')} pegawai aktif</span></div>
-        {data.flexiblePositions && <FlexiblePositions key={JSON.stringify(data.flexiblePositions.selected)} {...data.flexiblePositions}/>}
+        {data.flexiblePositions && <FlexiblePositions key={JSON.stringify(data.flexiblePositions.rules)} {...data.flexiblePositions}/>}
         <div className="weekly-page-grid"><section className="panel weekly-settings"><div className="panel-heading"><div><h2>Pola kerja mingguan</h2><p>Pilih pola dan tentukan hari kerja pegawai.</p></div>{isAdmin&&<button type="button" className="text-button" onClick={()=>open({title:'Tambah pola kerja',url:'/admin/shifts',initial:{grace_minutes:0},fields:[{name:'name',label:'Nama pola',required:true},{name:'start_time',label:'Jam masuk (WIB)',type:'time',required:true},{name:'end_time',label:'Jam pulang (WIB)',type:'time',required:true},{name:'grace_minutes',label:'Toleransi keterlambatan (menit)',type:'number',min:0,max:120,required:true}]})}><Plus size={16}/>Tambah pola</button>}</div>
             <div className="weekly-settings-body">{active?<div className="weekly-active-note"><span><Check size={16}/></span><div><strong>{snapshot.name} aktif untuk seluruh pegawai</strong><small>{patternSummary(snapshot,decode(active.weekdays))} WIB | sejak {active.effective_from}</small></div></div>:<div className="info-line"><Info size={17}/>Belum ada pola mingguan yang diaktifkan untuk seluruh pegawai.</div>}
             <div className="weekly-pattern-options">{data.shifts.map((shift:any,index:number)=><div key={shift.id} className={`weekly-pattern-row ${selected?.id===shift.id?'is-selected':''}`}><label><span className="weekly-pattern-number">{index+1}.</span><input type="checkbox" checked={selected?.id===shift.id} onChange={()=>setSelectedId(shift.id)} aria-label={`Pilih pola ${shift.name}`}/><div><strong>{shift.name}</strong><small>{patternSummary(shift,shift.weekdays??[1,2,3,4,5])} WIB</small></div>{active?.shift_id===shift.id&&<span className="weekly-active-badge">Aktif</span>}</label>{isAdmin&&data.canActivateAll&&<button type="button" className="employee-action" style={{color:active?.shift_id===shift.id?undefined:'#bd3446'}} disabled={active?.shift_id===shift.id} title={active?.shift_id===shift.id?'Pola aktif tidak dapat dihapus':'Hapus pola'} aria-label={`Hapus pola ${shift.name}`} onClick={()=>open({title:`Hapus pola ${shift.name}?`,description:'Pola akan dihapus dari pilihan. Riwayat jadwal yang telah tercatat tetap tersimpan.',url:`/admin/shifts/${shift.id}`,method:'delete',submitLabel:'Hapus pola',initial:{},fields:[]})}><Trash2 size={17}/></button>}</div>)}</div>

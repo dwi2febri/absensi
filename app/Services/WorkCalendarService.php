@@ -14,6 +14,8 @@ use Illuminate\Validation\ValidationException;
 
 class WorkCalendarService
 {
+    public const ALL_WEEKDAYS = [1, 2, 3, 4, 5, 6, 7];
+
     public function snapshot(array $schedule): array
     {
         $date = $schedule['work_date'];
@@ -56,10 +58,13 @@ class WorkCalendarService
             ->select('work_schedules.id', 'work_date', 'shift_id', 'shifts.name', 'start_time', 'end_time', 'grace_minutes', 'daily_times')->get()->keyBy('work_date');
         $result = [];
         $weeklyDates = iterator_to_array($this->workingDates($from, $to));
-        $flexiblePositions = $includeFlexible ? $this->flexiblePositionsByDate($from, $to) : array_fill_keys(array_keys($weeklyDates), []);
+        $flexiblePositions = $includeFlexible ? $this->flexibleWeekdaysByDate($from, $to) : array_fill_keys(array_keys($weeklyDates), []);
         $position = mb_strtolower(trim($employee->position ?? ''));
         foreach ($flexiblePositions as $date => $positions) {
-            if (in_array($position, $positions, true)) {
+            if (isset($positions[$position])) {
+                if (! in_array(CarbonImmutable::parse($date)->isoWeekday(), $positions[$position], true)) {
+                    continue;
+                }
                 $result[] = [
                     'id' => null, 'shift_id' => null, 'work_date' => $date, 'name' => 'Absen 24 jam',
                     'start_time' => '00:00:00', 'end_time' => '23:59:59', 'grace_minutes' => 0, 'flexible' => true,
@@ -78,19 +83,19 @@ class WorkCalendarService
         return $result;
     }
 
-    /** @return array<string, list<string>> */
-    public function flexiblePositionsByDate(string $from, string $to): array
+    /** @return array<string, array<string, list<int>>> */
+    public function flexibleWeekdaysByDate(string $from, string $to): array
     {
         $positions = DB::table('flexible_attendance_rules')->where('effective_from', '<', $from)
             ->orderByDesc('effective_from')->value('positions');
         $changes = DB::table('flexible_attendance_rules')->whereBetween('effective_from', [$from, $to])
             ->pluck('positions', 'effective_from');
         $byDate = [];
-        $selected = json_decode($positions ?? '[]', true, flags: JSON_THROW_ON_ERROR);
+        $selected = $this->decodeFlexibleWeekdays($positions ?? '[]');
         foreach (CarbonPeriod::create($from, $to) as $day) {
             $date = $day->toDateString();
             if (isset($changes[$date])) {
-                $selected = json_decode($changes[$date], true, flags: JSON_THROW_ON_ERROR);
+                $selected = $this->decodeFlexibleWeekdays($changes[$date]);
             }
             $byDate[$date] = $selected;
         }
@@ -98,10 +103,26 @@ class WorkCalendarService
         return $byDate;
     }
 
+    /** @return array<string, list<int>> */
+    private function decodeFlexibleWeekdays(string $stored): array
+    {
+        $rules = [];
+        foreach (json_decode($stored, true, flags: JSON_THROW_ON_ERROR) as $position => $weekdays) {
+            if (is_string($weekdays)) {
+                $rules[$weekdays] = self::ALL_WEEKDAYS;
+            } else {
+                $rules[$position] = $weekdays;
+            }
+        }
+
+        return $rules;
+    }
+
     public function flexiblePositionSettings(): array
     {
         $today = today('Asia/Jakarta')->toDateString();
-        $selected = $this->flexiblePositionsByDate($today, $today)[$today];
+        $weekdays = $this->flexibleWeekdaysByDate($today, $today)[$today];
+        $selected = array_map('strval', array_keys($weekdays));
         $options = $this->positionLabels();
         foreach ($selected as $position) {
             if (! $options->has($position)) {
@@ -111,6 +132,7 @@ class WorkCalendarService
 
         return [
             'selected' => $selected,
+            'rules' => array_map(fn (string $position) => ['position' => $position, 'weekdays' => $weekdays[$position]], $selected),
             'options' => $options->map(fn (string $label, string $value) => compact('label', 'value'))->values()->all(),
         ];
     }
@@ -170,16 +192,22 @@ class WorkCalendarService
         }, 3);
     }
 
-    /** @param list<string> $positions */
-    public function saveFlexiblePositions(User $actor, array $positions): void
+    /** @param list<array{position: string, weekdays: list<int|string>}> $rules */
+    public function saveFlexiblePositions(User $actor, array $rules): void
     {
         $date = today('Asia/Jakarta')->toDateString();
-        sort($positions);
-        DB::transaction(function () use ($actor, $date, $positions): void {
+        $weekdays = [];
+        foreach ($rules as $rule) {
+            $days = array_unique(array_map('intval', $rule['weekdays']));
+            sort($days);
+            $weekdays[$rule['position']] = $days;
+        }
+        ksort($weekdays);
+        DB::transaction(function () use ($actor, $date, $weekdays): void {
             DB::table('flexible_attendance_rules')->upsert([
-                ['effective_from' => $date, 'positions' => json_encode($positions, JSON_THROW_ON_ERROR), 'created_at' => now(), 'updated_at' => now()],
+                ['effective_from' => $date, 'positions' => json_encode((object) $weekdays, JSON_THROW_ON_ERROR), 'created_at' => now(), 'updated_at' => now()],
             ], ['effective_from'], ['positions', 'updated_at']);
-            Access::audit($actor, 'schedule.flexible_positions', $date, ['positions' => $positions]);
+            Access::audit($actor, 'schedule.flexible_positions', $date, ['positions' => array_keys($weekdays), 'weekdays' => $weekdays]);
         });
     }
 

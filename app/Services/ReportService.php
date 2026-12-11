@@ -249,11 +249,11 @@ class ReportService
         $officeIds = $this->offices($user, $filters);
         $dates = $sessionRows->clone()->select('work_date')->distinct()->pluck('work_date')->merge(array_keys($alphaDates))->unique();
         $dates = $descending ? $dates->sortDesc() : $dates->sort();
-        $flexiblePositions = $this->calendar->flexiblePositionsByDate($filters['from'], $lastClosedDay);
+        $flexibleWeekdays = $this->calendar->flexibleWeekdaysByDate($filters['from'], $lastClosedDay);
         foreach ($dates as $date) {
             $rows = $sessionRows->clone()->where('work_date', $date);
             if (array_key_exists($date, $alphaDates)) {
-                $rows->unionAll($this->alphaRows($date, $alphaDates[$date], $officeIds, $flexiblePositions[$date], $filters['employee_id'] ?? null, $filters['q'] ?? null));
+                $rows->unionAll($this->alphaRows($date, $alphaDates[$date], $officeIds, array_keys($flexibleWeekdays[$date]), $filters['employee_id'] ?? null, $filters['q'] ?? null));
             }
 
             yield DB::query()->fromSub($rows, 'attendance_rows')->orderBy('id', $direction)->orderBy('employee_id');

@@ -114,6 +114,34 @@ class WeeklyScheduleTest extends TestCase
         $this->assertSame('07:45', substr($rows[0]['start_time'], 0, 5));
     }
 
+    public function test_flexible_workdays_are_independent_per_position_and_keep_legacy_rules(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-12-03 09:00', 'Asia/Jakarta'));
+        $this->activate(range(1, 7));
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $guard = Employee::factory()->create(['position' => 'Satpam']);
+        $driver = Employee::factory()->create(['position' => 'Sopir']);
+        $clerk = Employee::factory()->create(['position' => 'Staf']);
+        DB::table('flexible_attendance_rules')->insert(['effective_from' => '2026-12-03', 'positions' => '["satpam"]']);
+        DB::table('holidays')->insert(['date' => '2026-12-06', 'name' => 'Libur internal']);
+        $calendar = app(WorkCalendarService::class);
+
+        $this->actingAs($admin)->get('/admin/schedules')->assertInertia(fn (Assert $page) => $page
+            ->where('data.flexiblePositions.rules', [['position' => 'satpam', 'weekdays' => [1, 2, 3, 4, 5, 6, 7]]]));
+        $this->travelTo(CarbonImmutable::parse('2026-12-04 09:00', 'Asia/Jakarta'));
+        $endpoint = route('schedules.flexible-positions.update');
+        $this->from('/admin/schedules')->put($endpoint, ['rules' => [['position' => 'satpam', 'weekdays' => []]]])
+            ->assertSessionHasErrors('rules.0.weekdays');
+        $this->put($endpoint, ['rules' => [['position' => 'satpam', 'weekdays' => [6, 7]], ['position' => 'sopir', 'weekdays' => [5, 6]]]])
+            ->assertRedirect('/admin/schedules')->assertSessionHasNoErrors();
+
+        $this->assertSame(['2026-12-03', '2026-12-05', '2026-12-06'], array_column($calendar->range($guard, '2026-12-03', '2026-12-06'), 'work_date'));
+        $this->assertSame(['2026-12-04', '2026-12-05'], array_column($calendar->range($driver, '2026-12-04', '2026-12-06'), 'work_date'));
+        $this->assertSame(['2026-12-04', '2026-12-05'], array_column($calendar->range($clerk, '2026-12-04', '2026-12-06'), 'work_date'));
+        $this->travelTo(CarbonImmutable::parse('2026-12-06 21:00', 'Asia/Jakarta'));
+        $this->assertSame('2026-12-06', app(AttendanceService::class)->schedule($guard, 'check-in')['work_date']);
+    }
+
     public function test_activation_endpoint_and_weekday_validation(): void
     {
         $this->travelTo(CarbonImmutable::parse('2026-11-30', 'Asia/Jakarta'));
