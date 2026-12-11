@@ -6,6 +6,7 @@ use App\Models\AttendanceLocation;
 use App\Models\Office;
 use App\Models\User;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 class OfficeCoordinateImportTest extends TestCase
@@ -72,5 +73,49 @@ class OfficeCoordinateImportTest extends TestCase
         $this->assertFalse($location->fresh()->requires_review);
         $this->assertTrue($location->fresh()->active);
         $this->assertSame('Alamat berbeda', $location->fresh()->source_note);
+    }
+
+    public function test_excel_migration_updates_existing_office_point_without_changing_its_identity_or_status(): void
+    {
+        $office = Office::factory()->create(['code' => '000000']);
+        $point = AttendanceLocation::factory()->create(['office_id' => $office->id, 'radius_m' => 300, 'requires_review' => true, 'active' => false]);
+        $assignment = AttendanceLocation::factory()->create(['office_id' => $office->id, 'assignment_only' => true])->refresh();
+        $tawangmangu = AttendanceLocation::factory()->create(['office_id' => Office::factory()->create(['code' => '010007'])->id])->refresh();
+        Office::factory()->create(['code' => '000005']);
+        $migration = require database_path('migrations/2026_12_11_114550_update_office_attendance_coordinates_from_export.php');
+
+        $migration->up();
+
+        $this->assertDatabaseCount('attendance_locations', 3);
+        $this->assertDatabaseHas('attendance_locations', [
+            'id' => $point->id, 'office_id' => $office->id, 'name' => $point->name, 'latitude' => -6.9752363,
+            'longitude' => 110.4158259, 'radius_m' => 99, 'active' => false, 'requires_review' => true,
+        ]);
+        $this->assertEquals($assignment->getAttributes(), $assignment->fresh()->getAttributes());
+        $this->assertEquals($tawangmangu->getAttributes(), $tawangmangu->fresh()->getAttributes());
+        $audit = json_decode(DB::table('audit_logs')->where('action', 'office.coordinates.refresh_from_export')->value('changes'), true);
+        $this->assertSame(1, $audit['updated']);
+        $this->assertContains('000005', $audit['without_existing_location']);
+    }
+
+    public function test_excel_migration_ignores_invalid_duplicate_rows_and_skips_ambiguous_points(): void
+    {
+        $semarang = Office::factory()->create(['code' => '000001']);
+        $name = 'Titik absensi Kantor Wilayah Semarang';
+        $valid = AttendanceLocation::factory()->create([
+            'office_id' => $semarang->id, 'name' => $name, 'latitude' => -6.90039, 'longitude' => 110.6285, 'radius_m' => 250,
+        ]);
+        $invalid = AttendanceLocation::factory()->create(['office_id' => $semarang->id, 'name' => $name, 'latitude' => 85, 'longitude' => 85, 'radius_m' => 99])->refresh();
+        $solo = Office::factory()->create(['code' => '000002']);
+        AttendanceLocation::factory()->count(2)->create(['office_id' => $solo->id, 'name' => 'Titik absensi Kantor Wilayah Solo Raya', 'radius_m' => 250]);
+        $migration = require database_path('migrations/2026_12_11_114550_update_office_attendance_coordinates_from_export.php');
+
+        $migration->up();
+
+        $this->assertSame(100, $valid->fresh()->radius_m);
+        $this->assertEquals($invalid->getAttributes(), $invalid->fresh()->getAttributes());
+        $this->assertSame([250, 250], AttendanceLocation::where('office_id', $solo->id)->orderBy('id')->pluck('radius_m')->all());
+        $audit = json_decode(DB::table('audit_logs')->where('action', 'office.coordinates.refresh_from_export')->value('changes'), true);
+        $this->assertSame(['000002'], $audit['ambiguous_location']);
     }
 }
