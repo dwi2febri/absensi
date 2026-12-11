@@ -127,6 +127,9 @@ class WeeklyScheduleTest extends TestCase
         $this->actingAs($scoped)->delete(route('schedules.custom.stop', $assignment->id))->assertNotFound();
         $this->actingAs($admin)->delete(route('schedules.custom.stop', $assignment->id))->assertRedirect('/admin/schedules');
         $this->assertDatabaseHas('employee_custom_schedules', ['id' => $assignment->id, 'stopped_on' => '2026-12-11']);
+        $this->get('/admin/schedules')->assertInertia(fn (Assert $page) => $page
+            ->where('data.customSchedules.total', 1)->has('data.customSchedules.data', 1)
+            ->where('data.customSchedules.data.0.employee_id', $second->id));
         $this->assertSame('Pickup setoran', $calendar->range($first, '2026-12-06', '2026-12-06')[0]['name']);
         $this->assertSame('Reguler', $calendar->range($first, '2026-12-11', '2026-12-11')[0]['name']);
         $this->assertSame('Pickup setoran', $calendar->range($second, '2026-12-11', '2026-12-11')[0]['name']);

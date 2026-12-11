@@ -12,6 +12,7 @@ function ControlPopover({ anchor, children, className = '', width = 280 }: {
         const popup = ref.current;
         if (!popup || !anchor.current) return;
         popup.showPopover?.();
+        const viewport = window.visualViewport;
         const position = () => {
             if (!anchor.current) return;
             const box = anchor.current.getBoundingClientRect();
@@ -19,27 +20,38 @@ function ControlPopover({ anchor, children, className = '', width = 280 }: {
                 || Number.parseFloat(getComputedStyle(document.documentElement).zoom) || 1;
             const gap = 6 * zoom;
             const edge = 12;
-            const roomBelow = window.innerHeight - box.bottom - edge - gap;
-            const roomAbove = box.top - edge - gap;
-            const above = roomBelow < 280 * zoom && roomAbove > roomBelow;
-            const available = Math.max(80, above ? roomAbove : roomBelow);
-            const physicalWidth = Math.min(window.innerWidth - edge * 2, Math.max(box.width, width * zoom));
+            const left = (viewport?.offsetLeft ?? 0) + edge;
+            const right = left + (viewport?.width ?? window.innerWidth) - edge * 2;
+            const top = (viewport?.offsetTop ?? 0) + edge;
+            const bottom = top + (viewport?.height ?? window.innerHeight) - edge * 2;
+            const physicalWidth = Math.max(1, Math.min(right - left, Math.max(box.width, width * zoom)));
             popup.style.width = `${physicalWidth / zoom}px`;
+            popup.style.left = `${Math.max(left, Math.min(box.left, right - physicalWidth)) / zoom}px`;
+            popup.style.maxHeight = 'none';
+            const preferredHeight = popup.getBoundingClientRect().height;
+            const roomBelow = bottom - box.bottom - gap;
+            const roomAbove = box.top - top - gap;
+            const above = roomBelow < preferredHeight && roomAbove > roomBelow;
+            const available = Math.min(bottom - top, Math.max(Math.min(preferredHeight, 180 * zoom), above ? roomAbove : roomBelow));
             popup.style.maxHeight = `${available / zoom}px`;
-            popup.style.left = `${Math.max(edge, Math.min(box.left, window.innerWidth - physicalWidth - edge)) / zoom}px`;
-            const height = Math.min(popup.scrollHeight * zoom, available);
-            popup.style.top = `${(above ? box.top - gap - height : box.bottom + gap) / zoom}px`;
+            const height = popup.getBoundingClientRect().height;
+            const anchorTop = above ? box.top - gap - height : box.bottom + gap;
+            popup.style.top = `${Math.max(top, Math.min(anchorTop, bottom - height)) / zoom}px`;
         };
         position();
         const resize = new ResizeObserver(position);
         resize.observe(popup);
         window.addEventListener('resize', position);
         window.addEventListener('scroll', position, true);
-        ref.current?.querySelector<HTMLElement>('[data-control-autofocus]')?.focus();
+        viewport?.addEventListener('resize', position);
+        viewport?.addEventListener('scroll', position);
+        popup.querySelector<HTMLElement>('[data-control-autofocus]')?.focus({preventScroll:true});
         return () => {
             resize.disconnect();
             window.removeEventListener('resize', position);
             window.removeEventListener('scroll', position, true);
+            viewport?.removeEventListener('resize', position);
+            viewport?.removeEventListener('scroll', position);
             if (popup.matches(':popover-open')) popup.hidePopover();
         };
     }, [anchor, width]);
@@ -257,7 +269,12 @@ export function TimeControl({value = '', onChange, label, required = false, disa
     useDismiss(root, open, () => setOpen(false));
     useEffect(() => {
         if (!open) return;
-        root.current?.querySelectorAll<HTMLElement>('[data-time-selected=true]').forEach(item=>item.scrollIntoView({block:'center'}));
+        root.current?.querySelectorAll<HTMLElement>('.time-options').forEach(list=>{
+            const selected = list.querySelector<HTMLElement>('[data-time-selected=true]');
+            if (selected) {
+                list.scrollTop = selected.offsetTop - (list.clientHeight - selected.offsetHeight) / 2;
+            }
+        });
     }, [open]);
     const valid = /^\d{1,2}$/.test(hour) && Number(hour)<24 && /^\d{1,2}$/.test(minute) && Number(minute)<60;
     const draft = `${twoDigits(Number(hour))}:${twoDigits(Number(minute))}`;

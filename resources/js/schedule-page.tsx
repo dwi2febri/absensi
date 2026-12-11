@@ -1,5 +1,4 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { router, useForm } from '@inertiajs/react';
 import { CalendarDays, Check, ChevronLeft, ChevronRight, Clock3, Info, Plus, RefreshCw, Users, Trash2, X } from 'lucide-react';
 import { DateControl, NumberControl, SelectControl, TimeControl } from './controls';
@@ -12,7 +11,7 @@ const decode = (value: any) => typeof value === 'string' ? JSON.parse(value) : v
 
 type DayTimes = {start_time:string;end_time:string;grace_minutes:number};
 type Candidate = {id:number; name:string; nip:string; office_id:number; position:string|null; active:boolean};
-type CustomAssignment = {id:number; employee_id:number; shift_id:number; starts_on:string; ends_on:string|null; stopped_on:string|null};
+type CustomAssignment = {id:number; employee_id:number; shift_id:number; starts_on:string; ends_on:string|null};
 type FlexiblePositionRule = {position: string; weekdays: number[]};
 type FlexiblePositionSettings = {rules: FlexiblePositionRule[]; options: {value: string; label: string}[]};
 const patternSummary = (shift:any, weekdays:number[]) => shift.daily_times
@@ -77,8 +76,8 @@ function CustomScheduleDialog({employees,offices,serverDate,onClose}: {employees
     const candidates = inOffice.filter(employee=>!form.data.position||employee.position===form.data.position);
     const errors = Object.values(form.errors);
 
-    return createPortal(<dialog ref={dialog} aria-labelledby={title}
-        className="m-auto max-h-[90dvh] w-[min(1100px,calc(100vw-32px))] max-w-none rounded-xl border border-slate-200 bg-white p-0 text-slate-900 shadow-2xl backdrop:bg-slate-900/45"
+    return <dialog ref={dialog} aria-labelledby={title}
+        className="m-auto max-h-[90dvh] w-[min(1100px,calc(100vw-32px))] max-w-none overflow-hidden rounded-xl border border-slate-200 bg-white p-0 text-slate-900 shadow-2xl backdrop:bg-slate-900/45"
         onCancel={event=>{event.preventDefault();if(!form.processing)onClose();}}>
         <form onSubmit={event=>{
             event.preventDefault();
@@ -113,7 +112,7 @@ function CustomScheduleDialog({employees,offices,serverDate,onClose}: {employees
                 <button type="submit" className="primary" disabled={form.processing||!form.data.employee_ids.length||!form.data.weekdays.length}>{form.processing?'Menyimpan…':'Simpan jadwal khusus'}</button>
             </footer>
         </form>
-    </dialog>,document.body);
+    </dialog>;
 }
 
 function PatternForm({shift, canActivate, employeeCount}:any) {
@@ -252,14 +251,13 @@ export default function SchedulePage({data,isAdmin,serverDate,filters,offices,op
             <DataTable headers={['Pegawai','Jadwal khusus','Mulai','Sampai','Tindakan']} empty={!data.customSchedules.data.length} emptyTitle="Belum ada penugasan berulang">
                 {data.customSchedules.data.map((row: CustomAssignment) => {
                     const employee = data.employees.find((item: Candidate) => item.id === row.employee_id);
-                    const stopped = Boolean(row.stopped_on);
                     const expired = Boolean(row.ends_on && row.ends_on < serverDate);
                     return <tr key={row.id}>
                         <td>{employee?.name}</td><td>{data.shiftNames[row.shift_id]}</td><td>{row.starts_on}</td>
-                        <td>{stopped ? 'Dihentikan ' + row.stopped_on : row.ends_on || 'Tanpa batas tanggal'}</td>
-                        <td>{isAdmin && !stopped && !expired && <button type="button" className="danger-button" onClick={()=>open({
+                        <td>{row.ends_on || 'Tanpa batas tanggal'}</td>
+                        <td>{isAdmin && !expired && <button type="button" className="danger-button" onClick={()=>open({
                             title:'Hentikan penugasan?',
-                            description:'Jadwal khusus untuk '+employee?.name+' dihentikan mulai hari ini. Kehadiran yang sudah tercatat tetap tersimpan.',
+                            description:'Jadwal khusus untuk '+employee?.name+' dihentikan mulai hari ini dan dihapus dari daftar. Kehadiran yang sudah tercatat tetap tersimpan.',
                             url:`/admin/schedules/custom/${row.id}`,method:'delete',submitLabel:'Hentikan penugasan',fields:[],
                         })}>Hentikan</button>}</td>
                     </tr>;
