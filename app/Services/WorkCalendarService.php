@@ -8,6 +8,7 @@ use App\Models\User;
 use App\Models\WorkSchedule;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonPeriod;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -59,11 +60,26 @@ class WorkCalendarService
             ->select('work_schedules.id', 'work_date', 'shift_id', 'shifts.name', 'start_time', 'end_time', 'grace_minutes', 'daily_times')->get()->keyBy('work_date');
         $result = [];
         $weeklyDates = iterator_to_array($this->workingDates($from, $to));
+        $custom = $this->customSchedulesBetween($from, $to)->where('employee_custom_schedules.employee_id', $employee->id)
+            ->orderByDesc('employee_custom_schedules.id')
+            ->get(['shift_id', 'starts_on', 'ends_on', 'stopped_on', 'shifts.name', 'start_time', 'end_time', 'grace_minutes', 'daily_times'])
+            ->map(function (object $rule): array {
+                $rule->daily_times = json_decode($rule->daily_times, true, flags: JSON_THROW_ON_ERROR);
+
+                return (array) $rule;
+            });
         $flexiblePositions = $includeFlexible ? $this->flexibleWeekdaysByDate($from, $to) : array_fill_keys(array_keys($weeklyDates), []);
         $position = mb_strtolower(trim($employee->position ?? ''));
         foreach ($flexiblePositions as $date => $positions) {
-            if (isset($positions[$position])) {
-                if (! in_array(CarbonImmutable::parse($date)->isoWeekday(), $positions[$position], true)) {
+            $weekday = CarbonImmutable::parse($date)->isoWeekday();
+            $override = array_key_exists($date, $weeklyDates) ? $custom->first(fn (array $rule) => $rule['starts_on'] <= $date
+                && ($rule['ends_on'] === null || $rule['ends_on'] >= $date)
+                && ($rule['stopped_on'] === null || $rule['stopped_on'] > $date) && isset($rule['daily_times'][$weekday])) : null;
+            if ($override !== null) {
+                unset($override['starts_on'], $override['ends_on'], $override['stopped_on']);
+                $result[] = $this->forDay([...$override, 'id' => null, 'work_date' => $date], $weekday);
+            } elseif (isset($positions[$position])) {
+                if (! in_array($weekday, $positions[$position], true)) {
                     continue;
                 }
                 $result[] = [
@@ -75,13 +91,28 @@ class WorkCalendarService
             } elseif (isset($manual[$date])) {
                 $schedule = (array) $manual[$date];
                 $schedule['daily_times'] = json_decode($schedule['daily_times'] ?? 'null', true);
-                $result[] = $this->forDay($schedule, CarbonImmutable::parse($date)->isoWeekday());
+                $result[] = $this->forDay($schedule, $weekday);
             } elseif ($weeklyDates[$date] !== null) {
                 $result[] = $weeklyDates[$date];
             }
         }
 
         return $result;
+    }
+
+    public function customSchedulesBetween(string $from, string $to): Builder
+    {
+        return DB::table('employee_custom_schedules')->join('shifts', 'shifts.id', '=', 'employee_custom_schedules.shift_id')
+            ->where('starts_on', '<=', $to)
+            ->where(fn (Builder $query) => $query->whereNull('ends_on')->orWhere('ends_on', '>=', $from))
+            ->where(fn (Builder $query) => $query->whereNull('stopped_on')->orWhere('stopped_on', '>', $from));
+    }
+
+    public function customSchedulesOn(string $date, string $employeeColumn): Builder
+    {
+        return $this->customSchedulesBetween($date, $date)
+            ->whereColumn('employee_custom_schedules.employee_id', $employeeColumn)
+            ->whereJsonContains('shifts.weekdays', CarbonImmutable::parse($date)->isoWeekday());
     }
 
     /** @return array<string, array<string, list<int>>> */
@@ -157,12 +188,10 @@ class WorkCalendarService
             ->mapWithKeys(fn (string $title) => [mb_strtolower(trim($title)) => trim($title)])->except(['']);
     }
 
-    public function assignSpecialSchedule(User $actor, array $data, ?array $customTimes = null): void
+    public function assignSpecialSchedule(User $actor, array $data): void
     {
-        DB::transaction(function () use ($actor, $data, $customTimes): void {
-            $shift = $customTimes === null
-                ? Shift::where('assignment_only', false)->whereKey($data['shift_id'])->lockForUpdate()->firstOrFail()
-                : null;
+        DB::transaction(function () use ($actor, $data): void {
+            $shift = Shift::where('assignment_only', false)->whereKey($data['shift_id'])->lockForUpdate()->firstOrFail();
             $employees = Access::scope(Employee::query(), $actor);
             if ($data['assignment_target'] === 'positions') {
                 $selected = $employees->where('active', true)->whereNotNull('position')->get(['id', 'position'])->toBase()
@@ -173,35 +202,69 @@ class WorkCalendarService
                 }
                 $employeeIds = $selected->collapse()->pluck('id')->sort()->values();
             } else {
-                $employeeIds = $employees->whereKey($data['employee_ids'])
-                    ->when($customTimes !== null, fn ($query) => $query->where('active', true))
-                    ->orderBy('id')->pluck('id');
+                $employeeIds = $employees->whereKey($data['employee_ids'])->orderBy('id')->pluck('id');
                 abort_unless($employeeIds->count() === count($data['employee_ids']), 403, 'Kantor di luar cakupan akses.');
             }
 
             $holidays = DB::table('holidays')->whereBetween('date', [$data['from'], $data['to']])->pluck('date')->flip();
             $batches = $employeeIds->chunk(200);
-            $savedDates = 0;
             foreach (CarbonPeriod::create($data['from'], $data['to']) as $day) {
                 $date = $day->toDateString();
-                if ($holidays->has($date) || ($customTimes === null ? $data['weekdays_only'] && $day->isWeekend() : ! isset($customTimes[$day->isoWeekday()]))) {
+                if ($holidays->has($date) || ($data['weekdays_only'] && $day->isWeekend())) {
                     continue;
                 }
-                $shift ??= Shift::create([
-                    ...reset($customTimes), 'name' => $data['name'], 'weekdays' => array_keys($customTimes),
-                    'daily_times' => $customTimes, 'assignment_only' => true,
-                ]);
                 foreach ($batches as $batch) {
                     WorkSchedule::upsert($batch->map(fn (int $id) => [
                         'employee_id' => $id, 'work_date' => $date, 'shift_id' => $shift->id,
                     ])->values()->all(), ['employee_id', 'work_date'], ['shift_id']);
                 }
-                $savedDates++;
-            }
-            if ($customTimes !== null && $savedDates === 0) {
-                throw ValidationException::withMessages(['from' => 'Tidak ada hari kerja terpilih dalam rentang ini setelah hari libur dilewati.']);
             }
             Access::audit($actor, 'schedule.assign', 'bulk', [...$data, 'shift_id' => $shift->id, 'employee_ids' => $employeeIds->all()]);
+        }, 3);
+    }
+
+    public function assignCustomSchedule(User $actor, array $data, array $times): void
+    {
+        DB::transaction(function () use ($actor, $data, $times): void {
+            $employees = Access::scope(Employee::query(), $actor)->whereKey($data['employee_ids'])
+                ->where('active', true)->orderBy('id')->lockForUpdate()->get(['id']);
+            abort_unless($employees->count() === count($data['employee_ids']), 403, 'Pegawai tidak aktif atau di luar cakupan kantor.');
+            $from = $data['from'];
+            $to = $data['to'] ?? null;
+            $overlaps = $this->customSchedulesBetween($from, $to ?? '9999-12-31')
+                ->whereIn('employee_custom_schedules.employee_id', $employees->modelKeys())
+                ->where(fn (Builder $query) => $query->whereNull('stopped_on')->orWhereColumn('stopped_on', '>', 'starts_on'));
+            if ($overlaps->exists()) {
+                throw ValidationException::withMessages(['employee_ids' => 'Ada pegawai dengan penugasan khusus yang bertumpang tindih. Hentikan penugasan sebelumnya atau pilih rentang lain.']);
+            }
+            $shift = Shift::create([
+                ...reset($times), 'name' => $data['name'], 'weekdays' => array_keys($times),
+                'daily_times' => $times, 'assignment_only' => true,
+            ]);
+            $now = now();
+            foreach ($employees->chunk(100) as $batch) {
+                DB::table('employee_custom_schedules')->insert($batch->map(fn (Employee $employee) => [
+                    'employee_id' => $employee->id, 'shift_id' => $shift->id, 'starts_on' => $from, 'ends_on' => $to,
+                    'created_at' => $now, 'updated_at' => $now,
+                ])->values()->all());
+            }
+            Access::audit($actor, 'schedule.custom.assign', (string) $shift->id, $data);
+        }, 3);
+    }
+
+    public function stopCustomSchedule(User $actor, int $id): void
+    {
+        DB::transaction(function () use ($actor, $id): void {
+            $rule = DB::table('employee_custom_schedules')->find($id);
+            abort_unless($rule, 404);
+            Access::scope(Employee::query(), $actor)->lockForUpdate()->findOrFail($rule->employee_id);
+            $today = today('Asia/Jakarta')->toDateString();
+            $stopped = DB::table('employee_custom_schedules')->where('id', $id)->whereNull('stopped_on')
+                ->where(fn (Builder $query) => $query->whereNull('ends_on')->orWhere('ends_on', '>=', $today))
+                ->update(['stopped_on' => $today, 'updated_at' => now()]);
+            if ($stopped) {
+                Access::audit($actor, 'schedule.custom.stop', (string) $id, ['employee_id' => $rule->employee_id, 'stopped_on' => $today]);
+            }
         }, 3);
     }
 

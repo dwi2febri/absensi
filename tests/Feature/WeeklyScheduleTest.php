@@ -7,6 +7,7 @@ use App\Models\Shift;
 use App\Models\User;
 use App\Models\WorkSchedule;
 use App\Services\AttendanceService;
+use App\Services\ReportService;
 use App\Services\RequestService;
 use App\Services\WorkCalendarService;
 use Carbon\CarbonImmutable;
@@ -88,7 +89,8 @@ class WeeklyScheduleTest extends TestCase
             ->assertSessionHasErrors('days.0.end_time');
         $this->assertDatabaseCount('work_schedules', 0);
         $this->post($endpoint, $payload)->assertRedirect('/admin/schedules')->assertSessionHasNoErrors();
-        $this->assertDatabaseCount('work_schedules', 4);
+        $this->assertDatabaseCount('employee_custom_schedules', 2);
+        $this->assertDatabaseCount('work_schedules', 0);
 
         $calendar = app(WorkCalendarService::class);
         foreach ([$first, $second] as $employee) {
@@ -101,6 +103,35 @@ class WeeklyScheduleTest extends TestCase
         $this->assertSame('Reguler', $calendar->range($outside, '2026-12-04', '2026-12-04')[0]['name']);
         $this->get('/admin/schedules')->assertInertia(fn (Assert $page) => $page
             ->has('data.shifts', 1)->where('data.shifts.0.id', $regular->id)->has('data.employees', 2));
+    }
+
+    public function test_open_ended_schedule_stops_for_one_employee_without_erasing_past_occurrences(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-12-04 09:00', 'Asia/Jakarta'));
+        $this->activate();
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $first = Employee::factory()->create();
+        $second = Employee::factory()->create(['office_id' => $first->office_id]);
+        $payload = ['name' => 'Pickup setoran', 'employee_ids' => [$first->id, $second->id], 'from' => '2026-12-04',
+            'days' => [['weekday' => 5, 'start_time' => '06:30', 'end_time' => '15:00', 'grace_minutes' => 0],
+                ['weekday' => 7, 'start_time' => '08:00', 'end_time' => '12:00', 'grace_minutes' => 0]]];
+        $this->actingAs($admin)->from('/admin/schedules')->post(route('schedules.custom.store'), $payload)->assertSessionHasNoErrors();
+        $this->post(route('schedules.custom.store'), $payload)->assertSessionHasErrors('employee_ids');
+        $assignment = DB::table('employee_custom_schedules')->where('employee_id', $first->id)->first();
+        $this->assertNull($assignment->ends_on);
+        $calendar = app(WorkCalendarService::class);
+        $this->assertSame('Pickup setoran', $calendar->range($first, '2028-01-07', '2028-01-07')[0]['name']);
+
+        $this->travelTo(CarbonImmutable::parse('2026-12-11 09:00', 'Asia/Jakarta'));
+        $scoped = User::factory()->create(['role' => 'admin_sdm', 'all_offices' => false]);
+        $this->actingAs($scoped)->delete(route('schedules.custom.stop', $assignment->id))->assertNotFound();
+        $this->actingAs($admin)->delete(route('schedules.custom.stop', $assignment->id))->assertRedirect('/admin/schedules');
+        $this->assertDatabaseHas('employee_custom_schedules', ['id' => $assignment->id, 'stopped_on' => '2026-12-11']);
+        $this->assertSame('Pickup setoran', $calendar->range($first, '2026-12-06', '2026-12-06')[0]['name']);
+        $this->assertSame('Reguler', $calendar->range($first, '2026-12-11', '2026-12-11')[0]['name']);
+        $this->assertSame('Pickup setoran', $calendar->range($second, '2026-12-11', '2026-12-11')[0]['name']);
+        $rows = app(ReportService::class)->attendanceRows($admin, ['from' => '2026-12-06', 'to' => '2026-12-06', 'status' => 'alpha']);
+        $this->assertEqualsCanonicalizing([$first->id, $second->id], $rows->pluck('employee_id')->all());
     }
 
     public function test_special_schedule_by_position_assigns_active_employees_in_scope_and_skips_holidays_and_weekends(): void

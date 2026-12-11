@@ -91,7 +91,7 @@ class AdminController extends Controller
             'attendance' => ['rows' => ($filters['view'] ?? null) === 'recap' ? $reports->paginateAttendanceRecap($user, $filters) : $reports->paginateAttendance($user, $filters), 'exports' => DB::table('report_exports')->where('user_id', $user->id)->where('expires_at', '>', now())->orderByDesc('id')->limit(10)->get()->map(fn ($export) => [...(array) $export, 'download_url' => $export->status === 'ready' ? URL::temporarySignedRoute('reports.download', Carbon::parse($export->expires_at), ['id' => $export->id]) : null])],
             'leave-types' => ['rows' => DB::table('leave_types')->orderByDesc('active')->orderBy('name')->paginate(20)],
             'requests', 'claims', 'overtime' => $this->requestData($r, $ids, $page, $filters),
-            'schedules' => ['shifts' => Shift::where('assignment_only', false)->orderBy('id')->get(), 'shiftNames' => Shift::withTrashed()->pluck('name', 'id'), 'rows' => WorkSchedule::whereIn('employee_id', Employee::whereIn('office_id', $ids)->select('id'))->orderByDesc('work_date')->paginate(20)->withQueryString(), 'employees' => Employee::whereIn('office_id', $ids)->orderBy('name')->get(['id', 'name', 'nip', 'office_id', 'position', 'active']), 'holidays' => DB::table('holidays')->whereYear('date', $filters['calendar_year'] ?? today('Asia/Jakarta')->year)->orderBy('date')->get(), 'calendarYear' => (int) ($filters['calendar_year'] ?? today('Asia/Jakarta')->year), 'holidaySync' => DB::table('holiday_syncs')->where('year', $filters['calendar_year'] ?? today('Asia/Jakarta')->year)->first(), 'activePattern' => DB::table('weekly_schedule_activations')->where('effective_from', '<=', today('Asia/Jakarta')->toDateString())->orderByDesc('effective_from')->first(), 'canActivateAll' => Access::global($user), 'employeeCount' => Employee::where('active', true)->whereIn('office_id', $ids)->count(), 'flexiblePositions' => Access::admin($user) && Access::global($user) ? app(WorkCalendarService::class)->flexiblePositionSettings() : null, 'assignmentPositions' => Access::admin($user) ? app(WorkCalendarService::class)->assignmentPositionOptions($user) : []],
+            'schedules' => ['customSchedules' => DB::table('employee_custom_schedules')->whereIn('employee_id', Employee::whereIn('office_id', $ids)->select('id'))->orderByDesc('id')->paginate(15, ['*'], 'custom_page')->withQueryString(), 'shifts' => Shift::where('assignment_only', false)->orderBy('id')->get(), 'shiftNames' => Shift::withTrashed()->pluck('name', 'id'), 'rows' => WorkSchedule::whereIn('employee_id', Employee::whereIn('office_id', $ids)->select('id'))->orderByDesc('work_date')->paginate(20)->withQueryString(), 'employees' => Employee::whereIn('office_id', $ids)->orderBy('name')->get(['id', 'name', 'nip', 'office_id', 'position', 'active']), 'holidays' => DB::table('holidays')->whereYear('date', $filters['calendar_year'] ?? today('Asia/Jakarta')->year)->orderBy('date')->get(), 'calendarYear' => (int) ($filters['calendar_year'] ?? today('Asia/Jakarta')->year), 'holidaySync' => DB::table('holiday_syncs')->where('year', $filters['calendar_year'] ?? today('Asia/Jakarta')->year)->first(), 'activePattern' => DB::table('weekly_schedule_activations')->where('effective_from', '<=', today('Asia/Jakarta')->toDateString())->orderByDesc('effective_from')->first(), 'canActivateAll' => Access::global($user), 'employeeCount' => Employee::where('active', true)->whereIn('office_id', $ids)->count(), 'flexiblePositions' => Access::admin($user) && Access::global($user) ? app(WorkCalendarService::class)->flexiblePositionSettings() : null, 'assignmentPositions' => Access::admin($user) ? app(WorkCalendarService::class)->assignmentPositionOptions($user) : []],
             'documents' => ['rows' => Document::where(fn ($q) => $q->where(fn ($q) => $q->whereNull('employee_id')->where(fn ($q) => $q->whereNull('office_id')->orWhereIn('office_id', $ids)))->orWhereIn('employee_id', Employee::whereIn('office_id', $ids)->select('id')))->orderByDesc('id')->paginate(15), 'employees' => Employee::whereIn('office_id', $ids)->where('active', true)->orderBy('name')->get(['id', 'name']), 'announcements' => Announcement::where(fn ($q) => $q->whereNull('office_id')->orWhereIn('office_id', $ids))->orderByDesc('id')->get(), 'canDeleteCompanyContent' => Access::admin($user) && Access::global($user)],
             'users' => ['rows' => User::whereIn('role', ['super_admin', 'admin_sdm', 'admin'])->when(! Access::global($user), fn ($q) => $q->where(fn ($q) => $q->whereIn('id', DB::table('audit_logs')->where('user_id', $user->id)->where('action', 'user.create')->select('subject'))->orWhere('id', $user->id)))->when(! empty($filters['q']), fn ($q) => $q->where(fn ($q) => $q->where('name', 'like', '%'.$filters['q'].'%')->orWhere('username', 'like', '%'.$filters['q'].'%')->orWhere('email', 'like', '%'.$filters['q'].'%')))->orderBy('name')->paginate(20)->withQueryString()],
             'audit-logs' => ['rows' => DB::table('audit_logs')->leftJoin('users', 'users.id', '=', 'audit_logs.user_id')->when(! Access::global($user), fn ($q) => $q->where('audit_logs.user_id', $user->id))->when(! empty($filters['q']), fn ($q) => $q->where(fn ($q) => $q->where('users.name', 'like', '%'.$filters['q'].'%')->orWhere('audit_logs.subject', 'like', '%'.$filters['q'].'%')))->when(! empty($filters['audit_action']), fn ($q) => $q->where('audit_logs.action', $filters['audit_action']))->whereBetween('audit_logs.created_at', [Carbon::parse($filters['from'], 'Asia/Jakarta')->startOfDay()->setTimezone(config('app.timezone')), Carbon::parse($filters['to'], 'Asia/Jakarta')->endOfDay()->setTimezone(config('app.timezone'))])->orderByDesc('audit_logs.id')->select('audit_logs.id', 'audit_logs.action', 'audit_logs.subject', 'audit_logs.created_at', 'users.name as user_name')->paginate(25)->withQueryString(), 'actions' => AuditLog::when(! Access::global($user), fn ($q) => $q->where('user_id', $user->id))->distinct()->orderBy('action')->pluck('action')],
@@ -794,7 +794,7 @@ class AdminController extends Controller
             'employee_ids' => ['required', 'array', 'list', 'min:1'],
             'employee_ids.*' => ['required', 'integer', 'distinct', 'exists:employees,id'],
             'from' => ['required', 'date_format:Y-m-d'],
-            'to' => ['required', 'date_format:Y-m-d', 'after_or_equal:from', 'before_or_equal:'.now()->addYear()->toDateString()],
+            'to' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:from', 'before_or_equal:'.now()->addYear()->toDateString()],
             'days' => ['required', 'array', 'list', 'min:1', 'max:7'],
             'days.*' => ['required', 'array:weekday,start_time,end_time,grace_minutes'],
             'days.*.weekday' => ['required', 'integer', 'between:1,7', 'distinct'],
@@ -809,9 +809,32 @@ class AdminController extends Controller
             ];
         }
         ksort($customTimes);
-        $calendar->assignSpecialSchedule($request->user(), ['assignment_target' => 'employees', ...$data], $customTimes);
+        $calendar->assignCustomSchedule($request->user(), $data, $customTimes);
 
         return back()->with('success', 'Jadwal khusus pegawai disimpan.');
+    }
+
+    public function stopCustomSchedule(Request $request, int $assignment, WorkCalendarService $calendar): RedirectResponse
+    {
+        Access::manage($request->user());
+        $calendar->stopCustomSchedule($request->user(), $assignment);
+
+        return back()->with('success', 'Penugasan jadwal khusus dihentikan.');
+    }
+
+    public function deleteDailySchedule(Request $request, WorkSchedule $schedule): RedirectResponse
+    {
+        $actor = $request->user();
+        Access::manage($actor);
+        DB::transaction(function () use ($actor, $schedule): void {
+            Access::scope(Employee::query(), $actor)->lockForUpdate()->findOrFail($schedule->employee_id);
+            $locked = WorkSchedule::query()->lockForUpdate()->findOrFail($schedule->id);
+            abort_if($locked->work_date < today('Asia/Jakarta')->toDateString(), 422, 'Riwayat jadwal yang sudah berlalu tidak dapat dihapus.');
+            $locked->delete();
+            Access::audit($actor, 'schedule.daily.delete', (string) $locked->id, $locked->only(['employee_id', 'work_date', 'shift_id']));
+        });
+
+        return back()->with('success', 'Penugasan pada tanggal ini dihapus.');
     }
 
     public function holiday(Request $r): RedirectResponse

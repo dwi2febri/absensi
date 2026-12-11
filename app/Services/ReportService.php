@@ -208,8 +208,9 @@ class ReportService
             ->where('employee_requests.status', 'approved')
             ->where('start_date', '<=', $date)->where('end_date', '>=', $date)
             ->when($filters['employee_id'] ?? null, fn ($query, $id) => $query->where('employee_requests.employee_id', $id))
-            ->when($weekly === null, fn ($query) => $query->whereExists(DB::table('work_schedules')
-                ->whereColumn('employee_id', 'employee_requests.employee_id')->where('work_date', $date)));
+            ->when($weekly === null, fn ($query) => $query->where(fn ($scheduled) => $scheduled
+                ->whereExists(DB::table('work_schedules')->whereColumn('employee_id', 'employee_requests.employee_id')->where('work_date', $date))
+                ->orWhereExists($this->calendar->customSchedulesOn($date, 'employee_requests.employee_id'))));
     }
 
     public function attendanceExceeds(User $user, array $filters, int $limit): bool
@@ -240,9 +241,10 @@ class ReportService
         }
 
         $manualDates = DB::table('work_schedules')->whereBetween('work_date', [$filters['from'], $lastClosedDay])->distinct()->pluck('work_date')->flip();
+        $hasCustom = $this->calendar->customSchedulesBetween($filters['from'], $lastClosedDay)->exists();
         $alphaDates = [];
         foreach ($this->calendar->workingDates($filters['from'], $lastClosedDay) as $date => $weekly) {
-            if ($weekly !== null || $manualDates->has($date)) {
+            if ($weekly !== null || $manualDates->has($date) || $hasCustom) {
                 $alphaDates[$date] = $weekly !== null;
             }
         }
@@ -270,10 +272,12 @@ class ReportService
             ->where('active', true)->where(fn ($query) => $query->whereNull('created_at')->orWhere('created_at', '<', $dayEnd))
             ->when($employeeId, fn ($query) => $query->whereKey($employeeId))
             ->when(trim($search ?? ''), fn ($query, $name) => $query->where('employees.name', 'like', '%'.$name.'%'))
-            ->when($flexiblePositions, fn ($query) => $query->whereNotIn(DB::raw("LOWER(TRIM(COALESCE(employees.position, '')))"), $flexiblePositions))
-            ->when(! $weekly, fn ($query) => $query->whereExists(
-                DB::table('work_schedules')->whereColumn('employee_id', 'employees.id')->where('work_date', $date)
-            ))
+            ->when($flexiblePositions, fn ($query) => $query->where(fn ($scheduled) => $scheduled
+                ->whereNotIn(DB::raw("LOWER(TRIM(COALESCE(employees.position, '')))"), $flexiblePositions)
+                ->orWhereExists($this->calendar->customSchedulesOn($date, 'employees.id'))))
+            ->when(! $weekly, fn ($query) => $query->where(fn ($scheduled) => $scheduled
+                ->whereExists(DB::table('work_schedules')->whereColumn('employee_id', 'employees.id')->where('work_date', $date))
+                ->orWhereExists($this->calendar->customSchedulesOn($date, 'employees.id'))))
             ->whereNotExists(AttendanceSession::whereColumn('employee_id', 'employees.id')->where('work_date', $date)->toBase())
             ->whereNotExists(EmployeeRequest::whereColumn('employee_id', 'employees.id')->whereIn('type', ['cuti', 'sakit', 'izin'])
                 ->where('status', 'approved')->where('start_date', '<=', $date)->where('end_date', '>=', $date)->toBase());

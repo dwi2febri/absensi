@@ -1,7 +1,8 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { router, useForm } from '@inertiajs/react';
-import { CalendarDays, Check, ChevronLeft, ChevronRight, Clock3, Info, Plus, RefreshCw, Users, Trash2 } from 'lucide-react';
-import { NumberControl, SelectControl, TimeControl } from './controls';
+import { CalendarDays, Check, ChevronLeft, ChevronRight, Clock3, Info, Plus, RefreshCw, Users, Trash2, X } from 'lucide-react';
+import { DateControl, NumberControl, SelectControl, TimeControl } from './controls';
 import { DataTable, Pagination, dateTime, type FormSpec } from './components';
 import '../css/schedules.css';
 
@@ -10,11 +11,110 @@ const months = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 
 const decode = (value: any) => typeof value === 'string' ? JSON.parse(value) : value;
 
 type DayTimes = {start_time:string;end_time:string;grace_minutes:number};
+type Candidate = {id:number; name:string; nip:string; office_id:number; position:string|null; active:boolean};
+type CustomAssignment = {id:number; employee_id:number; shift_id:number; starts_on:string; ends_on:string|null; stopped_on:string|null};
 type FlexiblePositionRule = {position: string; weekdays: number[]};
 type FlexiblePositionSettings = {rules: FlexiblePositionRule[]; options: {value: string; label: string}[]};
 const patternSummary = (shift:any, weekdays:number[]) => shift.daily_times
     ? weekdays.map(day=>`${days[day-1].slice(0,3)} ${shift.daily_times[day]?.start_time?.slice(0,5)??shift.start_time.slice(0,5)} - ${shift.daily_times[day]?.end_time?.slice(0,5)??shift.end_time.slice(0,5)}`).join(' | ')
     : `${weekdays.map(day=>days[day-1].slice(0,3)).join(', ')} | ${shift.start_time.slice(0,5)} - ${shift.end_time.slice(0,5)}`;
+
+function Workdays({selected, onChange}: {selected:number[]; onChange:(days:number[])=>void}) {
+    return <>
+        <div className="weekly-days-heading"><span>Hari kerja</span><div>
+            <button type="button" onClick={()=>onChange([1,2,3,4,5])}>Senin–Jumat</button>
+            <button type="button" onClick={()=>onChange([1,2,3,4,5,6])}>Senin–Sabtu</button>
+        </div></div>
+        <div className="weekly-days" role="group" aria-label="Pilih hari kerja">{days.map((day,index)=>{
+            const number = index+1;
+            const checked = selected.includes(number);
+            return <label key={day} className={checked?'checked':''}>
+                <input type="checkbox" checked={checked} aria-label={day} onChange={event=>onChange(event.target.checked
+                    ? [...selected,number].sort((a,b)=>a-b) : selected.filter(item=>item!==number))}/><span>{day.slice(0,3)}</span>
+            </label>;
+        })}</div>
+    </>;
+}
+
+function DailyTimes({selected, times, onChange}: {selected:number[]; times:Record<string,DayTimes>; onChange:(day:number,field:keyof DayTimes,value:string|number)=>void}) {
+    return <div className="daily-schedule-table">{days.map((day,index)=>{
+        const number = index+1;
+        const enabled = selected.includes(number);
+        const time = times[number];
+        return <div className={`daily-schedule-row ${enabled?'':'is-off'}`} key={day}>
+            <strong>{day}</strong>{enabled?<>
+                <label>Jam masuk<TimeControl label={`Jam masuk ${day}`} required value={time.start_time} onChange={value=>onChange(number,'start_time',value)}/></label>
+                <label>Jam pulang<TimeControl label={`Jam pulang ${day}`} required value={time.end_time} onChange={value=>onChange(number,'end_time',value)}/></label>
+                {time.end_time && time.end_time<time.start_time&&<small className="muted">Pulang hari berikutnya</small>}
+                <label>Toleransi (menit)<NumberControl label={`Toleransi ${day}`} min={0} max={120} required value={time.grace_minutes} onChange={value=>onChange(number,'grace_minutes',Number(value))}/></label>
+            </>:<span className="muted">Tidak dijadwalkan</span>}
+        </div>;
+    })}</div>;
+}
+
+function CustomScheduleDialog({employees,offices,serverDate,onClose}: {employees:Candidate[];offices:{id:number;name:string}[];serverDate:string;onClose:()=>void}) {
+    const dialog = useRef<HTMLDialogElement>(null);
+    const title = useId();
+    const form = useForm({office:'', position:'', employee_ids:[] as string[], name:'', from:serverDate, to:'', weekdays:[] as number[],
+        times:Object.fromEntries(days.map((_,index)=>[index+1,{start_time:'',end_time:'',grace_minutes:0}])) as Record<string,DayTimes>});
+    useEffect(()=>{
+        const element = dialog.current;
+        const previouslyFocused = document.activeElement as HTMLElement|null;
+        const previousOverflow = document.body.style.overflow;
+        element?.showModal();
+        document.body.style.overflow = 'hidden';
+        return ()=>{
+            element?.close();
+            document.body.style.overflow = previousOverflow;
+            if (previouslyFocused?.isConnected) previouslyFocused.focus({preventScroll:true});
+        };
+    },[]);
+
+    const active = employees.filter(employee=>employee.active);
+    const officeIds = new Set(active.map(employee=>employee.office_id));
+    const inOffice = active.filter(employee=>!form.data.office||String(employee.office_id)===form.data.office);
+    const positions = [...new Set(inOffice.flatMap(employee=>employee.position?[employee.position]:[]))].sort((a,b)=>a.localeCompare(b,'id'));
+    const candidates = inOffice.filter(employee=>!form.data.position||employee.position===form.data.position);
+    const errors = Object.values(form.errors);
+
+    return createPortal(<dialog ref={dialog} aria-labelledby={title}
+        className="m-auto max-h-[90dvh] w-[min(1100px,calc(100vw-32px))] max-w-none rounded-xl border border-slate-200 bg-white p-0 text-slate-900 shadow-2xl backdrop:bg-slate-900/45"
+        onCancel={event=>{event.preventDefault();if(!form.processing)onClose();}}>
+        <form onSubmit={event=>{
+            event.preventDefault();
+            form.transform(values=>({name:values.name,employee_ids:values.employee_ids,from:values.from,to:values.to||null,
+                days:values.weekdays.map(weekday=>({weekday,...values.times[weekday]}))}));
+            form.post('/admin/schedules/custom',{preserveScroll:true,onSuccess:onClose});
+        }} className="flex max-h-[90dvh] flex-col">
+            <header className="flex justify-between gap-4 border-b border-slate-200 p-5">
+                <div><h2 id={title}>Jadwal khusus pegawai</h2><p className="muted text-sm">Tentukan pegawai, hari, dan jam kerja. Hari libur perusahaan dilewati.</p></div>
+                <button type="button" className="icon-button" aria-label="Tutup" disabled={form.processing} onClick={onClose}><X size={20}/></button>
+            </header>
+            <div className="weekly-pattern-form min-h-0 overflow-y-auto overscroll-contain p-5">
+                {errors.length>0&&<div role="alert" className="error">{errors.map((error,index)=><div key={index}>{error}</div>)}</div>}
+                <div className="grid min-w-0 gap-3 md:grid-cols-3">
+                    <label>Kantor<SelectControl label="Kantor" value={form.data.office} options={[{value:'',label:'Semua kantor'},...offices.filter(office=>officeIds.has(office.id)).map(office=>({value:office.id,label:office.name}))]} onChange={office=>form.setData(current=>({...current,office,position:'',employee_ids:[]}))}/></label>
+                    <label>Jabatan<SelectControl label="Jabatan" value={form.data.position} options={[{value:'',label:'Semua jabatan'},...positions.map(position=>({value:position,label:position}))]} onChange={position=>form.setData(current=>({...current,position,employee_ids:[]}))}/></label>
+                    <label>Pegawai<SelectControl label="Pegawai" multiple required value={form.data.employee_ids} options={candidates.map(employee=>({value:employee.id,label:`${employee.name} · ${employee.nip}`}))} onChange={ids=>form.setData('employee_ids',ids)}/></label>
+                </div>
+                <div className="grid min-w-0 gap-3 md:grid-cols-3">
+                    <label>Nama jadwal khusus<input required maxLength={100} value={form.data.name} onChange={event=>form.setData('name',event.target.value)}/></label>
+                    <label>Dari tanggal<DateControl label="Dari tanggal" required value={form.data.from} onChange={value=>form.setData(current=>({...current,from:value,to:current.to&&current.to<value?'':current.to}))}/></label>
+                    <label>Sampai tanggal<DateControl label="Sampai tanggal" min={form.data.from} value={form.data.to} onChange={value=>form.setData('to',value)}/>
+                        <small className="cell-sub">{form.data.to?<button className="text-button" type="button" onClick={()=>form.setData('to','')}>Kosongkan tanggal akhir</button>:'Kosong berarti berlaku sampai penugasan dihentikan.'}</small>
+                    </label>
+                </div>
+                <Workdays selected={form.data.weekdays} onChange={selected=>form.setData('weekdays',selected)}/>
+                <div className="weekly-days-heading"><span>Jam kerja per hari (WIB)</span></div>
+                <DailyTimes selected={form.data.weekdays} times={form.data.times} onChange={(day,field,value)=>form.setData(current=>({...current,times:{...current.times,[day]:{...current.times[day],[field]:value}}}))}/>
+            </div>
+            <footer className="flex shrink-0 justify-end gap-3 border-t border-slate-200 p-4">
+                <button type="button" className="secondary" disabled={form.processing} onClick={onClose}>Batal</button>
+                <button type="submit" className="primary" disabled={form.processing||!form.data.employee_ids.length||!form.data.weekdays.length}>{form.processing?'Menyimpan…':'Simpan jadwal khusus'}</button>
+            </footer>
+        </form>
+    </dialog>,document.body);
+}
 
 function PatternForm({shift, canActivate, employeeCount}:any) {
     const form = useForm({name:shift.name, start_time:shift.start_time.slice(0,5), end_time:shift.end_time.slice(0,5), grace_minutes:shift.grace_minutes, weekdays:shift.weekdays ?? [1,2,3,4,5], daily_times:Object.fromEntries(days.map((_,index)=>[index+1,{start_time:shift.daily_times?.[index+1]?.start_time?.slice(0,5)??shift.start_time.slice(0,5),end_time:shift.daily_times?.[index+1]?.end_time?.slice(0,5)??shift.end_time.slice(0,5),grace_minutes:Number(shift.daily_times?.[index+1]?.grace_minutes??shift.grace_minutes)}])) as Record<string,DayTimes>, activate_all:canActivate});
@@ -24,10 +124,9 @@ function PatternForm({shift, canActivate, employeeCount}:any) {
     return <form className="weekly-pattern-form" onSubmit={event=>{event.preventDefault();form.put(`/admin/shifts/${shift.id}`,{preserveScroll:true,preserveState:'errors',onError:()=>requestAnimationFrame(()=>document.getElementById('weekly-pattern-errors')?.scrollIntoView({block:'center',behavior:'smooth'}))});}}>
         {Object.values(form.errors).length>0&&<div id="weekly-pattern-errors" className="error" role="alert">{Object.values(form.errors).map((error,index)=><div key={index}>{error}</div>)}</div>}
         <label>Nama pola<input required maxLength={100} value={form.data.name} onChange={event=>form.setData('name',event.target.value)}/></label>
-        <div className="weekly-days-heading"><span>Hari kerja</span><div><button type="button" onClick={()=>form.setData('weekdays',[1,2,3,4,5])}>Senin-Jumat</button><button type="button" onClick={()=>form.setData('weekdays',[1,2,3,4,5,6])}>Senin-Sabtu</button></div></div>
-        <div className="weekly-days" role="group" aria-label="Pilih hari kerja">{days.map((day,index)=><label key={day} className={selected.includes(index+1)?'checked':''}><input type="checkbox" checked={selected.includes(index+1)} onChange={event=>form.setData('weekdays',event.target.checked?[...selected,index+1].sort((a,b)=>a-b):selected.filter(item=>item!==index+1))}/><span>{day.slice(0,3)}</span></label>)}</div>
+        <Workdays selected={selected} onChange={weekdays=>form.setData('weekdays',weekdays)}/>
         <div className="weekly-days-heading"><span>Jam kerja per hari (WIB)</span><button type="button" onClick={applyBkkHours}>Gunakan jam BKK Jateng</button></div>
-        <div className="daily-schedule-table">{days.map((day,index)=>{const number=index+1;const enabled=selected.includes(number);const times=form.data.daily_times[number];return <div className={`daily-schedule-row ${enabled?'':'is-off'}`} key={day}><strong>{day}</strong>{enabled?<><label>Jam masuk<TimeControl label={`Jam masuk ${day}`} required value={times.start_time} onChange={value=>changeDay(number,'start_time',value)}/></label><label>Jam pulang<TimeControl label={`Jam pulang ${day}`} required value={times.end_time} onChange={value=>changeDay(number,'end_time',value)}/></label>{times.end_time<times.start_time&&<small className="muted">Pulang hari berikutnya</small>}<label>Toleransi (menit)<NumberControl label={`Toleransi ${day}`} min={0} max={120} required value={times.grace_minutes} onChange={value=>changeDay(number,'grace_minutes',Number(value))}/></label></>:<span className="muted">Libur</span>}</div>;})}</div>
+        <DailyTimes selected={selected} times={form.data.daily_times} onChange={changeDay}/>
         {canActivate&&<label className="weekly-apply-all"><input type="checkbox" checked={form.data.activate_all} onChange={event=>form.setData('activate_all',event.target.checked)}/><span><strong>Terapkan untuk seluruh pegawai</strong><small>{employeeCount.toLocaleString('id-ID')} pegawai aktif, termasuk pegawai baru dari SIMPEG. Berlaku mulai hari ini.</small></span></label>}
         <p className="weekly-policy-hint"><Info size={15}/><span>Hari libur nasional otomatis dilewati. Cuti bersama mengikuti kebijakan internal dan dapat ditambahkan sebagai hari libur manual.</span></p>
         <div className="weekly-form-footer"><small>{form.data.activate_all?'Jadwal khusus per pegawai tetap diprioritaskan.':'Pola disimpan tanpa mengganti jadwal aktif seluruh pegawai.'}</small><button className="primary" disabled={form.processing||!selected.length}><Check size={17}/>{form.processing?'Menyimpan...':form.data.activate_all?'Simpan & aktifkan':'Simpan pola'}</button></div>
@@ -110,57 +209,7 @@ export default function SchedulePage({data,isAdmin,serverDate,filters,offices,op
     const snapshot=active?decode(active.shift_snapshot):null;
     const [selectedId,setSelectedId]=useState<number|undefined>(active?.shift_id??data.shifts[0]?.id);
     const selected=data.shifts.find((shift:any)=>shift.id===selectedId)??data.shifts[0];
-    const openCustomSchedule = () => {
-        type Candidate = {id: number; name: string; nip: string; office_id: number; position: string | null; active: boolean};
-        const candidates = (data.employees as Candidate[]).filter(employee => employee.active);
-        const matchOffice = (officeId: unknown) => candidates.filter(employee => !officeId || String(employee.office_id) === String(officeId));
-        const matchPosition = (officeId: unknown, position: unknown) => matchOffice(officeId).filter(employee => !position || employee.position === position);
-        const officeIds = new Set(candidates.map(employee => employee.office_id));
-        const all = {value: '', label: 'Semua'};
-        const spec: FormSpec = {
-            title: 'Jadwal khusus pegawai',
-            description: 'Pilih pegawai dan tentukan jam kerja untuk setiap hari yang dipilih. Hari libur perusahaan dilewati.',
-            url: '/admin/schedules/custom',
-            wide: true,
-            initial: {
-                office_id: '', position: '', employee_ids: [], name: '', from: serverDate, to: serverDate, weekdays: [],
-                ...Object.fromEntries(days.map((_, index) => [`grace_${index + 1}`, 0])),
-            },
-            fields: [
-                {name: 'office_id', label: 'Kantor', type: 'select', resetOnChange: ['position', 'employee_ids'], options: [
-                    {...all, label: 'Semua kantor'},
-                    ...offices.filter((office: {id: number}) => officeIds.has(office.id)).map((office: {id: number; name: string}) => ({value: office.id, label: office.name})),
-                ]},
-                {name: 'position', label: 'Jabatan', type: 'select', resetOnChange: ['employee_ids'], options: values => [
-                    {...all, label: 'Semua jabatan'},
-                    ...[...new Set(matchOffice(values.office_id).flatMap(employee => employee.position ? [employee.position] : []))]
-                        .sort((a, b) => a.localeCompare(b, 'id')).map(position => ({value: position, label: position})),
-                ]},
-                {name: 'employee_ids', label: 'Pegawai', type: 'multiselect', required: true, options: values =>
-                    matchPosition(values.office_id, values.position).map(employee => ({value: employee.id, label: `${employee.name} · ${employee.nip}`}))},
-                {name: 'name', label: 'Nama jadwal khusus', required: true},
-                {name: 'from', label: 'Dari tanggal', type: 'date', required: true},
-                {name: 'to', label: 'Sampai tanggal', type: 'date', required: true},
-                {name: 'weekdays', label: 'Hari kerja', type: 'multiselect', required: true, options: days.map((label, index) => ({value: index + 1, label}))},
-                ...days.flatMap((label, index) => {
-                    const day = index + 1;
-                    const visibleWhen = (values: Record<string, unknown>) => Array.isArray(values.weekdays) && values.weekdays.includes(String(day));
-                    return [
-                        {name: `start_${day}`, label: `Jam masuk ${label} (WIB)`, type: 'time', required: true, visibleWhen},
-                        {name: `end_${day}`, label: `Jam pulang ${label} (WIB)`, type: 'time', required: true, visibleWhen},
-                        {name: `grace_${day}`, label: `Toleransi ${label} (menit)`, type: 'number', min: 0, max: 120, required: true, visibleWhen},
-                    ];
-                }),
-            ],
-            transform: values => ({
-                name: values.name, employee_ids: values.employee_ids, from: values.from, to: values.to,
-                days: (values.weekdays as string[]).map(day => ({
-                    weekday: Number(day), start_time: values[`start_${day}`], end_time: values[`end_${day}`], grace_minutes: values[`grace_${day}`],
-                })),
-            }),
-        };
-        open(spec);
-    };
+    const [customOpen, setCustomOpen] = useState(false);
     const openSpecialSchedule = () => {
         const spec: FormSpec = {
             title: 'Penugasan jadwal khusus',
@@ -192,6 +241,47 @@ export default function SchedulePage({data,isAdmin,serverDate,filters,offices,op
                 {data.flexiblePositions && <FlexiblePositions key={JSON.stringify(data.flexiblePositions.rules)} {...data.flexiblePositions}/>}
             </div>
         </div>
-        <section className="panel weekly-manual"><div className="panel-heading"><div><h2>Penugasan jadwal khusus</h2><p>Tetapkan hari dan jam kerja untuk pegawai pada rentang tanggal tertentu.</p></div>{isAdmin&&<div className="flex flex-wrap gap-2"><button type="button" className="secondary" onClick={openSpecialSchedule}>Pakai pola tersimpan</button><button type="button" className="primary" onClick={openCustomSchedule}><Plus size={16}/>Jadwal khusus pegawai</button></div>}</div><DataTable headers={['Tanggal','Pegawai','Pola jadwal']} empty={!data.rows.data.length} emptyTitle="Belum ada penugasan khusus" emptyDescription="Pegawai mengikuti pola mingguan yang aktif. Penugasan khusus hanya diperlukan untuk pengecualian.">{data.rows.data.map((row:any)=><tr key={row.id}><td>{row.work_date}</td><td>{data.employees.find((employee:any)=>employee.id===row.employee_id)?.name}</td><td>{data.shiftNames?.[row.shift_id] || data.shifts.find((shift:any)=>shift.id===row.shift_id)?.name}</td></tr>)}</DataTable><Pagination rows={data.rows}/></section>
+        <section className="panel weekly-manual">
+            <div className="panel-heading">
+                <div><h2>Penugasan jadwal khusus</h2><p>Tetapkan hari dan jam kerja untuk pegawai.</p></div>
+                {isAdmin&&<div className="flex flex-wrap gap-2">
+                    <button type="button" className="secondary" onClick={openSpecialSchedule}>Pakai pola tersimpan</button>
+                    <button type="button" className="primary" onClick={()=>setCustomOpen(true)}><Plus size={16}/>Jadwal khusus pegawai</button>
+                </div>}
+            </div>
+            <DataTable headers={['Pegawai','Jadwal khusus','Mulai','Sampai','Tindakan']} empty={!data.customSchedules.data.length} emptyTitle="Belum ada penugasan berulang">
+                {data.customSchedules.data.map((row: CustomAssignment) => {
+                    const employee = data.employees.find((item: Candidate) => item.id === row.employee_id);
+                    const stopped = Boolean(row.stopped_on);
+                    const expired = Boolean(row.ends_on && row.ends_on < serverDate);
+                    return <tr key={row.id}>
+                        <td>{employee?.name}</td><td>{data.shiftNames[row.shift_id]}</td><td>{row.starts_on}</td>
+                        <td>{stopped ? 'Dihentikan ' + row.stopped_on : row.ends_on || 'Tanpa batas tanggal'}</td>
+                        <td>{isAdmin && !stopped && !expired && <button type="button" className="danger-button" onClick={()=>open({
+                            title:'Hentikan penugasan?',
+                            description:'Jadwal khusus untuk '+employee?.name+' dihentikan mulai hari ini. Kehadiran yang sudah tercatat tetap tersimpan.',
+                            url:`/admin/schedules/custom/${row.id}`,method:'delete',submitLabel:'Hentikan penugasan',fields:[],
+                        })}>Hentikan</button>}</td>
+                    </tr>;
+                })}
+            </DataTable>
+            <Pagination rows={data.customSchedules}/>
+        </section>
+        {data.rows.total > 0 && <section className="panel weekly-manual">
+            <div className="panel-heading"><h2>Penugasan per tanggal</h2></div>
+            <DataTable headers={['Tanggal','Pegawai','Pola jadwal','Tindakan']}>
+                {data.rows.data.map((row:any)=><tr key={row.id}>
+                    <td>{row.work_date}</td><td>{data.employees.find((employee:Candidate)=>employee.id===row.employee_id)?.name}</td>
+                    <td>{data.shiftNames?.[row.shift_id]}</td>
+                    <td>{isAdmin && row.work_date >= serverDate && <button type="button" className="danger-button" onClick={()=>open({
+                        title:'Hapus penugasan tanggal ini?',
+                        description:`Penugasan pada ${row.work_date} akan dihapus. Kehadiran yang sudah tercatat tetap tersimpan.`,
+                        url:`/admin/schedules/daily/${row.id}`,method:'delete',submitLabel:'Hapus penugasan',fields:[],
+                    })}>Hapus</button>}</td>
+                </tr>)}
+            </DataTable>
+            <Pagination rows={data.rows}/>
+        </section>}
+        {customOpen && <CustomScheduleDialog employees={data.employees} offices={offices} serverDate={serverDate} onClose={()=>setCustomOpen(false)}/>}
     </>;
 }

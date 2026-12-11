@@ -75,6 +75,8 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::post('/admin/holidays/sync', [AdminController::class, 'syncHolidays'])->middleware('throttle:10,1');
     Route::post('/admin/schedules', [AdminController::class, 'schedule']);
     Route::post('/admin/schedules/custom', [AdminController::class, 'customSchedule'])->name('schedules.custom.store');
+    Route::delete('/admin/schedules/custom/{assignment}', [AdminController::class, 'stopCustomSchedule'])->whereNumber('assignment')->name('schedules.custom.stop');
+    Route::delete('/admin/schedules/daily/{schedule}', [AdminController::class, 'deleteDailySchedule'])->name('schedules.daily.destroy');
     Route::put('/admin/schedules/flexible-positions', [AdminController::class, 'updateFlexiblePositions'])->name('schedules.flexible-positions.update');
     Route::post('/admin/holidays', [AdminController::class, 'holiday']);
     Route::get('/admin/employees/{employee}/photo', [AdminController::class, 'employeePhoto'])->name('employees.photo');
