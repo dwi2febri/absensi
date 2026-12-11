@@ -119,6 +119,11 @@ class FaceEnrollmentService
                 imagejpeg($image, null, 85);
                 $jpeg = ob_get_clean();
                 imagedestroy($image);
+                if ($jpeg === false || $jpeg === '') {
+                    ApiError::fail('FACE_PHOTO_INVALID', 'Foto tidak dapat dibaca. Ambil ulang foto melalui kamera.', 422);
+                }
+                $this->photoMatcher->validateRegistration($jpeg);
+
                 $storedPath = 'face-registrations/'.Str::uuid().'.enc';
                 if (! Storage::disk('local')->put($storedPath, Crypt::encryptString(base64_encode($jpeg)))) {
                     throw new \RuntimeException('Foto wajah tidak dapat disimpan.');

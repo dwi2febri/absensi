@@ -5,6 +5,8 @@ namespace Tests\Feature;
 use App\Models\Employee;
 use App\Models\EmployeeDevice;
 use App\Models\User;
+use App\Services\ApiError;
+use App\Services\FacePhotoMatcher;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
@@ -13,6 +15,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Inertia\Testing\AssertableInertia as Assert;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\TestCase;
 
 class MobileFaceRegistrationTest extends TestCase
@@ -24,6 +27,13 @@ class MobileFaceRegistrationTest extends TestCase
         parent::setUp();
         Cache::flush();
         config(['hadir.face_url' => null, 'hadir.face_token' => null]);
+    }
+
+    private function acceptFacePhoto(int $count = 1): void
+    {
+        $matcher = $this->partialMock(FacePhotoMatcher::class);
+        $matcher->shouldReceive('available')->andReturnFalse();
+        $matcher->shouldReceive('validateRegistration')->times($count);
     }
 
     private function client(string $platform = 'android'): array
@@ -45,6 +55,7 @@ class MobileFaceRegistrationTest extends TestCase
 
     public function test_first_login_photo_is_registered_from_mobile_without_provider_and_stays_encrypted(): void
     {
+        $this->acceptFacePhoto();
         Storage::fake('local');
         Http::preventStrayRequests();
         [$employee, $device] = $this->client();
@@ -74,6 +85,7 @@ class MobileFaceRegistrationTest extends TestCase
 
     public function test_registration_accepts_a_json_photo_after_rejecting_missing_or_invalid_uploads(): void
     {
+        $this->acceptFacePhoto();
         Storage::fake('local');
         [$employee, $device] = $this->client();
         $payload = $this->payload($device);
@@ -92,6 +104,7 @@ class MobileFaceRegistrationTest extends TestCase
 
     public function test_browser_can_log_in_and_register_its_face_photo(): void
     {
+        $this->acceptFacePhoto();
         Storage::fake('local');
         $employee = Employee::factory()->create();
         $user = User::findOrFail($employee->user_id);
@@ -111,6 +124,7 @@ class MobileFaceRegistrationTest extends TestCase
 
     public function test_admin_can_correct_an_existing_photo_without_resetting_registration(): void
     {
+        $this->acceptFacePhoto();
         Storage::fake('local');
         [$employee, $device] = $this->client();
         $this->postJson('/api/v1/face/registration-photos', $this->payload($device))->assertOk();
@@ -133,6 +147,7 @@ class MobileFaceRegistrationTest extends TestCase
 
     public function test_ios_registration_is_visible_read_only_in_admin_and_cannot_be_overwritten(): void
     {
+        $this->acceptFacePhoto();
         Storage::fake('local');
         [$employee, $device] = $this->client('ios');
         $payload = $this->payload($device);
@@ -181,6 +196,7 @@ class MobileFaceRegistrationTest extends TestCase
 
     public function test_registered_photo_is_replaced_only_after_the_current_password_is_confirmed(): void
     {
+        $this->acceptFacePhoto(2);
         Storage::fake('local');
         [$employee, $device] = $this->client();
         $this->postJson('/api/v1/face/registration-photos', $this->payload($device))->assertOk();
@@ -207,6 +223,7 @@ class MobileFaceRegistrationTest extends TestCase
 
     public function test_initial_password_cannot_authorize_a_face_photo_replacement(): void
     {
+        $this->acceptFacePhoto();
         Storage::fake('local');
         [$employee, $device] = $this->client();
         User::findOrFail($employee->user_id)->forceFill(['initial_password' => true])->save();
@@ -229,6 +246,40 @@ class MobileFaceRegistrationTest extends TestCase
         $this->postJson('/api/v1/face/registration-photos', [...$payload, 'attachment' => UploadedFile::fake()->create('face.jpg', 20, 'text/plain')])->assertUnprocessable()->assertJsonValidationErrors('attachment');
         $device->update(['active' => false]);
         $this->postJson('/api/v1/face/registration-photos', $payload)->assertForbidden()->assertJsonPath('error.code', 'DEVICE_NOT_ALLOWED');
+        Storage::disk('local')->assertEmpty();
+    }
+
+    #[TestWith(['android'])]
+    #[TestWith(['web'])]
+    public function test_photo_without_a_face_is_rejected_before_storage(string $platform): void
+    {
+        Storage::fake('local');
+        [$employee, $device] = $this->client($platform);
+        $payload = $this->payload($device);
+        $matcher = $this->partialMock(FacePhotoMatcher::class);
+        $matcher->shouldReceive('validateRegistration')->once()->andReturnUsing(function (string $jpeg): void {
+            $this->assertSame(IMAGETYPE_JPEG, getimagesizefromstring($jpeg)[2]);
+            ApiError::fail('FACE_QUALITY_FAILED', 'Wajah tidak terdeteksi.');
+        });
+
+        $this->postJson('/api/v1/face/registration-photos', $payload)
+            ->assertUnprocessable()->assertJsonPath('error.code', 'FACE_QUALITY_FAILED');
+
+        $this->assertDatabaseMissing('face_registration_photos', ['employee_id' => $employee->id]);
+        $this->assertDatabaseHas('face_enrollment_challenges', ['id' => $payload['challenge_id'], 'used_at' => null]);
+        Storage::disk('local')->assertEmpty();
+    }
+
+    public function test_missing_face_detector_blocks_registration_without_storing_the_photo(): void
+    {
+        Storage::fake('local');
+        config(['hadir.face_photo_python' => null]);
+        [$employee, $device] = $this->client();
+
+        $this->postJson('/api/v1/face/registration-photos', $this->payload($device))
+            ->assertServiceUnavailable()->assertJsonPath('error.code', 'FACE_PROVIDER_UNAVAILABLE');
+
+        $this->assertDatabaseMissing('face_registration_photos', ['employee_id' => $employee->id]);
         Storage::disk('local')->assertEmpty();
     }
 

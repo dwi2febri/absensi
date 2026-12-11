@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\AndroidReleaseController;
 use App\Http\Controllers\AuthController;
+use App\Http\Controllers\EmployeeAgendaController;
 use App\Http\Controllers\EmployeePasswordRecoveryController;
 use App\Http\Controllers\MobileController;
 use Illuminate\Support\Facades\Route;
@@ -50,6 +51,10 @@ Route::prefix('v1')->group(function () {
         Route::match(['get', 'post'], 'reimbursements', [MobileController::class, 'requests']);
         Route::post('requests/{request}/cancel', [MobileController::class, 'cancel']);
         Route::get('calendar', [MobileController::class, 'calendar']);
+        Route::get('calendar/agenda', [EmployeeAgendaController::class, 'index']);
+        Route::post('calendar/agenda', [EmployeeAgendaController::class, 'store']);
+        Route::put('calendar/agenda/{entry}', [EmployeeAgendaController::class, 'update'])->whereNumber('entry');
+        Route::delete('calendar/agenda/{entry}', [EmployeeAgendaController::class, 'destroy'])->whereNumber('entry');
         Route::get('documents', [MobileController::class, 'documents']);
         Route::get('documents/{document}/download', [MobileController::class, 'download']);
         Route::get('announcements', [MobileController::class, 'announcements']);
