@@ -18,6 +18,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Testing\TestResponse;
 use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
@@ -103,10 +104,60 @@ class StorageManagementTest extends TestCase
         $this->get($filter.'&office_id='.$office->id.'&q=ignored&storage_action=check-out')->assertOk()
             ->assertInertia(fn (Assert $page) => $page->where('data.tab', 'requests')->where('data.rows.total', 1)
                 ->where('data.rows.data.0.office_name', $office->name)
-                ->where('data.rows.data.0.files', [
-                    ['name' => 'surat.pdf', 'url' => '/admin/requests/'.$request->id.'/attachment'],
-                    ['name' => 'bukti.jpg', 'url' => '/admin/requests/'.$request->id.'/attachment/0'],
-                ])->missing('data.rows.data.0.attachment_path'));
+                ->has('data.rows.data.0.files', 2)
+                ->where('data.rows.data.0.files.0.name', 'surat.pdf')->where('data.rows.data.0.files.1.name', 'bukti.jpg')
+                ->where('data.rows.data.0.files.0.key', 'request-file:'.$request->id.':'.hash('sha256', 'private-upload/surat.pdf'))
+                ->missing('data.rows.data.0.files.0.path')->missing('data.rows.data.0.attachment_path'));
+    }
+
+    public function test_request_attachments_can_be_recycled_restored_and_purged_individually(): void
+    {
+        $this->withoutVite();
+        $disk = Storage::fake('local');
+        $jpeg = UploadedFile::fake()->image('bukti.jpg')->getContent();
+        $disk->put('requests/legacy.jpg', $jpeg);
+        $disk->put('requests/first.jpg', $jpeg);
+        $disk->put('requests/second.jpg', $jpeg);
+        $employee = Employee::factory()->create();
+        $admin = User::factory()->create(['role' => 'admin_sdm', 'all_offices' => false]);
+        DB::table('user_offices')->insert(['user_id' => $admin->id, 'office_id' => $employee->office_id]);
+        $base = [
+            'employee_id' => $employee->id, 'office_id' => $employee->office_id, 'approver_id' => $admin->id,
+            'type' => 'koreksi', 'start_date' => '2026-12-12', 'end_date' => '2026-12-12', 'duration' => 1, 'reason' => 'Uji',
+        ];
+        $request = EmployeeRequest::create([
+            ...$base, 'attachment_path' => 'requests/legacy.jpg', 'attachment_name' => 'legacy.jpg',
+            'attachment_size' => strlen($jpeg), 'attachment_mime' => 'image/jpeg',
+            'attachments' => [
+                ['path' => 'requests/first.jpg', 'name' => 'first.jpg', 'size' => strlen($jpeg)],
+                ['path' => 'requests/second.jpg', 'name' => 'second.jpg', 'size' => strlen($jpeg)],
+            ],
+        ]);
+        $outside = EmployeeRequest::create([...$base, 'office_id' => Office::factory()->create()->id, 'attachment_path' => 'requests/outside.jpg']);
+        $key = fn (EmployeeRequest $row, string $file): string => 'request-file:'.$row->id.':'.hash('sha256', 'requests/'.$file);
+        $removed = route('requests.attachment', ['request' => $request, 'index' => 0, 'file' => hash('sha256', 'requests/first.jpg'), 'preview' => 1]);
+        $remaining = route('requests.attachment', ['request' => $request, 'index' => 1, 'file' => hash('sha256', 'requests/second.jpg'), 'preview' => 1]);
+
+        $this->actingAs($admin)->get($removed)->assertOk()->assertHeader('Content-Type', 'image/jpeg');
+        $this->action('trash', [$key($request, 'legacy.jpg'), $key($outside, 'outside.jpg')])->assertForbidden();
+        $this->assertSame('requests/legacy.jpg', $request->fresh()->attachment_path);
+        $this->action('trash', [$key($request, 'first.jpg'), $key($request, 'legacy.jpg')])->assertSessionHasNoErrors();
+        $this->get($removed)->assertNotFound();
+        $this->get($remaining)->assertOk();
+        $this->assertNull($request->fresh()->attachment_path);
+        $this->assertSame(['second.jpg'], array_column($request->fresh()->attachment_files, 'name'));
+        $disk->assertExists(['requests/legacy.jpg', 'requests/first.jpg']);
+        $this->get('/admin/storage?storage_tab=recycle')->assertInertia(fn (Assert $page) => $page
+            ->where('data.rows.total', 2)->where('data.summary.recycled_bytes', strlen($jpeg) * 2));
+
+        $records = DB::table('recycled_records')->where('kind', 'request_attachment')->pluck('id', 'title');
+        $this->get(route('storage.request-attachment', ['id' => $records['first.jpg'], 'preview' => 1]))->assertOk()->assertHeader('Content-Type', 'image/jpeg');
+        $this->action('restore', ['request_attachment:'.$records['legacy.jpg']])->assertSessionHasNoErrors();
+        $this->assertSame('requests/legacy.jpg', $request->fresh()->attachment_path);
+        $this->action('purge', ['request_attachment:'.$records['first.jpg']])->assertSessionHasNoErrors();
+        $disk->assertMissing('requests/first.jpg');
+        $disk->assertExists(['requests/legacy.jpg', 'requests/second.jpg']);
+        $this->assertDatabaseMissing('recycled_records', ['kind' => 'request_attachment']);
     }
 
     public function test_photo_can_be_recycled_previewed_and_restored_without_changing_attendance(): void

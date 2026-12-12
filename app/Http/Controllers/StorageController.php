@@ -12,6 +12,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class StorageController extends Controller
 {
@@ -21,12 +22,12 @@ class StorageController extends Controller
         $data = $request->validate([
             'operation' => 'required|in:trash,restore,purge',
             'items' => 'required|array|list|min:1|max:100',
-            'items.*' => ['required', 'string', 'distinct', 'regex:/^(photo|office|shift|assignment):[1-9][0-9]*$/'],
+            'items.*' => ['required', 'string', 'distinct', 'regex:/\A(?:(?:photo|office|shift|assignment|request_attachment):[1-9][0-9]*|request-file:[1-9][0-9]*:[a-f0-9]{64})\z/'],
             'confirmed' => 'required|accepted',
         ]);
         $result = $storage->mutate($request->user(), $data['operation'], $data['items']);
         $message = match ($data['operation']) {
-            'trash' => 'Foto dipindahkan ke recycle bin. Catatan absensi tetap tersimpan.',
+            'trash' => 'Berkas terpilih dipindahkan ke Recycle bin.',
             'restore' => 'Data berhasil dipulihkan. Kantor yang dipulihkan tetap nonaktif sampai diaktifkan kembali.',
             'purge' => 'Data berhasil dihapus permanen dari aplikasi.',
         };
@@ -37,6 +38,11 @@ class StorageController extends Controller
         }
 
         return $response;
+    }
+
+    public function requestAttachment(Request $request, int $id, StorageManager $storage): StreamedResponse
+    {
+        return $storage->requestFileResponse($storage->recycledRequestFile($request->user(), $id), $request->boolean('preview'));
     }
 
     public function photo(Request $request, AttendanceEvent $event): Response

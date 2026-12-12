@@ -6,21 +6,21 @@ import { DataTable, Empty, Pagination, dateTime, labels } from './components';
 import { DateControl, SelectControl } from './controls';
 import RequestAttachment from './request-attachment';
 
-type Item = { key: string; id: number; kind: string; title: string; subtitle: string; bytes: number; action?: string; captured_at?: string; deleted_at?: string; photo_url: string | null };
+type Item = { key: string; id: number; kind: string; title: string; subtitle: string; bytes: number; action?: string; captured_at?: string; deleted_at?: string; photo_url: string | null; attachment_url?: string | null };
 type Operation = 'trash' | 'restore' | 'purge';
 type StorageTab = 'documents' | 'requests' | 'recycle';
 type StorageLayout = 'grid' | 'list';
 type StorageFilters = Partial<Record<'q' | 'from' | 'to' | 'branch_id' | 'office_id' | 'storage_action', string | number | null>>;
 type Office = { id: number; code: string; name: string; type: string; branch_id: number | null };
 type Branch = Pick<Office, 'id' | 'code' | 'name'>;
-type RequestDocument = { id: number; employee_name: string; nip: string; office_name: string; type: string; leave_type_name: string | null; created_at?: string; files: { name: string; url: string }[] };
+type RequestDocument = { id: number; employee_name: string; nip: string; office_name: string; type: string; leave_type_name: string | null; created_at?: string; files: { key: string; name: string; url: string }[] };
 const tabs: { id: StorageTab; label: string; href: string }[] = [
     { id: 'documents', label: 'Dokumen absensi', href: '/admin/storage' },
     { id: 'requests', label: 'Dokumen pengajuan', href: '/admin/storage?storage_tab=requests' },
     { id: 'recycle', label: 'Recycle bin', href: '/admin/storage?storage_tab=recycle' },
 ];
 const size = (bytes: number) => bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${(bytes / 1024).toFixed(1)} KB`;
-const kinds: Record<string, string> = { photo: 'Foto absensi', office: 'Kantor', shift: 'Pola jadwal', assignment: 'Penugasan lokasi' };
+const kinds: Record<string, string> = { photo: 'Foto absensi', office: 'Kantor', shift: 'Pola jadwal', assignment: 'Penugasan lokasi', request_attachment: 'Lampiran pengajuan' };
 
 function StorageDialog({ title, close, children }: { title: string; close: () => void; children: React.ReactNode }) {
     const ref = useRef<HTMLDialogElement>(null);
@@ -74,13 +74,14 @@ function StorageFilterForm({ tab, filters, offices, branches }: { tab: StorageTa
     </form>;
 }
 
-function RequestDocuments({ rows, layout }: { rows: any; layout: StorageLayout }) {
+function RequestDocuments({ rows, layout, selected, toggle }: { rows: any; layout: StorageLayout; selected: string[]; toggle: (key: string) => void }) {
     const requests: RequestDocument[] = rows.data;
     const isGrid = layout === 'grid' && requests.length > 0;
     const entries = requests.map(request => {
         const type = request.leave_type_name || labels[request.type] || request.type;
         const date = dateTime(request.created_at);
-        const attachments = request.files.map(file => <RequestAttachment key={file.url} url={file.url} name={file.name}/>);
+        const attachments = request.files.map(file => <RequestAttachment key={file.key} url={file.url} name={file.name} inlinePreview={layout}
+            selection={<input type="checkbox" className="block" aria-label={`Pilih ${file.name}`} checked={selected.includes(file.key)} onChange={() => toggle(file.key)}/>}/>);
 
         return isGrid ? <article key={request.id} className="panel min-w-0 overflow-hidden">
             <header className="space-y-1 border-b border-slate-200 bg-slate-50 p-4">
@@ -113,6 +114,8 @@ export default function StoragePage({ data, filters, offices, branches }: { data
     const isRequests = data.tab === 'requests';
     const averagePhotoBytes = data.summary.photos > 0 ? data.summary.photo_bytes / data.summary.photos : 0;
     const items: Item[] = isRequests ? [] : data.rows.data;
+    const visibleKeys = isRequests ? (data.rows.data as RequestDocument[]).flatMap(row => row.files.map(file => file.key)) : items.map(item => item.key);
+    const trashLabel = isRequests ? 'Hapus lampiran' : 'Hapus foto';
     const [layout, setLayout] = useState<StorageLayout>(() => {
         try {
             return typeof window !== 'undefined' && window.localStorage.getItem('siabsen.storage.layout') === 'list' ? 'list' : 'grid';
@@ -132,8 +135,8 @@ export default function StoragePage({ data, filters, offices, branches }: { data
     const [confirmation, setConfirmation] = useState<{ operation: Operation; keys: string[] } | null>(null);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
-    const rowKeys = items.map(item => item.key).join(',');
-    useEffect(() => { setSelected([]); }, [rowKeys, isBin]);
+    const rowKeys = visibleKeys.join(',');
+    useEffect(() => { setSelected([]); }, [rowKeys, data.tab]);
     const toggle = (key: string) => setSelected(current => current.includes(key) ? current.filter(value => value !== key) : [...current, key]);
     const ask = (operation: Operation, keys: string[]) => { setError(''); setConfirmation({ operation, keys }); };
     const submit = () => {
@@ -146,31 +149,31 @@ export default function StoragePage({ data, filters, offices, branches }: { data
             onFinish: () => setBusy(false),
         });
     };
-    const allChecked = items.length > 0 && items.every(item => selected.includes(item.key));
+    const allChecked = visibleKeys.length > 0 && visibleKeys.every(key => selected.includes(key));
     return <div className="space-y-5">
         <div className="grid gap-4 sm:grid-cols-3">
             <section className="panel p-5"><div className="flex items-center gap-2 text-slate-500"><Image size={18}/>Foto absensi</div><p className="mt-3 text-2xl font-semibold">{data.summary.photos.toLocaleString('id-ID')}</p><small>{size(data.summary.photo_bytes)} tersimpan</small><p className="mt-2 text-sm text-slate-500">Rata-rata {size(averagePhotoBytes)} / foto tersimpan</p></section>
             <section className="panel p-5"><div className="flex items-center gap-2 text-slate-500"><Trash2 size={18}/>Recycle bin</div><p className="mt-3 text-2xl font-semibold">{data.summary.recycled.toLocaleString('id-ID')}</p><small>{size(data.summary.recycled_bytes)} masih tersimpan</small></section>
-            <section className="panel p-5"><div className="flex items-center gap-2 font-semibold"><Folder size={18}/>Kelola penyimpanan</div><p className="mt-3 text-sm text-slate-500">Foto yang dihapus masuk ke recycle bin. Hapus permanen untuk membersihkan data; transaksi absensi tetap tersimpan.</p></section>
+            <section className="panel p-5"><div className="flex items-center gap-2 font-semibold"><Folder size={18}/>Kelola penyimpanan</div><p className="mt-3 text-sm text-slate-500">Foto absensi dan lampiran pengajuan yang dihapus masuk ke Recycle bin. Hapus permanen untuk mengosongkan penyimpanan.</p></section>
         </div>
         <nav aria-label="Tab penyimpanan" className="flex flex-wrap gap-2 border-b border-slate-200 pb-3">
             {tabs.map(tab => <Link key={tab.id} href={tab.href} className={data.tab === tab.id ? 'primary' : 'secondary'}
                 aria-current={data.tab === tab.id ? 'page' : undefined}>{tab.label}</Link>)}
         </nav>
         <StorageFilterForm key={JSON.stringify([data.tab, filters])} tab={data.tab} filters={filters} offices={offices} branches={branches}/>
-        <div className={`flex flex-wrap items-center gap-3 ${isRequests ? 'justify-end' : 'justify-between'}`}>
-            {!isRequests && <label className="flex items-center gap-2"><input type="checkbox" checked={allChecked} disabled={!items.length} onChange={() => setSelected(allChecked ? [] : items.map(item => item.key))}/>Pilih halaman ini <span className="muted">({selected.length} dipilih)</span></label>}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+            <label className="flex items-center gap-2"><input type="checkbox" checked={allChecked} disabled={!visibleKeys.length} onChange={() => setSelected(allChecked ? [] : visibleKeys)}/>Pilih halaman ini <span className="muted">({selected.length} dipilih)</span></label>
             <div className="flex flex-wrap items-center gap-3">
                 {!isBin && <div role="group" aria-label={isRequests ? 'Tampilan dokumen pengajuan' : 'Tampilan foto'} className="flex gap-1 rounded-lg border border-slate-200 p-1">
                     <button type="button" className={layout === 'grid' ? 'primary' : 'secondary'} aria-pressed={layout === 'grid'} onClick={() => setLayout('grid')}><LayoutGrid size={16}/>Grid</button>
                     <button type="button" className={layout === 'list' ? 'primary' : 'secondary'} aria-pressed={layout === 'list'} onClick={() => setLayout('list')}><List size={16}/>Daftar</button>
                 </div>}
                 {isBin && <button type="button" className="secondary" disabled={!selected.length} onClick={() => ask('restore', selected)}><RotateCcw size={16}/>Pulihkan</button>}
-                {!isRequests && <button type="button" className="secondary" disabled={!selected.length} onClick={() => ask(isBin ? 'purge' : 'trash', selected)}><Trash2 size={16}/>{isBin ? 'Hapus permanen' : 'Hapus foto'}</button>}
+                <button type="button" className="secondary" disabled={!selected.length} onClick={() => ask(isBin ? 'purge' : 'trash', selected)}><Trash2 size={16}/>{isBin ? 'Hapus permanen' : trashLabel}</button>
             </div>
         </div>
-        {isRequests ? <RequestDocuments rows={data.rows} layout={layout}/> : isBin ? <section className="panel"><DataTable headers={['Pilih', 'Nama data', 'Jenis', 'Dihapus pada (WIB)', 'Ukuran', 'Tindakan']} empty={!items.length} emptyTitle="Recycle bin kosong" emptyDescription="Data yang dihapus akan ditampilkan di sini.">
-            {items.map(item => <tr key={item.key}><td><input type="checkbox" aria-label={`Pilih ${item.title}`} checked={selected.includes(item.key)} onChange={() => toggle(item.key)}/></td><td><strong>{item.title}</strong><small className="cell-sub">{item.subtitle}</small></td><td>{kinds[item.kind] || item.kind}</td><td>{dateTime(item.deleted_at)}</td><td>{size(item.bytes)}</td><td><div className="flex flex-wrap gap-2">{item.photo_url && <button type="button" className="text-button" onClick={() => setPreview(item)}>Preview</button>}<button type="button" className="text-button" onClick={() => ask('restore', [item.key])}>Pulihkan</button><button type="button" className="text-button" onClick={() => ask('purge', [item.key])}>Hapus permanen</button></div></td></tr>)}
+        {isRequests ? <RequestDocuments rows={data.rows} layout={layout} selected={selected} toggle={toggle}/> : isBin ? <section className="panel"><DataTable headers={['Pilih', 'Nama data', 'Jenis', 'Dihapus pada (WIB)', 'Ukuran', 'Tindakan']} empty={!items.length} emptyTitle="Recycle bin kosong" emptyDescription="Data yang dihapus akan ditampilkan di sini.">
+            {items.map(item => <tr key={item.key}><td><input type="checkbox" aria-label={`Pilih ${item.title}`} checked={selected.includes(item.key)} onChange={() => toggle(item.key)}/></td><td>{item.attachment_url ? <RequestAttachment url={item.attachment_url} name={item.title}/> : <><strong>{item.title}</strong><small className="cell-sub">{item.subtitle}</small></>}</td><td>{kinds[item.kind] || item.kind}</td><td>{dateTime(item.deleted_at)}</td><td>{size(item.bytes)}</td><td><div className="flex flex-wrap gap-2">{item.photo_url && <button type="button" className="text-button" onClick={() => setPreview(item)}>Preview</button>}<button type="button" className="text-button" onClick={() => ask('restore', [item.key])}>Pulihkan</button><button type="button" className="text-button" onClick={() => ask('purge', [item.key])}>Hapus permanen</button></div></td></tr>)}
         </DataTable><Pagination rows={data.rows}/></section> : <section>
             {!items.length ? <div className="panel"><Empty title="Belum ada foto absensi" description="Coba ubah pencarian atau rentang tanggal."/></div> : layout === 'list' ? <div className="panel"><DataTable headers={['Pilih', 'Foto', 'Pegawai / NIP', 'Presensi', 'Waktu (WIB)', 'Ukuran', 'Tindakan']}>
                 {items.map(item => <tr key={item.key}>
@@ -187,13 +190,13 @@ export default function StoragePage({ data, filters, offices, branches }: { data
             </article>)}</div>}
             <Pagination rows={data.rows}/>
         </section>}
-        {isBin && <p className="info-line">Recycle bin memuat foto absensi, kantor, pola jadwal, dan penugasan lokasi yang dihapus. Data yang masih terkait riwayat dilindungi dari penghapusan permanen. Reset keamanan dan pencabutan sesi tidak dapat dipulihkan.</p>}
+        {isBin && <p className="info-line">Recycle bin memuat foto absensi, lampiran pengajuan, kantor, pola jadwal, dan penugasan lokasi yang dihapus. Data yang masih terkait riwayat dilindungi dari penghapusan permanen. Reset keamanan dan pencabutan sesi tidak dapat dipulihkan.</p>}
         {preview && <StorageDialog title="Preview foto absensi" close={() => setPreview(null)}><img src={preview.photo_url!} alt={`Foto absensi ${preview.title}`} className="max-h-[65dvh] w-full object-contain"/><p className="mt-3 font-semibold">{preview.title}</p></StorageDialog>}
-        {confirmation && <StorageDialog title={confirmation.operation === 'restore' ? 'Pulihkan data' : confirmation.operation === 'purge' ? 'Hapus permanen' : 'Hapus foto'} close={() => { if (!busy) { setConfirmation(null); } }}>
+        {confirmation && <StorageDialog title={confirmation.operation === 'restore' ? 'Pulihkan data' : confirmation.operation === 'purge' ? 'Hapus permanen' : trashLabel} close={() => { if (!busy) { setConfirmation(null); } }}>
             <p>{confirmation.keys.length} data akan {confirmation.operation === 'restore' ? 'dipulihkan' : confirmation.operation === 'purge' ? 'dihapus permanen' : 'dipindahkan ke recycle bin'}.</p>
-            <p className="mt-3 text-sm text-slate-500">{confirmation.operation === 'purge' ? 'Data yang dihapus permanen tidak dapat dipulihkan. Data yang masih terkait riwayat atau penugasan akan dilewati; data lainnya tetap dihapus. Proses ini langsung dilakukan oleh aplikasi tanpa melalui recycle bin aaPanel.' : confirmation.operation === 'restore' ? 'Kantor yang dipulihkan tetap nonaktif sampai diaktifkan kembali.' : 'Foto dapat dipulihkan dari recycle bin. Transaksi dan jam absensi tetap tersimpan.'}</p>
+            <p className="mt-3 text-sm text-slate-500">{confirmation.operation === 'purge' ? 'Data yang dihapus permanen tidak dapat dipulihkan. Data yang masih terkait riwayat atau penugasan akan dilewati; data lainnya tetap dihapus. Proses ini langsung dilakukan oleh aplikasi tanpa melalui recycle bin aaPanel.' : confirmation.operation === 'restore' ? 'Kantor yang dipulihkan tetap nonaktif sampai diaktifkan kembali.' : isRequests ? 'Lampiran dapat dipulihkan dari Recycle bin. Catatan pengajuan tetap tersimpan.' : 'Foto dapat dipulihkan dari recycle bin. Transaksi dan jam absensi tetap tersimpan.'}</p>
             {error && <p role="alert" className="mt-4 text-red-600">{error}</p>}
-            <div className="mt-6 flex justify-end gap-3"><button type="button" className="secondary" disabled={busy} onClick={() => setConfirmation(null)}>Batal</button><button type="button" className="primary" disabled={busy} onClick={submit}>{busy ? 'Memproses…' : confirmation.operation === 'restore' ? 'Pulihkan' : confirmation.operation === 'purge' ? 'Hapus permanen' : 'Hapus foto'}</button></div>
+            <div className="mt-6 flex justify-end gap-3"><button type="button" className="secondary" disabled={busy} onClick={() => setConfirmation(null)}>Batal</button><button type="button" className="primary" disabled={busy} onClick={submit}>{busy ? 'Memproses…' : confirmation.operation === 'restore' ? 'Pulihkan' : confirmation.operation === 'purge' ? 'Hapus permanen' : trashLabel}</button></div>
         </StorageDialog>}
     </div>;
 }

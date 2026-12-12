@@ -966,21 +966,14 @@ class AdminController extends Controller
         abort_if($r->user()->role === 'pegawai', 403);
         Access::office($r->user(), $request->office_id);
         $file = $request->fileForDownload($index);
-        abort_unless($file && Storage::disk('local')->exists($file['path']), 404);
-
-        if ($r->boolean('preview')) {
-            $disk = Storage::disk('local');
-            $mime = $disk->mimeType($file['path']);
-            abort_unless(in_array($mime, ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'application/pdf'], true), 415, 'Preview tersedia untuk gambar dan PDF.');
-
-            return $disk->response($file['path'], $file['name'], [
-                'Content-Type' => $mime,
-                'Cache-Control' => 'private, no-store',
-                'X-Content-Type-Options' => 'nosniff',
-            ], 'inline');
+        if ($r->has('file')) {
+            $fingerprint = $r->query('file');
+            abort_unless(is_string($fingerprint), 404);
+            $file = app(StorageManager::class)->findRequestFile($request, $fingerprint);
         }
+        abort_unless($file, 404);
 
-        return Storage::disk('local')->download($file['path'], $file['name']);
+        return app(StorageManager::class)->requestFileResponse($file, $r->boolean('preview'));
     }
 
     public function announcement(Request $r): RedirectResponse

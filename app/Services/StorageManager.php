@@ -11,7 +11,9 @@ use Carbon\CarbonImmutable;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class StorageManager
 {
@@ -34,7 +36,7 @@ class StorageManager
             ->when(! Access::global($user), fn (Builder $query) => $query->whereRaw('1 = 0'))
             ->selectRaw("id, 'shift' as kind, name as title, '' as subtitle, deleted_at, 0 as bytes");
         $records = DB::table('recycled_records')->when(! Access::global($user), fn (Builder $query) => $query->whereIn('office_id', Access::officeIds($user)))
-            ->selectRaw("id, kind, title, '' as subtitle, deleted_at, LENGTH(payload) as bytes");
+            ->selectRaw("id, kind, title, '' as subtitle, deleted_at, CASE WHEN kind = 'request_attachment' THEN COALESCE(JSON_EXTRACT(payload, '$.file.size'), 0) + 0 ELSE LENGTH(payload) END as bytes");
 
         return DB::query()->fromSub($photos->unionAll($offices)->unionAll($shifts)->unionAll($records), 'recycled');
     }
@@ -81,6 +83,7 @@ class StorageManager
             $row->{$dateColumn} = CarbonImmutable::parse($row->{$dateColumn}, config('app.timezone'))->toISOString();
 
             return [...(array) $row, 'key' => $row->kind.':'.$row->id,
+                'attachment_url' => $row->kind === 'request_attachment' ? route('storage.request-attachment', ['id' => $row->id], absolute: false) : null,
                 'photo_url' => $row->kind !== 'photo' ? null : ($isBin
                     ? route('storage.photo', ['event' => $row->id])
                     : route('attendance.photo', ['event' => $row->id])),
@@ -98,19 +101,18 @@ class StorageManager
             ->where(fn ($query) => $query->where('employee_requests.attachment_path', '!=', '')
                 ->orWhereJsonLength('employee_requests.attachments', '>', 0))
             ->orderByDesc('employee_requests.id')
-            ->paginate(24, [
+            ->paginate(20, [
                 'employee_requests.id', 'employee_requests.type', 'employee_requests.details', 'employee_requests.created_at',
                 'employee_requests.attachment_path', 'employee_requests.attachment_name', 'employee_requests.attachments',
                 'employees.name as employee_name', 'employees.nip', 'offices.name as office_name',
             ])->withQueryString()->through(function (EmployeeRequest $request): array {
                 $files = [];
-                if ($legacy = $request->fileForDownload(null)) {
-                    $files[] = ['name' => $legacy['name'] ?: 'Lampiran', 'url' => route('requests.attachment', ['request' => $request->id], absolute: false)];
-                }
-                foreach ($request->attachment_files as $index => $file) {
+                foreach ($this->requestFiles($request) as $index => $file) {
+                    $fingerprint = hash('sha256', $file['path']);
                     $files[] = [
-                        'name' => $file['name'],
-                        'url' => route('requests.attachment', ['request' => $request->id, 'index' => $index], absolute: false),
+                        'key' => 'request-file:'.$request->id.':'.$fingerprint,
+                        'name' => $file['name'] ?: 'Lampiran',
+                        'url' => route('requests.attachment', ['request' => $request->id, 'index' => $index === 'legacy' ? null : $index, 'file' => $fingerprint], absolute: false),
                     ];
                 }
 
@@ -121,6 +123,84 @@ class StorageManager
                     'created_at' => $request->created_at?->toISOString(), 'files' => $files,
                 ];
             });
+    }
+
+    private function requestFiles(EmployeeRequest $request): array
+    {
+        $legacy = $request->fileForDownload(null);
+
+        return ($legacy ? ['legacy' => [...$legacy, 'size' => $request->attachment_size, 'mime' => $request->attachment_mime]] : []) + ($request->attachments ?? []);
+    }
+
+    public function findRequestFile(EmployeeRequest $request, string $fingerprint): ?array
+    {
+        return array_find($this->requestFiles($request), fn (array $file): bool => hash_equals(hash('sha256', $file['path']), $fingerprint));
+    }
+
+    private function trashRequestFile(User $user, int $id, string $fingerprint): void
+    {
+        $request = EmployeeRequest::query()->lockForUpdate()->findOrFail($id);
+        Access::office($user, $request->office_id);
+        foreach ($this->requestFiles($request) as $index => $file) {
+            if (! hash_equals(hash('sha256', $file['path']), $fingerprint)) {
+                continue;
+            }
+            $file['name'] = $file['name'] ?: 'Lampiran';
+            $disk = Storage::disk('local');
+            $file['size'] ??= $disk->exists($file['path']) ? $disk->size($file['path']) : 0;
+            DB::table('recycled_records')->insert([
+                'kind' => 'request_attachment', 'source_id' => $request->id, 'office_id' => $request->office_id,
+                'title' => $file['name'], 'payload' => json_encode(['legacy' => $index === 'legacy', 'file' => $file], JSON_THROW_ON_ERROR), 'deleted_at' => now(),
+            ]);
+            if ($index === 'legacy') {
+                $request->update(['attachment_path' => null, 'attachment_name' => null, 'attachment_size' => null, 'attachment_mime' => null]);
+            } else {
+                $attachments = $request->attachments;
+                unset($attachments[$index]);
+                $request->update(['attachments' => array_values($attachments)]);
+            }
+
+            return;
+        }
+        abort(404);
+    }
+
+    private function restoreRequestFile(User $user, object $record): void
+    {
+        $request = EmployeeRequest::query()->lockForUpdate()->findOrFail($record->source_id);
+        Access::office($user, $request->office_id);
+        $payload = json_decode($record->payload, true, 512, JSON_THROW_ON_ERROR);
+        $file = $payload['file'];
+        if ($payload['legacy'] && ! $request->attachment_path) {
+            $request->update(['attachment_path' => $file['path'], 'attachment_name' => $file['name'], 'attachment_size' => $file['size'], 'attachment_mime' => $file['mime']]);
+        } else {
+            $request->update(['attachments' => [...($request->attachments ?? []), $file]]);
+        }
+    }
+
+    public function recycledRequestFile(User $user, int $id): array
+    {
+        Access::manage($user);
+        $record = DB::table('recycled_records')->where('kind', 'request_attachment')->find($id);
+        abort_unless($record, 404);
+        Access::office($user, $record->office_id);
+
+        return json_decode($record->payload, true, 512, JSON_THROW_ON_ERROR)['file'];
+    }
+
+    public function requestFileResponse(array $file, bool $preview): StreamedResponse
+    {
+        $disk = Storage::disk('local');
+        abort_unless($disk->exists($file['path']), 404);
+        $headers = ['Cache-Control' => 'private, no-store', 'X-Content-Type-Options' => 'nosniff'];
+        if ($preview) {
+            $mime = $disk->mimeType($file['path']);
+            abort_unless(in_array($mime, ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'application/pdf'], true), 415, 'Preview tersedia untuk gambar dan PDF.');
+
+            return $disk->response($file['path'], $file['name'], [...$headers, 'Content-Type' => $mime], 'inline');
+        }
+
+        return $disk->download($file['path'], $file['name'], $headers);
     }
 
     public function archiveAssignment(LocationAssignment $assignment, int $officeId, string $name): void
@@ -142,10 +222,14 @@ class StorageManager
         return DB::transaction(function () use ($user, $operation, $keys): array {
             $processed = 0;
             $skipped = [];
+            $filesToPurge = [];
             foreach ($keys as $key) {
-                [$kind, $id] = explode(':', $key);
+                [$kind, $id, $fingerprint] = array_pad(explode(':', $key, 3), 3, null);
                 $id = (int) $id;
-                if ($kind === 'photo') {
+                if ($kind === 'request-file') {
+                    abort_unless($operation === 'trash' && $fingerprint, 422);
+                    $this->trashRequestFile($user, $id, $fingerprint);
+                } elseif ($kind === 'photo') {
                     $query = $this->photoQuery($user)->where('p.attendance_event_id', $id);
                     $record = $query->lockForUpdate()->first(['p.attendance_event_id', 'p.deleted_at']);
                     abort_unless($record, 404);
@@ -185,7 +269,14 @@ class StorageManager
                     $record = DB::table('recycled_records')->where('id', $id)->where('kind', $kind)->lockForUpdate()->first();
                     abort_unless($record, 404);
                     Access::office($user, $record->office_id);
-                    if ($operation === 'restore') {
+                    if ($kind === 'request_attachment') {
+                        if ($operation === 'purge') {
+                            $filesToPurge[$key] = $record;
+
+                            continue;
+                        }
+                        $this->restoreRequestFile($user, $record);
+                    } elseif ($operation === 'restore') {
                         $payload = json_decode($record->payload, true, 512, JSON_THROW_ON_ERROR);
                         if (DB::table('employee_attendance_locations')->where('id', $payload['id'])->exists()
                             || DB::table('employee_attendance_locations')->where('employee_id', $payload['employee_id'])->where('attendance_location_id', $payload['attendance_location_id'])->where('valid_from', $payload['valid_from'])->exists()) {
@@ -197,6 +288,18 @@ class StorageManager
                     DB::table('recycled_records')->where('id', $id)->delete();
                 }
                 Access::audit($user, 'storage.'.$operation, $key);
+                $processed++;
+            }
+            foreach ($filesToPurge as $key => $record) {
+                $path = json_decode($record->payload, true, 512, JSON_THROW_ON_ERROR)['file']['path'];
+                $disk = Storage::disk('local');
+                if (! $disk->delete($path) && $disk->exists($path)) {
+                    $skipped[] = $record->title.' gagal dihapus dari penyimpanan.';
+
+                    continue;
+                }
+                DB::table('recycled_records')->where('id', $record->id)->delete();
+                Access::audit($user, 'storage.purge', $key);
                 $processed++;
             }
             if ($processed === 0 && $skipped !== []) {

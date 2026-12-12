@@ -54,6 +54,7 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::post('/admin/location-assignments/bulk', [AdminController::class, 'assign'])->name('locations.bulk');
     Route::post('/admin/storage/actions', [StorageController::class, 'update'])->name('storage.actions');
     Route::get('/admin/storage/photos/{event}', [StorageController::class, 'photo'])->name('storage.photo');
+    Route::get('/admin/storage/request-attachments/{id}', [StorageController::class, 'requestAttachment'])->whereNumber('id')->name('storage.request-attachment');
     Route::get('/admin/{page}', [AdminController::class, 'index'])->name('admin.page');
     Route::get('/admin/offices/{office}/locations', [AdminController::class, 'officeLocations'])->name('offices.locations');
     Route::post('/admin/offices', [AdminController::class, 'office']);
