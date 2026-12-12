@@ -2,12 +2,14 @@
 
 namespace App\Services;
 
+use App\Models\EmployeeRequest;
 use App\Models\LocationAssignment;
 use App\Models\Office;
 use App\Models\Shift;
 use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -41,7 +43,8 @@ class StorageManager
     public function data(User $user, array $filters): array
     {
         Access::manage($user);
-        $isBin = ($filters['storage_tab'] ?? '') === 'recycle';
+        $tab = $filters['storage_tab'] ?? 'documents';
+        $isBin = $tab === 'recycle';
         $live = $this->photoQuery($user)->whereNull('p.deleted_at');
         $bin = $this->recycleQuery($user);
         $summary = [
@@ -50,6 +53,18 @@ class StorageManager
             'recycled' => (clone $bin)->count(),
             'recycled_bytes' => (int) (clone $bin)->sum('bytes'),
         ];
+        if ($tab === 'requests') {
+            return ['rows' => $this->requestDocuments($user, $filters), 'summary' => $summary, 'tab' => $tab];
+        }
+
+        if (! $isBin) {
+            if (isset($filters['branch_id']) || isset($filters['office_id'])) {
+                $live->whereIn('s.employee_snapshot->office_id', app(ReportService::class)->offices($user, $filters));
+            }
+            if (! empty($filters['storage_action'])) {
+                $live->where('e.action', $filters['storage_action']);
+            }
+        }
         $query = $isBin ? $bin : $live->selectRaw("p.attendance_event_id as id, 'photo' as kind, employee.name as title, employee.nip as subtitle, e.action, e.server_time as captured_at, LENGTH(p.encrypted_photo) as bytes");
         $nameColumn = $isBin ? 'title' : 'employee.name';
         $dateColumn = $isBin ? 'deleted_at' : 's.work_date';
@@ -72,7 +87,40 @@ class StorageManager
             ];
         });
 
-        return ['rows' => $rows, 'summary' => $summary, 'tab' => $isBin ? 'recycle' : 'documents'];
+        return ['rows' => $rows, 'summary' => $summary, 'tab' => $tab];
+    }
+
+    private function requestDocuments(User $user, array $filters): LengthAwarePaginator
+    {
+        return EmployeeRequest::query()->whereIn('employee_requests.office_id', app(ReportService::class)->offices($user, $filters))
+            ->join('employees', 'employees.id', '=', 'employee_requests.employee_id')
+            ->join('offices', 'offices.id', '=', 'employee_requests.office_id')
+            ->where(fn ($query) => $query->where('employee_requests.attachment_path', '!=', '')
+                ->orWhereJsonLength('employee_requests.attachments', '>', 0))
+            ->orderByDesc('employee_requests.id')
+            ->paginate(24, [
+                'employee_requests.id', 'employee_requests.type', 'employee_requests.details', 'employee_requests.created_at',
+                'employee_requests.attachment_path', 'employee_requests.attachment_name', 'employee_requests.attachments',
+                'employees.name as employee_name', 'employees.nip', 'offices.name as office_name',
+            ])->withQueryString()->through(function (EmployeeRequest $request): array {
+                $files = [];
+                if ($legacy = $request->fileForDownload(null)) {
+                    $files[] = ['name' => $legacy['name'] ?: 'Lampiran', 'url' => route('requests.attachment', ['request' => $request->id], absolute: false)];
+                }
+                foreach ($request->attachment_files as $index => $file) {
+                    $files[] = [
+                        'name' => $file['name'],
+                        'url' => route('requests.attachment', ['request' => $request->id, 'index' => $index], absolute: false),
+                    ];
+                }
+
+                return [
+                    'id' => $request->id, 'employee_name' => $request->employee_name, 'nip' => $request->nip,
+                    'office_name' => $request->office_name, 'type' => $request->type,
+                    'leave_type_name' => $request->type === 'cuti' ? ($request->details['leave_type_name'] ?? null) : null,
+                    'created_at' => $request->created_at?->toISOString(), 'files' => $files,
+                ];
+            });
     }
 
     public function archiveAssignment(LocationAssignment $assignment, int $officeId, string $name): void

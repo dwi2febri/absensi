@@ -68,7 +68,7 @@ class AdminController extends Controller
             abort_unless(Access::global($r->user()), 403);
         }
         $validated = $r->validate(['from' => 'nullable|date_format:Y-m-d', 'to' => 'nullable|date_format:Y-m-d'.($r->filled('from') ? '|after_or_equal:from' : ''), 'similarity_range' => 'nullable|integer|in:0,25,50,75', 'branch_id' => 'nullable|integer', 'office_id' => 'nullable|integer', 'q' => 'nullable|string|max:100', 'status' => 'nullable|string|max:30', 'work_unit' => 'nullable|string|max:255', 'position' => 'nullable|string|max:255', 'job_level' => 'nullable|string|max:255', 'job_group' => 'nullable|string|max:255', 'employee_status' => 'nullable|in:active,inactive,all', 'per_page' => 'nullable|integer|in:15,25,50,100', 'leave_year' => 'nullable|integer|between:2020,2100', 'calendar_year' => 'nullable|integer|between:2020,2100',
-            'storage_tab' => 'nullable|in:documents,recycle', 'view' => 'nullable|in:recap', 'location_status' => 'nullable|in:available,missing', 'face_status' => 'nullable|in:registered,missing',
+            'storage_tab' => 'nullable|in:documents,requests,recycle', 'storage_action' => 'nullable|in:check-in,check-out', 'view' => 'nullable|in:recap', 'location_status' => 'nullable|in:available,missing', 'face_status' => 'nullable|in:registered,missing',
             'selected_request' => 'nullable|integer|min:1', 'request_type' => 'nullable|in:cuti,koreksi', 'audit_action' => 'nullable|string|max:100',
         ]);
         $filters = [...$validated, 'from' => $r->input('from') ?: today('Asia/Jakarta')->toDateString(), 'to' => $r->input('to') ?: ($r->input('from') ?: today('Asia/Jakarta')->toDateString())];

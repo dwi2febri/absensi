@@ -5,7 +5,9 @@ namespace Tests\Feature;
 use App\Models\AttendanceEvent;
 use App\Models\AttendanceLocation;
 use App\Models\AttendanceSession;
+use App\Models\Branch;
 use App\Models\Employee;
+use App\Models\EmployeeRequest;
 use App\Models\LocationAssignment;
 use App\Models\Office;
 use App\Models\Shift;
@@ -24,9 +26,9 @@ class StorageManagementTest extends TestCase
 {
     use LazilyRefreshDatabase;
 
-    private function photo(): AttendanceEvent
+    private function photo(?Office $office = null, string $action = 'check-in'): AttendanceEvent
     {
-        $employee = Employee::factory()->create();
+        $employee = Employee::factory()->create($office ? ['office_id' => $office->id] : []);
         $location = AttendanceLocation::factory()->create(['office_id' => $employee->office_id]);
         $session = AttendanceSession::create([
             'employee_id' => $employee->id, 'work_date' => '2026-12-07', 'status' => 'hadir',
@@ -35,7 +37,7 @@ class StorageManagementTest extends TestCase
         ]);
         $event = AttendanceEvent::create([
             'attendance_session_id' => $session->id, 'attendance_location_id' => $location->id,
-            'action' => 'check-in', 'server_time' => $session->check_in_at,
+            'action' => $action, 'server_time' => $session->check_in_at,
             'location_snapshot' => $location->toArray(), 'latitude' => -7, 'longitude' => 110,
             'accuracy_m' => 10, 'distance_m' => 5, 'face_result' => ['similarity_percent' => 95], 'device_id' => 'phone',
         ]);
@@ -47,6 +49,64 @@ class StorageManagementTest extends TestCase
     private function action(string $operation, array $items): TestResponse
     {
         return $this->from('/admin/storage')->post('/admin/storage/actions', ['operation' => $operation, 'items' => $items, 'confirmed' => true]);
+    }
+
+    public function test_attendance_documents_filter_by_historical_branch_cash_office_and_action(): void
+    {
+        $this->withoutVite();
+        $branch = Branch::create(['code' => '901', 'name' => 'Cabang Uji']);
+        $cashOffice = Office::factory()->create(['branch_id' => $branch->id, 'type' => 'KK']);
+        $mainOffice = Office::factory()->create(['branch_id' => $branch->id, 'type' => 'KC']);
+        $cashCheckout = $this->photo($cashOffice, 'check-out');
+        $this->photo($cashOffice);
+        $this->photo($mainOffice, 'check-out');
+        $this->photo(action: 'check-out');
+        $employeeId = AttendanceSession::findOrFail($cashCheckout->attendance_session_id)->employee_id;
+        Employee::whereKey($employeeId)->update(['office_id' => $mainOffice->id]);
+
+        $filter = '/admin/storage?branch_id='.$branch->id.'&storage_action=check-out';
+        $this->actingAs(User::factory()->create(['role' => 'super_admin']))->get($filter)->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->where('data.rows.total', 2));
+        $this->get($filter.'&office_id='.$cashOffice->id)->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->where('data.rows.total', 1)
+                ->where('data.rows.data.0.id', $cashCheckout->id)->where('data.rows.data.0.action', 'check-out'));
+    }
+
+    public function test_request_documents_lists_legacy_and_indexed_files_in_the_filtered_office_scope(): void
+    {
+        $this->withoutVite();
+        $branch = Branch::create(['code' => '901', 'name' => 'Cabang Uji']);
+        $office = Office::factory()->create(['branch_id' => $branch->id, 'type' => 'KK']);
+        $otherCashOffice = Office::factory()->create(['branch_id' => $branch->id, 'type' => 'KK']);
+        $admin = User::factory()->create(['role' => 'admin_sdm', 'all_offices' => false]);
+        DB::table('user_offices')->insert([
+            ['user_id' => $admin->id, 'office_id' => $office->id],
+            ['user_id' => $admin->id, 'office_id' => $otherCashOffice->id],
+        ]);
+        $employee = Employee::factory()->create(['office_id' => $otherCashOffice->id]);
+        $base = [
+            'employee_id' => $employee->id, 'office_id' => $office->id, 'approver_id' => $admin->id,
+            'type' => 'cuti', 'start_date' => '2026-12-12', 'end_date' => '2026-12-12', 'duration' => 1, 'reason' => 'Uji',
+        ];
+        $request = EmployeeRequest::create([
+            ...$base, 'attachment_name' => 'surat.pdf', 'attachment_path' => 'private-upload/surat.pdf',
+            'attachments' => [['path' => 'private-upload/bukti.jpg', 'name' => 'bukti.jpg', 'size' => 200]],
+        ]);
+        EmployeeRequest::create([...$base, 'attachments' => []]);
+        EmployeeRequest::create([...$base, 'office_id' => $otherCashOffice->id, 'attachment_name' => 'lain.pdf', 'attachment_path' => 'private-upload/lain.pdf']);
+        $outside = Office::factory()->create(['branch_id' => $branch->id, 'type' => 'KK']);
+        EmployeeRequest::create([...$base, 'office_id' => $outside->id, 'attachment_name' => 'luar.pdf', 'attachment_path' => 'private-upload/luar.pdf']);
+
+        $filter = '/admin/storage?storage_tab=requests&branch_id='.$branch->id;
+        $this->actingAs($admin)->get($filter)->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->where('data.rows.total', 2));
+        $this->get($filter.'&office_id='.$office->id.'&q=ignored&storage_action=check-out')->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->where('data.tab', 'requests')->where('data.rows.total', 1)
+                ->where('data.rows.data.0.office_name', $office->name)
+                ->where('data.rows.data.0.files', [
+                    ['name' => 'surat.pdf', 'url' => '/admin/requests/'.$request->id.'/attachment'],
+                    ['name' => 'bukti.jpg', 'url' => '/admin/requests/'.$request->id.'/attachment/0'],
+                ])->missing('data.rows.data.0.attachment_path'));
     }
 
     public function test_photo_can_be_recycled_previewed_and_restored_without_changing_attendance(): void

@@ -2,11 +2,22 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, router } from '@inertiajs/react';
 import { Folder, Image, LayoutGrid, List, RotateCcw, Trash2, X } from 'lucide-react';
-import { DataTable, Empty, Pagination, dateTime } from './components';
-import { DateControl } from './controls';
+import { DataTable, Empty, Pagination, dateTime, labels } from './components';
+import { DateControl, SelectControl } from './controls';
+import RequestAttachment from './request-attachment';
 
 type Item = { key: string; id: number; kind: string; title: string; subtitle: string; bytes: number; action?: string; captured_at?: string; deleted_at?: string; photo_url: string | null };
 type Operation = 'trash' | 'restore' | 'purge';
+type StorageTab = 'documents' | 'requests' | 'recycle';
+type StorageFilters = Partial<Record<'q' | 'from' | 'to' | 'branch_id' | 'office_id' | 'storage_action', string | number | null>>;
+type Office = { id: number; code: string; name: string; type: string; branch_id: number | null };
+type Branch = Pick<Office, 'id' | 'code' | 'name'>;
+type RequestDocument = { id: number; employee_name: string; nip: string; office_name: string; type: string; leave_type_name: string | null; created_at?: string; files: { name: string; url: string }[] };
+const tabs: { id: StorageTab; label: string; href: string }[] = [
+    { id: 'documents', label: 'Dokumen absensi', href: '/admin/storage' },
+    { id: 'requests', label: 'Dokumen pengajuan', href: '/admin/storage?storage_tab=requests' },
+    { id: 'recycle', label: 'Recycle bin', href: '/admin/storage?storage_tab=recycle' },
+];
 const size = (bytes: number) => bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${(bytes / 1024).toFixed(1)} KB`;
 const kinds: Record<string, string> = { photo: 'Foto absensi', office: 'Kantor', shift: 'Pola jadwal', assignment: 'Penugasan lokasi' };
 
@@ -26,10 +37,64 @@ function StorageDialog({ title, close, children }: { title: string; close: () =>
     </dialog>, document.body);
 }
 
-export default function StoragePage({ data, filters }: { data: any; filters: any }) {
+function StorageFilterForm({ tab, filters, offices, branches }: { tab: StorageTab; filters: StorageFilters; offices: Office[]; branches: Branch[] }) {
+    const [query, setQuery] = useState(String(filters.q ?? ''));
+    const [from, setFrom] = useState(String(filters.from ?? ''));
+    const [to, setTo] = useState(String(filters.to ?? ''));
+    const [branch, setBranch] = useState(String(filters.branch_id ?? ''));
+    const [office, setOffice] = useState(String(filters.office_id ?? ''));
+    const [action, setAction] = useState(String(filters.storage_action ?? ''));
+    const cashOffices = offices.filter(item => item.type === 'KK' && (!branch || String(item.branch_id) === branch));
+    const resetUrl = tabs.find(item => item.id === tab)?.href ?? '/admin/storage';
+
+    return <form onSubmit={event => {
+        event.preventDefault();
+        router.get('/admin/storage', {
+            storage_tab: tab,
+            ...(tab !== 'requests' ? { q: query, from, to } : {}),
+            ...(tab !== 'recycle' ? { branch_id: branch, office_id: office } : {}),
+            ...(tab === 'documents' ? { storage_action: action } : {}),
+        }, { preserveState: true, preserveScroll: true });
+    }} className="panel flex flex-wrap items-end gap-4 p-5">
+        {tab !== 'requests' && <label className="min-w-48 flex-1">Cari nama<input className="mt-2 w-full" value={query} onChange={event => setQuery(event.target.value)} placeholder="Nama pegawai atau data" maxLength={100}/></label>}
+        {tab !== 'recycle' && <>
+            <label className="w-full sm:w-48">Cabang<SelectControl label="Cabang" value={branch} onChange={value => { setBranch(String(value)); setOffice(''); }}
+                options={[{ value: '', label: 'Semua cabang' }, ...branches.map(item => ({ value: item.id, label: `${item.code} · ${item.name}` }))]}/></label>
+            <label className="w-full sm:w-48">Kantor kas<SelectControl label="Kantor kas" value={office} onChange={value => setOffice(String(value))} disabled={!cashOffices.length}
+                options={[{ value: '', label: 'Semua kantor kas' }, ...cashOffices.map(item => ({ value: item.id, label: `${item.code} · ${item.name}` }))]}/></label>
+        </>}
+        {tab === 'documents' && <label className="w-full sm:w-40">Jenis presensi<SelectControl label="Jenis presensi" value={action} onChange={value => setAction(String(value))}
+            options={[{ value: '', label: 'Semua presensi' }, { value: 'check-in', label: 'Clock In' }, { value: 'check-out', label: 'Clock Out' }]}/></label>}
+        {tab !== 'requests' && <>
+            <label>Dari tanggal<div className="mt-2"><DateControl label="Dari tanggal" value={from} onChange={setFrom}/></div></label>
+            <label>Sampai tanggal<div className="mt-2"><DateControl label="Sampai tanggal" value={to} onChange={setTo}/></div></label>
+        </>}
+        <button className="primary" type="submit">Terapkan</button><Link href={resetUrl} className="secondary">Reset</Link>
+    </form>;
+}
+
+function RequestDocuments({ rows }: { rows: any }) {
+    const requests: RequestDocument[] = rows.data;
+    return <section className="panel">
+        <DataTable headers={['Pegawai / NIP', 'Kantor', 'Jenis pengajuan', 'Diajukan (WIB)', 'Lampiran']} empty={!requests.length}
+            emptyTitle="Belum ada dokumen pengajuan" emptyDescription="Lampiran dari pengajuan pegawai akan tampil di sini.">
+            {requests.map(request => <tr key={request.id}>
+                <td><strong>{request.employee_name}</strong><small className="cell-sub">{request.nip}</small></td>
+                <td>{request.office_name}</td>
+                <td>{request.leave_type_name || labels[request.type] || request.type}</td>
+                <td className="whitespace-nowrap">{dateTime(request.created_at)}</td>
+                <td>{request.files.map(file => <RequestAttachment key={file.url} url={file.url} name={file.name}/>)}</td>
+            </tr>)}
+        </DataTable>
+        <Pagination rows={rows}/>
+    </section>;
+}
+
+export default function StoragePage({ data, filters, offices, branches }: { data: any; filters: StorageFilters; offices: Office[]; branches: Branch[] }) {
     const isBin = data.tab === 'recycle';
+    const isRequests = data.tab === 'requests';
     const averagePhotoBytes = data.summary.photos > 0 ? data.summary.photo_bytes / data.summary.photos : 0;
-    const items: Item[] = data.rows.data;
+    const items: Item[] = isRequests ? [] : data.rows.data;
     const [layout, setLayout] = useState<'grid' | 'list'>(() => {
         try {
             return typeof window !== 'undefined' && window.localStorage.getItem('siabsen.storage.layout') === 'list' ? 'list' : 'grid';
@@ -49,9 +114,6 @@ export default function StoragePage({ data, filters }: { data: any; filters: any
     const [confirmation, setConfirmation] = useState<{ operation: Operation; keys: string[] } | null>(null);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
-    const [query, setQuery] = useState(filters.q || '');
-    const [from, setFrom] = useState(filters.from || '');
-    const [to, setTo] = useState(filters.to || '');
     const rowKeys = items.map(item => item.key).join(',');
     useEffect(() => { setSelected([]); }, [rowKeys, isBin]);
     const toggle = (key: string) => setSelected(current => current.includes(key) ? current.filter(value => value !== key) : [...current, key]);
@@ -66,10 +128,6 @@ export default function StoragePage({ data, filters }: { data: any; filters: any
             onFinish: () => setBusy(false),
         });
     };
-    const filter = (event: React.FormEvent) => {
-        event.preventDefault();
-        router.get('/admin/storage', { storage_tab: data.tab, q: query, from, to }, { preserveState: true, preserveScroll: true });
-    };
     const allChecked = items.length > 0 && items.every(item => selected.includes(item.key));
     return <div className="space-y-5">
         <div className="grid gap-4 sm:grid-cols-3">
@@ -77,17 +135,12 @@ export default function StoragePage({ data, filters }: { data: any; filters: any
             <section className="panel p-5"><div className="flex items-center gap-2 text-slate-500"><Trash2 size={18}/>Recycle bin</div><p className="mt-3 text-2xl font-semibold">{data.summary.recycled.toLocaleString('id-ID')}</p><small>{size(data.summary.recycled_bytes)} masih tersimpan</small></section>
             <section className="panel p-5"><div className="flex items-center gap-2 font-semibold"><Folder size={18}/>Kelola penyimpanan</div><p className="mt-3 text-sm text-slate-500">Foto yang dihapus masuk ke recycle bin. Hapus permanen untuk membersihkan data; transaksi absensi tetap tersimpan.</p></section>
         </div>
-        <div className="flex gap-2 border-b border-slate-200 pb-3">
-            <Link href="/admin/storage" className={isBin ? 'secondary' : 'primary'}>Dokumen</Link>
-            <Link href="/admin/storage?storage_tab=recycle" className={isBin ? 'primary' : 'secondary'}>Recycle bin</Link>
-        </div>
-        <form onSubmit={filter} className="panel flex flex-wrap items-end gap-4 p-5">
-            <label className="min-w-48 flex-1">Cari nama<input className="mt-2 w-full" value={query} onChange={event => setQuery(event.target.value)} placeholder="Nama pegawai atau data…"/></label>
-            <label>Dari tanggal<div className="mt-2"><DateControl label="Dari tanggal" value={from} onChange={setFrom}/></div></label>
-            <label>Sampai tanggal<div className="mt-2"><DateControl label="Sampai tanggal" value={to} onChange={setTo}/></div></label>
-            <button className="primary" type="submit">Terapkan</button><Link href={isBin ? '/admin/storage?storage_tab=recycle' : '/admin/storage'} className="secondary">Reset</Link>
-        </form>
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        <nav aria-label="Tab penyimpanan" className="flex flex-wrap gap-2 border-b border-slate-200 pb-3">
+            {tabs.map(tab => <Link key={tab.id} href={tab.href} className={data.tab === tab.id ? 'primary' : 'secondary'}
+                aria-current={data.tab === tab.id ? 'page' : undefined}>{tab.label}</Link>)}
+        </nav>
+        <StorageFilterForm key={JSON.stringify([data.tab, filters])} tab={data.tab} filters={filters} offices={offices} branches={branches}/>
+        {!isRequests && <div className="flex flex-wrap items-center justify-between gap-3">
             <label className="flex items-center gap-2"><input type="checkbox" checked={allChecked} disabled={!items.length} onChange={() => setSelected(allChecked ? [] : items.map(item => item.key))}/>Pilih halaman ini <span className="muted">({selected.length} dipilih)</span></label>
             <div className="flex flex-wrap items-center gap-3">
                 {!isBin && <div role="group" aria-label="Tampilan foto" className="flex gap-1 rounded-lg border border-slate-200 p-1">
@@ -96,8 +149,8 @@ export default function StoragePage({ data, filters }: { data: any; filters: any
                 </div>}
                 {isBin && <button type="button" className="secondary" disabled={!selected.length} onClick={() => ask('restore', selected)}><RotateCcw size={16}/>Pulihkan</button>}<button type="button" className="secondary" disabled={!selected.length} onClick={() => ask(isBin ? 'purge' : 'trash', selected)}><Trash2 size={16}/>{isBin ? 'Hapus permanen' : 'Hapus foto'}</button>
             </div>
-        </div>
-        {isBin ? <section className="panel"><DataTable headers={['Pilih', 'Nama data', 'Jenis', 'Dihapus pada (WIB)', 'Ukuran', 'Tindakan']} empty={!items.length} emptyTitle="Recycle bin kosong" emptyDescription="Data yang dihapus akan ditampilkan di sini.">
+        </div>}
+        {isRequests ? <RequestDocuments rows={data.rows}/> : isBin ? <section className="panel"><DataTable headers={['Pilih', 'Nama data', 'Jenis', 'Dihapus pada (WIB)', 'Ukuran', 'Tindakan']} empty={!items.length} emptyTitle="Recycle bin kosong" emptyDescription="Data yang dihapus akan ditampilkan di sini.">
             {items.map(item => <tr key={item.key}><td><input type="checkbox" aria-label={`Pilih ${item.title}`} checked={selected.includes(item.key)} onChange={() => toggle(item.key)}/></td><td><strong>{item.title}</strong><small className="cell-sub">{item.subtitle}</small></td><td>{kinds[item.kind] || item.kind}</td><td>{dateTime(item.deleted_at)}</td><td>{size(item.bytes)}</td><td><div className="flex flex-wrap gap-2">{item.photo_url && <button type="button" className="text-button" onClick={() => setPreview(item)}>Preview</button>}<button type="button" className="text-button" onClick={() => ask('restore', [item.key])}>Pulihkan</button><button type="button" className="text-button" onClick={() => ask('purge', [item.key])}>Hapus permanen</button></div></td></tr>)}
         </DataTable><Pagination rows={data.rows}/></section> : <section>
             {!items.length ? <div className="panel"><Empty title="Belum ada foto absensi" description="Coba ubah pencarian atau rentang tanggal."/></div> : layout === 'list' ? <div className="panel"><DataTable headers={['Pilih', 'Foto', 'Pegawai / NIP', 'Presensi', 'Waktu (WIB)', 'Ukuran', 'Tindakan']}>
