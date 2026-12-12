@@ -9,6 +9,7 @@ import RequestAttachment from './request-attachment';
 type Item = { key: string; id: number; kind: string; title: string; subtitle: string; bytes: number; action?: string; captured_at?: string; deleted_at?: string; photo_url: string | null };
 type Operation = 'trash' | 'restore' | 'purge';
 type StorageTab = 'documents' | 'requests' | 'recycle';
+type StorageLayout = 'grid' | 'list';
 type StorageFilters = Partial<Record<'q' | 'from' | 'to' | 'branch_id' | 'office_id' | 'storage_action', string | number | null>>;
 type Office = { id: number; code: string; name: string; type: string; branch_id: number | null };
 type Branch = Pick<Office, 'id' | 'code' | 'name'>;
@@ -73,19 +74,36 @@ function StorageFilterForm({ tab, filters, offices, branches }: { tab: StorageTa
     </form>;
 }
 
-function RequestDocuments({ rows }: { rows: any }) {
+function RequestDocuments({ rows, layout }: { rows: any; layout: StorageLayout }) {
     const requests: RequestDocument[] = rows.data;
-    return <section className="panel">
-        <DataTable headers={['Pegawai / NIP', 'Kantor', 'Jenis pengajuan', 'Diajukan (WIB)', 'Lampiran']} empty={!requests.length}
-            emptyTitle="Belum ada dokumen pengajuan" emptyDescription="Lampiran dari pengajuan pegawai akan tampil di sini.">
-            {requests.map(request => <tr key={request.id}>
-                <td><strong>{request.employee_name}</strong><small className="cell-sub">{request.nip}</small></td>
-                <td>{request.office_name}</td>
-                <td>{request.leave_type_name || labels[request.type] || request.type}</td>
-                <td className="whitespace-nowrap">{dateTime(request.created_at)}</td>
-                <td>{request.files.map(file => <RequestAttachment key={file.url} url={file.url} name={file.name}/>)}</td>
-            </tr>)}
-        </DataTable>
+    const isGrid = layout === 'grid' && requests.length > 0;
+    const entries = requests.map(request => {
+        const type = request.leave_type_name || labels[request.type] || request.type;
+        const date = dateTime(request.created_at);
+        const attachments = request.files.map(file => <RequestAttachment key={file.url} url={file.url} name={file.name}/>);
+
+        return isGrid ? <article key={request.id} className="panel min-w-0 overflow-hidden">
+            <header className="space-y-1 border-b border-slate-200 bg-slate-50 p-4">
+                <h3 className="wrap-anywhere">{request.employee_name}</h3>
+                <p className="muted text-sm">{request.nip} · {request.office_name}</p>
+                <p className="text-sm">{type} · {date} WIB</p>
+            </header>
+            <div className="space-y-2 p-4">{attachments}</div>
+        </article> : <tr key={request.id}>
+            <td><strong>{request.employee_name}</strong><small className="cell-sub">{request.nip}</small></td>
+            <td>{request.office_name}</td>
+            <td>{type}</td>
+            <td className="whitespace-nowrap">{date}</td>
+            <td>{attachments}</td>
+        </tr>;
+    });
+
+    return <section className={isGrid ? undefined : 'panel'}>
+        {isGrid ? <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{entries}</div> :
+            <DataTable headers={['Pegawai / NIP', 'Kantor', 'Jenis pengajuan', 'Diajukan (WIB)', 'Lampiran']} empty={!requests.length}
+                emptyTitle="Belum ada dokumen pengajuan" emptyDescription="Lampiran dari pengajuan pegawai akan tampil di sini.">
+                {entries}
+            </DataTable>}
         <Pagination rows={rows}/>
     </section>;
 }
@@ -95,7 +113,7 @@ export default function StoragePage({ data, filters, offices, branches }: { data
     const isRequests = data.tab === 'requests';
     const averagePhotoBytes = data.summary.photos > 0 ? data.summary.photo_bytes / data.summary.photos : 0;
     const items: Item[] = isRequests ? [] : data.rows.data;
-    const [layout, setLayout] = useState<'grid' | 'list'>(() => {
+    const [layout, setLayout] = useState<StorageLayout>(() => {
         try {
             return typeof window !== 'undefined' && window.localStorage.getItem('siabsen.storage.layout') === 'list' ? 'list' : 'grid';
         } catch {
@@ -140,17 +158,18 @@ export default function StoragePage({ data, filters, offices, branches }: { data
                 aria-current={data.tab === tab.id ? 'page' : undefined}>{tab.label}</Link>)}
         </nav>
         <StorageFilterForm key={JSON.stringify([data.tab, filters])} tab={data.tab} filters={filters} offices={offices} branches={branches}/>
-        {!isRequests && <div className="flex flex-wrap items-center justify-between gap-3">
-            <label className="flex items-center gap-2"><input type="checkbox" checked={allChecked} disabled={!items.length} onChange={() => setSelected(allChecked ? [] : items.map(item => item.key))}/>Pilih halaman ini <span className="muted">({selected.length} dipilih)</span></label>
+        <div className={`flex flex-wrap items-center gap-3 ${isRequests ? 'justify-end' : 'justify-between'}`}>
+            {!isRequests && <label className="flex items-center gap-2"><input type="checkbox" checked={allChecked} disabled={!items.length} onChange={() => setSelected(allChecked ? [] : items.map(item => item.key))}/>Pilih halaman ini <span className="muted">({selected.length} dipilih)</span></label>}
             <div className="flex flex-wrap items-center gap-3">
-                {!isBin && <div role="group" aria-label="Tampilan foto" className="flex gap-1 rounded-lg border border-slate-200 p-1">
+                {!isBin && <div role="group" aria-label={isRequests ? 'Tampilan dokumen pengajuan' : 'Tampilan foto'} className="flex gap-1 rounded-lg border border-slate-200 p-1">
                     <button type="button" className={layout === 'grid' ? 'primary' : 'secondary'} aria-pressed={layout === 'grid'} onClick={() => setLayout('grid')}><LayoutGrid size={16}/>Grid</button>
                     <button type="button" className={layout === 'list' ? 'primary' : 'secondary'} aria-pressed={layout === 'list'} onClick={() => setLayout('list')}><List size={16}/>Daftar</button>
                 </div>}
-                {isBin && <button type="button" className="secondary" disabled={!selected.length} onClick={() => ask('restore', selected)}><RotateCcw size={16}/>Pulihkan</button>}<button type="button" className="secondary" disabled={!selected.length} onClick={() => ask(isBin ? 'purge' : 'trash', selected)}><Trash2 size={16}/>{isBin ? 'Hapus permanen' : 'Hapus foto'}</button>
+                {isBin && <button type="button" className="secondary" disabled={!selected.length} onClick={() => ask('restore', selected)}><RotateCcw size={16}/>Pulihkan</button>}
+                {!isRequests && <button type="button" className="secondary" disabled={!selected.length} onClick={() => ask(isBin ? 'purge' : 'trash', selected)}><Trash2 size={16}/>{isBin ? 'Hapus permanen' : 'Hapus foto'}</button>}
             </div>
-        </div>}
-        {isRequests ? <RequestDocuments rows={data.rows}/> : isBin ? <section className="panel"><DataTable headers={['Pilih', 'Nama data', 'Jenis', 'Dihapus pada (WIB)', 'Ukuran', 'Tindakan']} empty={!items.length} emptyTitle="Recycle bin kosong" emptyDescription="Data yang dihapus akan ditampilkan di sini.">
+        </div>
+        {isRequests ? <RequestDocuments rows={data.rows} layout={layout}/> : isBin ? <section className="panel"><DataTable headers={['Pilih', 'Nama data', 'Jenis', 'Dihapus pada (WIB)', 'Ukuran', 'Tindakan']} empty={!items.length} emptyTitle="Recycle bin kosong" emptyDescription="Data yang dihapus akan ditampilkan di sini.">
             {items.map(item => <tr key={item.key}><td><input type="checkbox" aria-label={`Pilih ${item.title}`} checked={selected.includes(item.key)} onChange={() => toggle(item.key)}/></td><td><strong>{item.title}</strong><small className="cell-sub">{item.subtitle}</small></td><td>{kinds[item.kind] || item.kind}</td><td>{dateTime(item.deleted_at)}</td><td>{size(item.bytes)}</td><td><div className="flex flex-wrap gap-2">{item.photo_url && <button type="button" className="text-button" onClick={() => setPreview(item)}>Preview</button>}<button type="button" className="text-button" onClick={() => ask('restore', [item.key])}>Pulihkan</button><button type="button" className="text-button" onClick={() => ask('purge', [item.key])}>Hapus permanen</button></div></td></tr>)}
         </DataTable><Pagination rows={data.rows}/></section> : <section>
             {!items.length ? <div className="panel"><Empty title="Belum ada foto absensi" description="Coba ubah pencarian atau rentang tanggal."/></div> : layout === 'list' ? <div className="panel"><DataTable headers={['Pilih', 'Foto', 'Pegawai / NIP', 'Presensi', 'Waktu (WIB)', 'Ukuran', 'Tindakan']}>
