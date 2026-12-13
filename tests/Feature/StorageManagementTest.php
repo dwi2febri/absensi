@@ -76,6 +76,7 @@ class StorageManagementTest extends TestCase
     public function test_request_documents_lists_legacy_and_indexed_files_in_the_filtered_office_scope(): void
     {
         $this->withoutVite();
+        Storage::fake('local')->put('private-upload/surat.pdf', str_repeat('a', 100));
         $branch = Branch::create(['code' => '901', 'name' => 'Cabang Uji']);
         $office = Office::factory()->create(['branch_id' => $branch->id, 'type' => 'KK']);
         $otherCashOffice = Office::factory()->create(['branch_id' => $branch->id, 'type' => 'KK']);
@@ -94,18 +95,20 @@ class StorageManagementTest extends TestCase
             'attachments' => [['path' => 'private-upload/bukti.jpg', 'name' => 'bukti.jpg', 'size' => 200]],
         ]);
         EmployeeRequest::create([...$base, 'attachments' => []]);
-        EmployeeRequest::create([...$base, 'office_id' => $otherCashOffice->id, 'attachment_name' => 'lain.pdf', 'attachment_path' => 'private-upload/lain.pdf']);
+        EmployeeRequest::create([...$base, 'office_id' => $otherCashOffice->id, 'attachment_name' => 'lain.pdf', 'attachment_path' => 'private-upload/lain.pdf', 'attachment_size' => 300]);
         $outside = Office::factory()->create(['branch_id' => $branch->id, 'type' => 'KK']);
-        EmployeeRequest::create([...$base, 'office_id' => $outside->id, 'attachment_name' => 'luar.pdf', 'attachment_path' => 'private-upload/luar.pdf']);
+        EmployeeRequest::create([...$base, 'office_id' => $outside->id, 'attachment_name' => 'luar.pdf', 'attachment_path' => 'private-upload/luar.pdf', 'attachment_size' => 400]);
 
         $filter = '/admin/storage?storage_tab=requests&branch_id='.$branch->id;
         $this->actingAs($admin)->get($filter)->assertOk()
             ->assertInertia(fn (Assert $page) => $page->where('data.rows.total', 2));
         $this->get($filter.'&office_id='.$office->id.'&q=ignored&storage_action=check-out')->assertOk()
             ->assertInertia(fn (Assert $page) => $page->where('data.tab', 'requests')->where('data.rows.total', 1)
+                ->where('data.summary.request_files', 3)->where('data.summary.request_file_bytes', 600)
                 ->where('data.rows.data.0.office_name', $office->name)
                 ->has('data.rows.data.0.files', 2)
                 ->where('data.rows.data.0.files.0.name', 'surat.pdf')->where('data.rows.data.0.files.1.name', 'bukti.jpg')
+                ->where('data.rows.data.0.files.0.bytes', 100)->where('data.rows.data.0.files.1.bytes', 200)
                 ->where('data.rows.data.0.files.0.key', 'request-file:'.$request->id.':'.hash('sha256', 'private-upload/surat.pdf'))
                 ->missing('data.rows.data.0.files.0.path')->missing('data.rows.data.0.attachment_path'));
     }
@@ -148,7 +151,8 @@ class StorageManagementTest extends TestCase
         $this->assertSame(['second.jpg'], array_column($request->fresh()->attachment_files, 'name'));
         $disk->assertExists(['requests/legacy.jpg', 'requests/first.jpg']);
         $this->get('/admin/storage?storage_tab=recycle')->assertInertia(fn (Assert $page) => $page
-            ->where('data.rows.total', 2)->where('data.summary.recycled_bytes', strlen($jpeg) * 2));
+            ->where('data.rows.total', 2)->where('data.summary.recycled_bytes', strlen($jpeg) * 2)
+            ->where('data.summary.request_files', 1)->where('data.summary.request_file_bytes', strlen($jpeg)));
 
         $records = DB::table('recycled_records')->where('kind', 'request_attachment')->pluck('id', 'title');
         $this->get(route('storage.request-attachment', ['id' => $records['first.jpg'], 'preview' => 1]))->assertOk()->assertHeader('Content-Type', 'image/jpeg');

@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, router } from '@inertiajs/react';
-import { Folder, Image, LayoutGrid, List, RotateCcw, Trash2, X } from 'lucide-react';
+import { FileText, Folder, Image, LayoutGrid, List, RotateCcw, Trash2, X } from 'lucide-react';
 import { DataTable, Empty, Pagination, dateTime, labels } from './components';
 import { DateControl, SelectControl } from './controls';
 import RequestAttachment from './request-attachment';
@@ -13,7 +13,7 @@ type StorageLayout = 'grid' | 'list';
 type StorageFilters = Partial<Record<'q' | 'from' | 'to' | 'branch_id' | 'office_id' | 'storage_action', string | number | null>>;
 type Office = { id: number; code: string; name: string; type: string; branch_id: number | null };
 type Branch = Pick<Office, 'id' | 'code' | 'name'>;
-type AttachmentFile = { key: string; name: string; url: string };
+type AttachmentFile = { key: string; name: string; url: string; bytes: number };
 type RequestDocument = { employee_name: string; nip: string; office_name: string; type: string; leave_type_name: string | null; created_at?: string; files: AttachmentFile[] };
 const tabs: { id: StorageTab; label: string; href: string }[] = [
     { id: 'documents', label: 'Dokumen absensi', href: '/admin/storage' },
@@ -89,19 +89,20 @@ function RequestDocuments({ rows, files, layout, selected, toggle }: { rows: any
                 <p className="muted text-sm">{request.nip} · {request.office_name}</p>
                 <p className="text-sm">{type} · {date} WIB</p>
             </header>
-            <div className="p-4">{attachment}</div>
+            <div className="p-4">{attachment}<small className="muted mt-2 block">{size(file.bytes)}</small></div>
         </article> : <tr key={file.key}>
             <td><strong>{request.employee_name}</strong><small className="cell-sub">{request.nip}</small></td>
             <td>{request.office_name}</td>
             <td>{type}</td>
             <td className="whitespace-nowrap">{date}</td>
             <td>{attachment}</td>
+            <td className="whitespace-nowrap">{size(file.bytes)}</td>
         </tr>;
     });
 
     return <section className={isGrid ? undefined : 'panel'}>
         {isGrid ? <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{entries}</div> :
-            <DataTable headers={['Pegawai / NIP', 'Kantor', 'Jenis pengajuan', 'Diajukan (WIB)', 'Lampiran']} empty={!files.length}
+            <DataTable headers={['Pegawai / NIP', 'Kantor', 'Jenis pengajuan', 'Diajukan (WIB)', 'Lampiran', 'Ukuran']} empty={!files.length}
                 emptyTitle="Belum ada dokumen pengajuan" emptyDescription="Lampiran dari pengajuan pegawai akan tampil di sini.">
                 {entries}
             </DataTable>}
@@ -113,6 +114,7 @@ export default function StoragePage({ data, filters, offices, branches }: { data
     const isBin = data.tab === 'recycle';
     const isRequests = data.tab === 'requests';
     const averagePhotoBytes = data.summary.photos > 0 ? data.summary.photo_bytes / data.summary.photos : 0;
+    const averageRequestFileBytes = data.summary.request_files > 0 ? data.summary.request_file_bytes / data.summary.request_files : 0;
     const items: Item[] = isRequests ? [] : data.rows.data;
     const requestFiles = isRequests ? (data.rows.data as RequestDocument[]).flatMap(request => request.files.map(file => ({request, file}))) : [];
     const visibleKeys = isRequests ? requestFiles.map(({file}) => file.key) : items.map(item => item.key);
@@ -152,8 +154,9 @@ export default function StoragePage({ data, filters, offices, branches }: { data
     };
     const allChecked = visibleKeys.length > 0 && visibleKeys.every(key => selected.includes(key));
     return <div className="space-y-5">
-        <div className="grid gap-4 sm:grid-cols-3">
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
             <section className="panel p-5"><div className="flex items-center gap-2 text-slate-500"><Image size={18}/>Foto absensi</div><p className="mt-3 text-2xl font-semibold">{data.summary.photos.toLocaleString('id-ID')}</p><small>{size(data.summary.photo_bytes)} tersimpan</small><p className="mt-2 text-sm text-slate-500">Rata-rata {size(averagePhotoBytes)} / foto tersimpan</p></section>
+            <section className="panel p-5"><div className="flex items-center gap-2 text-slate-500"><FileText size={18}/>Dokumen pengajuan</div><p className="mt-3 text-2xl font-semibold">{data.summary.request_files.toLocaleString('id-ID')}</p><small>{size(data.summary.request_file_bytes)} tersimpan</small><p className="mt-2 text-sm text-slate-500">Rata-rata {size(averageRequestFileBytes)} / file tersimpan</p></section>
             <section className="panel p-5"><div className="flex items-center gap-2 text-slate-500"><Trash2 size={18}/>Recycle bin</div><p className="mt-3 text-2xl font-semibold">{data.summary.recycled.toLocaleString('id-ID')}</p><small>{size(data.summary.recycled_bytes)} masih tersimpan</small></section>
             <section className="panel p-5"><div className="flex items-center gap-2 font-semibold"><Folder size={18}/>Kelola penyimpanan</div><p className="mt-3 text-sm text-slate-500">Foto absensi dan lampiran pengajuan yang dihapus masuk ke Recycle bin. Hapus permanen untuk mengosongkan penyimpanan.</p></section>
         </div>

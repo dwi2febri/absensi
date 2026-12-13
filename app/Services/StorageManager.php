@@ -8,6 +8,7 @@ use App\Models\Office;
 use App\Models\Shift;
 use App\Models\User;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
@@ -54,6 +55,7 @@ class StorageManager
             'photo_bytes' => (int) (clone $live)->sum(DB::raw('LENGTH(p.encrypted_photo)')),
             'recycled' => (clone $bin)->count(),
             'recycled_bytes' => (int) (clone $bin)->sum('bytes'),
+            ...$this->requestDocumentSummary($user),
         ];
         if ($tab === 'requests') {
             return ['rows' => $this->requestDocuments($user, $filters), 'summary' => $summary, 'tab' => $tab];
@@ -93,17 +95,42 @@ class StorageManager
         return ['rows' => $rows, 'summary' => $summary, 'tab' => $tab];
     }
 
-    private function requestDocuments(User $user, array $filters): LengthAwarePaginator
+    /** @return EloquentBuilder<EmployeeRequest> */
+    private function requestDocumentQuery(User $user, array $filters): EloquentBuilder
     {
         return EmployeeRequest::query()->whereIn('employee_requests.office_id', app(ReportService::class)->offices($user, $filters))
+            ->where(fn (EloquentBuilder $query) => $query->where('employee_requests.attachment_path', '!=', '')
+                ->orWhereJsonLength('employee_requests.attachments', '>', 0));
+    }
+
+    /** @return array{request_files: int, request_file_bytes: int} */
+    private function requestDocumentSummary(User $user): array
+    {
+        $count = 0;
+        $bytes = 0;
+        $requests = $this->requestDocumentQuery($user, [])
+            ->select(['id', 'attachment_path', 'attachment_name', 'attachment_size', 'attachment_mime', 'attachments'])
+            ->lazyById();
+
+        foreach ($requests as $request) {
+            foreach ($this->requestFiles($request) as $file) {
+                $count++;
+                $bytes += $this->requestFileSize($file);
+            }
+        }
+
+        return ['request_files' => $count, 'request_file_bytes' => $bytes];
+    }
+
+    private function requestDocuments(User $user, array $filters): LengthAwarePaginator
+    {
+        return $this->requestDocumentQuery($user, $filters)
             ->join('employees', 'employees.id', '=', 'employee_requests.employee_id')
             ->join('offices', 'offices.id', '=', 'employee_requests.office_id')
-            ->where(fn ($query) => $query->where('employee_requests.attachment_path', '!=', '')
-                ->orWhereJsonLength('employee_requests.attachments', '>', 0))
             ->orderByDesc('employee_requests.id')
             ->paginate(20, [
                 'employee_requests.id', 'employee_requests.type', 'employee_requests.details', 'employee_requests.created_at',
-                'employee_requests.attachment_path', 'employee_requests.attachment_name', 'employee_requests.attachments',
+                'employee_requests.attachment_path', 'employee_requests.attachment_name', 'employee_requests.attachment_size', 'employee_requests.attachment_mime', 'employee_requests.attachments',
                 'employees.name as employee_name', 'employees.nip', 'offices.name as office_name',
             ])->withQueryString()->through(function (EmployeeRequest $request): array {
                 $files = [];
@@ -112,6 +139,7 @@ class StorageManager
                     $files[] = [
                         'key' => 'request-file:'.$request->id.':'.$fingerprint,
                         'name' => $file['name'] ?: 'Lampiran',
+                        'bytes' => $this->requestFileSize($file),
                         'url' => route('requests.attachment', ['request' => $request->id, 'index' => $index === 'legacy' ? null : $index, 'file' => $fingerprint], absolute: false),
                     ];
                 }
@@ -123,6 +151,17 @@ class StorageManager
                     'created_at' => $request->created_at?->toISOString(), 'files' => $files,
                 ];
             });
+    }
+
+    private function requestFileSize(array $file): int
+    {
+        if (isset($file['size'])) {
+            return (int) $file['size'];
+        }
+
+        $disk = Storage::disk('local');
+
+        return $disk->exists($file['path']) ? $disk->size($file['path']) : 0;
     }
 
     private function requestFiles(EmployeeRequest $request): array
@@ -146,8 +185,7 @@ class StorageManager
                 continue;
             }
             $file['name'] = $file['name'] ?: 'Lampiran';
-            $disk = Storage::disk('local');
-            $file['size'] ??= $disk->exists($file['path']) ? $disk->size($file['path']) : 0;
+            $file['size'] = $this->requestFileSize($file);
             DB::table('recycled_records')->insert([
                 'kind' => 'request_attachment', 'source_id' => $request->id, 'office_id' => $request->office_id,
                 'title' => $file['name'], 'payload' => json_encode(['legacy' => $index === 'legacy', 'file' => $file], JSON_THROW_ON_ERROR), 'deleted_at' => now(),
