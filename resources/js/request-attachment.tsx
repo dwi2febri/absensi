@@ -2,7 +2,7 @@ import React, {useEffect, useId, useRef, useState} from 'react';
 import {Download, Eye, FileText, X} from 'lucide-react';
 
 type Attachment = {url: string; name: string};
-const previewUrl = (url: string) => `${url}${url.includes('?') ? '&' : '?'}preview=1`;
+const attachmentUrl = (url: string, mode: 'preview' | 'thumbnail') => `${url}${url.includes('?') ? '&' : '?'}${mode}=1`;
 
 function AttachmentPreview({url, name, onClose}: Attachment & {onClose: () => void}) {
     const dialog = useRef<HTMLDialogElement>(null);
@@ -20,7 +20,7 @@ function AttachmentPreview({url, name, onClose}: Attachment & {onClose: () => vo
     useEffect(() => {
         const controller = new AbortController();
         let objectUrl: string | undefined;
-        fetch(previewUrl(url), {signal: controller.signal, credentials: 'same-origin'})
+        fetch(attachmentUrl(url, 'preview'), {signal: controller.signal, credentials: 'same-origin'})
             .then(async response => {
                 if (response.status === 415) throw new Error('Preview tersedia untuk gambar dan PDF. Unduh file ini untuk membukanya.');
                 if (!response.ok || response.redirected) throw new Error('Lampiran belum dapat dimuat. Periksa akses Anda atau coba buka kembali.');
@@ -58,10 +58,11 @@ export default function RequestAttachment({url, name, inlinePreview, selection}:
     const isPdf = /\.pdf$/i.test(name);
     return <div className="min-w-0 space-y-2 py-1">
         {inlinePreview && <div className={`relative overflow-hidden rounded-lg bg-slate-100 ${inlinePreview === 'grid' ? 'h-48' : 'h-24 w-40'}`}>
-            {isPdf ? <iframe loading="lazy" src={previewUrl(url)} title={`Pratinjau PDF ${name}`} className="h-full w-full border-0"/> :
-                <button type="button" className="flex h-full w-full items-center justify-center text-slate-500" aria-label={`Buka pratinjau ${name}`} onClick={() => setOpen(true)}>
-                    {isImage && !imageFailed ? <img loading="lazy" src={previewUrl(url)} alt={name} className="h-full w-full object-contain" onError={() => setImageFailed(true)}/> : <FileText size={28} aria-hidden="true"/>}
-                </button>}
+            <button type="button" className="flex h-full w-full items-center justify-center gap-2 text-slate-500" aria-label={`Buka pratinjau ${name}`} onClick={() => setOpen(true)}>
+                {isImage && !imageFailed
+                    ? <img loading="lazy" decoding="async" src={attachmentUrl(url, 'thumbnail')} alt={name} className="h-full w-full object-contain" onError={() => setImageFailed(true)}/>
+                    : <><FileText size={28} aria-hidden="true"/>{isPdf && <span>Buka PDF</span>}</>}
+            </button>
             {selection && <div className="absolute top-2 left-2 z-10 rounded bg-white p-1 shadow-sm">{selection}</div>}
         </div>}
         <p className="break-words">{name}</p>

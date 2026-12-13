@@ -207,7 +207,14 @@ class AdminController extends Controller
         $photo = $photos->read($event->id);
         abort_if($photo === null, 404);
 
-        return response($photo, 200, ['Content-Type' => 'image/jpeg', 'Cache-Control' => 'private, no-store', 'X-Content-Type-Options' => 'nosniff']);
+        $response = response($photo, 200, ['Content-Type' => 'image/jpeg', 'Cache-Control' => 'private, no-store', 'X-Content-Type-Options' => 'nosniff']);
+        if ($r->boolean('thumbnail')) {
+            $response->headers->set('Cache-Control', 'private, no-cache');
+            $response->setEtag(hash('sha256', $photo));
+            $response->isNotModified($r);
+        }
+
+        return $response;
     }
 
     public function officeLocations(Request $r, ReportService $reports, Office $office): Response
@@ -961,7 +968,7 @@ class AdminController extends Controller
         return back()->with('success', 'Dokumen dan berkasnya berhasil dihapus.');
     }
 
-    public function requestAttachment(Request $r, EmployeeRequest $request, ?int $index = null): StreamedResponse
+    public function requestAttachment(Request $r, EmployeeRequest $request, ?int $index = null): HttpResponse
     {
         abort_if($r->user()->role === 'pegawai', 403);
         Access::office($r->user(), $request->office_id);
@@ -973,7 +980,11 @@ class AdminController extends Controller
         }
         abort_unless($file, 404);
 
-        return app(StorageManager::class)->requestFileResponse($file, $r->boolean('preview'));
+        $storage = app(StorageManager::class);
+
+        return $r->boolean('thumbnail')
+            ? $storage->requestThumbnail($r, $file['path'])
+            : $storage->requestFileResponse($file, $r->boolean('preview'));
     }
 
     public function announcement(Request $r): RedirectResponse

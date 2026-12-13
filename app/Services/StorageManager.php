@@ -10,10 +10,12 @@ use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class StorageManager
@@ -224,6 +226,48 @@ class StorageManager
         Access::office($user, $record->office_id);
 
         return json_decode($record->payload, true, 512, JSON_THROW_ON_ERROR)['file'];
+    }
+
+    public function requestThumbnail(Request $request, string $file): Response
+    {
+        $path = Storage::disk('local')->path($file);
+        abort_unless(is_file($path), 404);
+        $size = filesize($path);
+        abort_if($size === false || $size > 10 * 1024 * 1024, 415);
+        $dimensions = @getimagesize($path);
+        abort_unless($dimensions && $dimensions[0] * $dimensions[1] <= 16000000
+            && in_array($dimensions[2], [IMAGETYPE_JPEG, IMAGETYPE_PNG, IMAGETYPE_GIF, IMAGETYPE_WEBP], true), 415);
+
+        $response = response('', 200, [
+            'Content-Type' => 'image/jpeg',
+            'Cache-Control' => 'private, no-cache',
+            'X-Content-Type-Options' => 'nosniff',
+        ])->setEtag(hash('sha256', 'thumb-jpeg-480-v1|'.$file.'|'.$size.'|'.filemtime($path)));
+        if ($response->isNotModified($request)) {
+            return $response;
+        }
+
+        $bytes = file_get_contents($path);
+        $image = $bytes === false ? false : @imagecreatefromstring($bytes);
+        abort_if($image === false, 415);
+
+        [$width, $height] = $dimensions;
+        $scale = min(1, 480 / max($width, $height));
+        $thumbnail = imagecreatetruecolor(max(1, (int) round($width * $scale)), max(1, (int) round($height * $scale)));
+        imagefill($thumbnail, 0, 0, imagecolorallocate($thumbnail, 255, 255, 255));
+        imagecopyresampled($thumbnail, $image, 0, 0, 0, 0, imagesx($thumbnail), imagesy($thumbnail), $width, $height);
+        $thumbnail = PhotoOrientation::apply($thumbnail, $bytes);
+
+        ob_start();
+        try {
+            $encoded = imagejpeg($thumbnail, null, 70);
+            $jpeg = ob_get_contents();
+        } finally {
+            ob_end_clean();
+        }
+        abort_unless($encoded && $jpeg, 500);
+
+        return $response->setContent($jpeg);
     }
 
     public function requestFileResponse(array $file, bool $preview): StreamedResponse

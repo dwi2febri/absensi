@@ -19,7 +19,7 @@ class RequestAttachmentPreviewTest extends TestCase
         $disk = Storage::fake('local');
         $admin = User::factory()->create(['role' => 'super_admin']);
         $employee = Employee::factory()->create();
-        $image = UploadedFile::fake()->image('bukti.jpg')->getContent();
+        $image = UploadedFile::fake()->image('bukti.jpg', 1000, 500)->getContent();
         $pdf = "%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF";
         $disk->put('requests/bukti.jpg', $image);
         $disk->put('requests/surat.pdf', $pdf);
@@ -37,11 +37,20 @@ class RequestAttachmentPreviewTest extends TestCase
                 ->assertHeader('X-Content-Type-Options', 'nosniff');
             $this->assertStringStartsWith('inline;', $response->headers->get('Content-Disposition'));
             $this->assertStringContainsString('private', $response->headers->get('Cache-Control'));
+            $this->assertStringContainsString('no-store', $response->headers->get('Cache-Control'));
         }
         $this->get($url)->assertDownload('surat.pdf');
         $this->get($url.'/0')->assertDownload('bukti.jpg');
         $this->get($url.'/9?preview=1')->assertNotFound();
+        $thumbnailUrl = $url.'/0?thumbnail=1';
+        $thumbnail = $this->get($thumbnailUrl)->assertOk()->assertHeader('Content-Type', 'image/jpeg')
+            ->assertHeader('Cache-Control', 'no-cache, private');
+        $this->assertSame([480, 240], array_slice(getimagesizefromstring($thumbnail->getContent()), 0, 2));
+        $conditional = ['If-None-Match' => $thumbnail->headers->get('ETag')];
+        $this->get($thumbnailUrl, $conditional)->assertStatus(304);
+        $this->get($url.'?thumbnail=1')->assertStatus(415);
         $this->actingAs(User::factory()->create(['role' => 'admin_sdm', 'all_offices' => false]))->get($url.'?preview=1')->assertForbidden();
+        $this->get($thumbnailUrl, $conditional)->assertForbidden();
         $this->actingAs(User::findOrFail($employee->user_id))->get($url.'?preview=1')->assertForbidden();
     }
 

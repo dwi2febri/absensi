@@ -174,11 +174,18 @@ class StorageManagementTest extends TestCase
             ->where('data.rows.data.0.captured_at', '2026-12-07T00:45:00.000000Z')
             ->missing('data.rows.data.0.encrypted_photo'));
         $original = app(AttendancePhotoStore::class)->read($event->id);
+        $photoUrl = '/admin/attendance-events/'.$event->id.'/photo';
+        $this->get($photoUrl)->assertOk()->assertHeader('Cache-Control', 'no-store, private');
+        $thumbnailUrl = $photoUrl.'?thumbnail=1';
+        $thumbnail = $this->get($thumbnailUrl)->assertOk()->assertHeader('Cache-Control', 'no-cache, private');
+        $conditional = ['If-None-Match' => $thumbnail->headers->get('ETag')];
+        $this->get($thumbnailUrl, $conditional)->assertStatus(304);
         $this->action('trash', ['photo:'.$event->id])->assertSessionHasNoErrors()->assertRedirect('/admin/storage');
         $this->assertNull(app(AttendancePhotoStore::class)->read($event->id));
         $this->assertDatabaseHas('attendance_events', ['id' => $event->id]);
         $this->assertDatabaseHas('attendance_sessions', ['id' => $event->attendance_session_id, 'check_in_at' => '2026-12-07 00:45:00']);
-        $this->get('/admin/attendance-events/'.$event->id.'/photo')->assertNotFound();
+        $this->get($photoUrl)->assertNotFound();
+        $this->get($thumbnailUrl, $conditional)->assertNotFound();
         $this->get('/admin/storage/photos/'.$event->id)->assertOk()->assertHeader('Cache-Control', 'no-store, private');
         $this->get('/admin/storage?storage_tab=recycle')->assertInertia(fn (Assert $page) => $page
             ->where('data.summary.photos', 0)->where('data.summary.recycled', 1)->where('data.rows.data.0.kind', 'photo'));
