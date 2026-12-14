@@ -15,7 +15,11 @@ class ReportWriter
 {
     public function write(User $user, array $filters, string $format, string $path, ?Collection $recap = null): void
     {
-        $rows = app(ReportService::class)->attendanceRows($user, $filters)->map(fn ($s) => [$s->work_date, $s->employee_snapshot['nip'], $s->employee_snapshot['name'], $s->employee_snapshot['office_name'], $s->check_in_at?->setTimezone('Asia/Jakarta')->format('d-m-Y H:i:s'), $s->check_out_at?->setTimezone('Asia/Jakarta')->format('d-m-Y H:i:s'), $s->status === 'alpha' ? 'Alpha' : $s->status, $s->late_minutes, $s->early_minutes, $s->status === 'alpha' ? 'Ya' : '']);
+        $rows = app(ReportService::class)->attendanceRows($user, $filters)->map(fn ($s) => [
+            $s->work_date, $s->employee_snapshot['nip'] ?? '', $s->employee_snapshot['name'] ?? '', $s->employee_snapshot['office_name'] ?? '',
+            $s->check_in_at?->setTimezone('Asia/Jakarta')->format('d-m-Y H:i:s'), $s->check_out_at?->setTimezone('Asia/Jakarta')->format('d-m-Y H:i:s'),
+            $s->status === 'alpha' ? 'Alpha' : $s->status, $s->late_minutes, $s->early_minutes, $s->status === 'alpha' ? 'Ya' : '',
+        ]);
         $headers = ['Tanggal', 'NIP', 'Pegawai', 'Kantor', 'Masuk WIB', 'Pulang WIB', 'Status', 'Terlambat (menit)', 'Pulang awal (menit)', 'Alpha'];
         $isRecap = ($filters['view'] ?? null) === 'recap';
         if ($isRecap) {
@@ -26,11 +30,7 @@ class ReportWriter
             $headers = ['NIP', 'Pegawai', 'Kantor', 'Absent', 'Late Clock In', 'Early Clock Out', 'No Clock In', 'No Clock Out', 'Sakit', 'Cuti'];
         }
         if ($format === 'pdf') {
-            if ($isRecap) {
-                $this->writeRecapPdf($rows, $headers, $filters, $path);
-            } else {
-                Pdf::loadView('report', ['rows' => $rows, 'headers' => $headers, 'filters' => $filters])->setPaper('a4', 'landscape')->save($path);
-            }
+            $this->writePdf($rows, $headers, $filters, $path, $isRecap);
 
             return;
         }
@@ -58,7 +58,7 @@ class ReportWriter
         (new Xlsx($spreadsheet))->save($path);
     }
 
-    private function writeRecapPdf(Collection $rows, array $headers, array $filters, string $path): void
+    private function writePdf(iterable $rows, array $headers, array $filters, string $path, bool $isRecap): void
     {
         $pdf = Pdf::getDomPDF()->setPaper('a4', 'landscape');
         $canvas = $pdf->getCanvas();
@@ -70,8 +70,11 @@ class ReportWriter
         $margin = 28;
         $bodyWidth = $canvas->get_width() - 2 * $margin;
         $bottom = $canvas->get_height() - 40;
-        $widths = array_map(fn (float $fraction): float => $fraction * $bodyWidth, [0.10, 0.255, 0.185, 0.055, 0.075, 0.08, 0.075, 0.075, 0.05, 0.05]);
-        $title = 'SEMAR BKK Jateng - Rekap kehadiran per pegawai';
+        $columnFractions = $isRecap
+            ? [0.10, 0.255, 0.185, 0.055, 0.075, 0.08, 0.075, 0.075, 0.05, 0.05]
+            : [0.09, 0.085, 0.145, 0.13, 0.1375, 0.1375, 0.065, 0.08, 0.08, 0.05];
+        $widths = array_map(fn (float $fraction): float => $fraction * $bodyWidth, $columnFractions);
+        $title = 'SEMAR BKK Jateng - '.($isRecap ? 'Rekap kehadiran per pegawai' : 'Laporan kehadiran');
         $canvas->add_info('Title', $title);
 
         $drawRow = function (array $cells, float $y, float $height, string $font) use ($canvas, $widths, $margin, $bodyWidth, $ink, $line): void {
@@ -102,7 +105,9 @@ class ReportWriter
         };
 
         $y = $drawHeading();
+        $hasRows = false;
         foreach ($rows as $row) {
+            $hasRows = true;
             $cells = [];
             foreach ($row as $column => $value) {
                 $cells[] = $this->pdfCellLines((string) $value, $metrics, $normal, $widths[$column] - 10);
@@ -115,14 +120,16 @@ class ReportWriter
             $drawRow($cells, $y, $height, $normal);
             $y += $height;
         }
-        if ($rows->isEmpty()) {
+        if (! $hasRows) {
             $canvas->text($margin + 5, $y + 5, 'Tidak ada catatan pada periode ini.', $normal, 8, $ink);
         }
 
-        $canvas->page_text($margin, $bottom + 7, 'Satuan: hari. Sakit dan Cuti dari pengajuan disetujui pada hari kerja hingga hari ini. Absent dihitung setelah pergantian hari; No Clock In termasuk Absent.', $normal, 7, $ink);
+        if ($isRecap) {
+            $canvas->page_text($margin, $bottom + 7, 'Satuan: hari. Sakit dan Cuti dari pengajuan disetujui pada hari kerja hingga hari ini. Absent dihitung setelah pergantian hari; No Clock In termasuk Absent.', $normal, 7, $ink);
+        }
         $canvas->page_text($canvas->get_width() - 94, $bottom + 7, '{PAGE_NUM} / {PAGE_COUNT}', $normal, 8, $ink);
         if (file_put_contents($path, $canvas->output()) === false) {
-            throw new RuntimeException('PDF rekap kehadiran gagal disimpan.');
+            throw new RuntimeException('PDF laporan kehadiran gagal disimpan.');
         }
     }
 

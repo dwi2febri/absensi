@@ -15,6 +15,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\LazyCollection;
 use Inertia\Testing\AssertableInertia as Assert;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 use Tests\TestCase;
@@ -37,6 +38,26 @@ class AttendanceRecapTest extends TestCase
         app(ReportWriter::class)->write(new User, ['view' => 'recap', 'from' => '2026-12-14', 'to' => '2026-12-14'], 'pdf', $path, $rows);
 
         $pdf = $disk->get('rekap-semua-cabang.pdf');
+        $this->assertStringStartsWith('%PDF-', $pdf);
+        $this->assertMatchesRegularExpression('~/Type\s*/Pages\b[\s\S]*?/Count\s+[1-9]\d+~', $pdf);
+    }
+
+    public function test_pdf_detail_with_all_offices_downloads_at_the_standard_memory_limit(): void
+    {
+        $disk = Storage::fake('local');
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $filters = ['from' => '2026-12-14', 'to' => '2026-12-14', 'format' => 'pdf'];
+        $rows = LazyCollection::range(1, 1470)->map(fn (int $number) => new AttendanceSession([
+            'work_date' => '2026-12-14', 'status' => 'hadir', 'check_in_at' => '2026-12-14 00:45:00',
+            'employee_snapshot' => ['nip' => 'UJI-'.$number, 'name' => 'Pegawai Uji Detail '.$number, 'office_name' => 'Kantor Cabang Pengujian'],
+        ]));
+        $this->partialMock(ReportService::class, function ($reports) use ($admin, $filters, $rows): void {
+            $reports->shouldReceive('attendanceExceeds')->once()->withArgs(fn (User $user, array $data, int $limit): bool => $user->is($admin) && $data === $filters && $limit === 5000)->andReturnFalse();
+            $reports->shouldReceive('attendanceRows')->once()->withArgs(fn (User $user, array $data): bool => $user->is($admin) && $data === $filters)->andReturn($rows);
+        });
+
+        $this->actingAs($admin)->get('/reports/export?'.http_build_query($filters))->assertOk()->assertDownload('kehadiran.pdf');
+        $pdf = $disk->get(DB::table('report_exports')->where('user_id', $admin->id)->value('path'));
         $this->assertStringStartsWith('%PDF-', $pdf);
         $this->assertMatchesRegularExpression('~/Type\s*/Pages\b[\s\S]*?/Count\s+[1-9]\d+~', $pdf);
     }
