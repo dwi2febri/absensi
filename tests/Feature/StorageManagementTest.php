@@ -77,17 +77,24 @@ class StorageManagementTest extends TestCase
         $url = '/admin/storage?storage_tab=registrations';
         $photo = route('employees.face-photo', $employee, absolute: false);
         $reset = route('employees.face.reset', $employee, absolute: false);
+        $registeredBytes = $disk->size('face-registrations/'.$employee->id.'.enc');
+        $this->actingAs($admin)->get('/admin/storage')->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->where('data.summary.registration_photos', 1)
+                ->where('data.summary.registration_photo_bytes', $registeredBytes));
         $this->actingAs($admin)->get($url.'&branch_id='.$branch->id.'&q='.urlencode($employee->nip))->assertOk()
             ->assertInertia(fn (Assert $page) => $page->where('data.tab', 'registrations')->where('data.rows.total', 1)
                 ->where('data.rows.data.0.title', $employee->name)->where('data.rows.data.0.office_name', $office->name)
                 ->where('data.rows.data.0.photo_url', $photo)->where('data.rows.data.0.reset_url', $reset)
                 ->missing('data.rows.data.0.encrypted_path'));
+        $this->get($url.'&q=tidak-ada-pegawai-ini')->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->where('data.rows.total', 0)->where('data.summary.registration_photos', 1));
         $this->get($photo)->assertOk()->assertHeader('Cache-Control', 'no-store, private');
         $this->get(route('employees.face-photo', $otherEmployee))->assertForbidden();
         $this->delete(route('employees.face.reset', $otherEmployee), ['confirmed' => true])->assertForbidden();
         $this->from($url)->delete($reset)->assertSessionHasErrors('confirmed');
         $this->from($url)->delete($reset, ['confirmed' => true])->assertSessionHasNoErrors()->assertRedirect($url);
-        $this->get($url)->assertInertia(fn (Assert $page) => $page->where('data.rows.total', 0));
+        $this->get($url)->assertInertia(fn (Assert $page) => $page->where('data.rows.total', 0)
+            ->where('data.summary.registration_photos', 0)->where('data.summary.registration_photo_bytes', 0));
         $disk->assertMissing('face-registrations/'.$employee->id.'.enc');
         $this->assertDatabaseHas('face_registration_photos', ['employee_id' => $otherEmployee->id]);
         $this->assertDatabaseHas('attendance_event_photos', ['attendance_event_id' => $attendance->id]);

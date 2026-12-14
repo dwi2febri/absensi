@@ -58,6 +58,7 @@ class StorageManager
             'recycled' => (clone $bin)->count(),
             'recycled_bytes' => (int) (clone $bin)->sum('bytes'),
             ...$this->requestDocumentSummary($user),
+            ...$this->registrationDocumentSummary($user),
         ];
         if ($tab === 'requests') {
             return ['rows' => $this->requestDocuments($user, $filters), 'summary' => $summary, 'tab' => $tab];
@@ -100,14 +101,36 @@ class StorageManager
         return ['rows' => $rows, 'summary' => $summary, 'tab' => $tab];
     }
 
+    private function registrationDocumentQuery(User $user, array $filters): Builder
+    {
+        return DB::table('face_registration_photos as photo')
+            ->join('employees as employee', 'employee.id', '=', 'photo.employee_id')
+            ->whereIn('employee.office_id', app(ReportService::class)->offices($user, $filters));
+    }
+
+    /** @return array{registration_photos: int, registration_photo_bytes: int} */
+    private function registrationDocumentSummary(User $user): array
+    {
+        $disk = Storage::disk('local');
+        $count = 0;
+        $totalBytes = 0;
+        foreach ($this->registrationDocumentQuery($user, [])->select('photo.encrypted_path')->cursor() as $photo) {
+            $bytes = @filesize($disk->path($photo->encrypted_path));
+            if ($bytes !== false) {
+                $count++;
+                $totalBytes += $bytes;
+            }
+        }
+
+        return ['registration_photos' => $count, 'registration_photo_bytes' => $totalBytes];
+    }
+
     private function registrationDocuments(User $user, array $filters): LengthAwarePaginator
     {
         $disk = Storage::disk('local');
 
-        return DB::table('face_registration_photos as photo')
-            ->join('employees as employee', 'employee.id', '=', 'photo.employee_id')
+        return $this->registrationDocumentQuery($user, $filters)
             ->leftJoin('offices as office', 'office.id', '=', 'employee.office_id')
-            ->whereIn('employee.office_id', app(ReportService::class)->offices($user, $filters))
             ->when(! empty($filters['q']), function (Builder $query) use ($filters): void {
                 $term = '%'.$filters['q'].'%';
                 $query->where(fn (Builder $search) => $search->whereLike('employee.name', $term)->orWhereLike('employee.nip', $term));

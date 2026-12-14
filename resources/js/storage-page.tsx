@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, router } from '@inertiajs/react';
-import { FileText, Folder, Image, LayoutGrid, List, RotateCcw, Trash2, X } from 'lucide-react';
+import { FileText, Folder, Image, LayoutGrid, List, RotateCcw, ScanFace, Trash2, X } from 'lucide-react';
 import { DataTable, Empty, Pagination, dateTime, labels } from './components';
 import { DateControl, SelectControl } from './controls';
 import RequestAttachment from './request-attachment';
@@ -118,6 +118,7 @@ export default function StoragePage({ data, filters, offices, branches }: { data
     const isRegistrations = data.tab === 'registrations';
     const averagePhotoBytes = data.summary.photos > 0 ? data.summary.photo_bytes / data.summary.photos : 0;
     const averageRequestFileBytes = data.summary.request_files > 0 ? data.summary.request_file_bytes / data.summary.request_files : 0;
+    const averageRegistrationBytes = data.summary.registration_photos > 0 ? data.summary.registration_photo_bytes / data.summary.registration_photos : 0;
     const items: Item[] = isRequests ? [] : data.rows.data;
     const requestFiles = isRequests ? (data.rows.data as RequestDocument[]).flatMap(request => request.files.map(file => ({request, file}))) : [];
     const visibleKeys = isRequests ? requestFiles.map(({file}) => file.key) : items.map(item => item.key);
@@ -171,9 +172,10 @@ export default function StoragePage({ data, filters, offices, branches }: { data
         ? <button type="button" className="block w-full rounded-lg bg-slate-100" onClick={() => setPreview(item)} aria-label={`Pratinjau ${photoLabel} ${item.title}`}><img loading="lazy" decoding="async" src={isRegistrations ? item.photo_url : `${item.photo_url}?thumbnail=1`} alt={`${photoLabel} ${item.title}`} className={imageClass}/></button>
         : <div className="grid min-h-16 place-items-center bg-slate-100 p-3 text-sm text-slate-500">Foto tidak tersedia</div>;
     return <div className="space-y-5">
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-5">
             <section className="panel p-5"><div className="flex items-center gap-2 text-slate-500"><Image size={18}/>Foto absensi</div><p className="mt-3 text-2xl font-semibold">{data.summary.photos.toLocaleString('id-ID')}</p><small>{size(data.summary.photo_bytes)} tersimpan</small><p className="mt-2 text-sm text-slate-500">Rata-rata {size(averagePhotoBytes)} / foto tersimpan</p></section>
             <section className="panel p-5"><div className="flex items-center gap-2 text-slate-500"><FileText size={18}/>Dokumen pengajuan</div><p className="mt-3 text-2xl font-semibold">{data.summary.request_files.toLocaleString('id-ID')}</p><small>{size(data.summary.request_file_bytes)} tersimpan</small><p className="mt-2 text-sm text-slate-500">Rata-rata {size(averageRequestFileBytes)} / file tersimpan</p></section>
+            <section className="panel p-5"><div className="flex items-center gap-2 text-slate-500"><ScanFace size={18}/>Dokumen registrasi</div><p className="mt-3 text-2xl font-semibold">{data.summary.registration_photos.toLocaleString('id-ID')}</p><small>{size(data.summary.registration_photo_bytes)} tersimpan</small><p className="mt-2 text-sm text-slate-500">Rata-rata {size(averageRegistrationBytes)} / foto tersimpan</p></section>
             <section className="panel p-5"><div className="flex items-center gap-2 text-slate-500"><Trash2 size={18}/>Recycle bin</div><p className="mt-3 text-2xl font-semibold">{data.summary.recycled.toLocaleString('id-ID')}</p><small>{size(data.summary.recycled_bytes)} masih tersimpan</small></section>
             <section className="panel p-5"><div className="flex items-center gap-2 font-semibold"><Folder size={18}/>Kelola penyimpanan</div><p className="mt-3 text-sm text-slate-500">Foto absensi dan lampiran pengajuan yang dihapus masuk ke Recycle bin. Hapus permanen untuk mengosongkan penyimpanan.</p></section>
         </div>
