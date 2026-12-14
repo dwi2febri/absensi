@@ -251,6 +251,7 @@ class AdminController extends Controller
     private function requestData(Request $request, array $officeIds, string $page, array $filters): array
     {
         $rows = EmployeeRequest::whereIn('office_id', $officeIds)
+            ->with(['employee:id,user_id', 'approver:id,role'])
             ->when($request->filled('selected_request'), fn ($query) => $query->whereKey($request->integer('selected_request')))
             ->when($page === 'claims', fn ($query) => $query->where('type', 'klaim'))
             ->when($page === 'overtime', fn ($query) => $query->where('type', 'lembur'))
@@ -260,6 +261,10 @@ class AdminController extends Controller
             ->when(! empty($filters['to']), fn ($query) => $query->where('start_date', '<=', $filters['to']))
             ->when($request->status, fn ($query) => $query->where('status', $request->status))
             ->orderByDesc('id')->paginate(15)->withQueryString();
+        $actor = $request->user();
+        $rows->getCollection()->each(function (EmployeeRequest $item) use ($actor): void {
+            $item->setAttribute('can_decide', $item->status === 'submitted' && $actor->can('decide', $item));
+        });
         $photos = app(EmployeePhotos::class);
         $employees = Employee::whereIn('office_id', $officeIds)->whereIn('id', $rows->getCollection()->pluck('employee_id'))->get(['id', 'name', 'nip']);
         $employees->each(function (Employee $employee) use ($photos): void {

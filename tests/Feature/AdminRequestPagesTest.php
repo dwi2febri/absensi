@@ -84,15 +84,38 @@ class AdminRequestPagesTest extends TestCase
         ]);
         $request = $this->requestFor($admin, $employee, 'koreksi', '2026-12-03', '2026-12-03');
         $request->update(['details' => ['proposed_check_in' => '2026-12-03T07:40:00+07:00']]);
-        $this->actingAs($admin)->post('/admin/requests/'.$request->id.'/decision', ['decision' => 'approved'])
+        $sdm = User::factory()->create(['role' => 'admin_sdm', 'all_offices' => true]);
+        $this->actingAs($sdm)->get('/admin/requests')->assertInertia(fn (Assert $page) => $page
+            ->where('data.rows.data.0.id', $request->id)->where('data.rows.data.0.can_decide', true));
+
+        $this->post('/admin/requests/'.$request->id.'/decision', ['decision' => 'approved'])
             ->assertSessionHasNoErrors()->assertSessionHas('success', 'Pengajuan absensi diterapkan ke laporan kehadiran.');
         $this->assertSame('07:40', $session->fresh()->check_in_at->setTimezone('Asia/Jakarta')->format('H:i'));
         $this->assertSame('16:00', $session->fresh()->check_out_at->setTimezone('Asia/Jakarta')->format('H:i'));
         $this->get('/admin/attendance?from=2026-12-03&to=2026-12-03')->assertOk()
             ->assertInertia(fn (Assert $page) => $page->where('data.rows.total', 1)->where('data.rows.data.0.status', 'hadir'));
-        $this->postJson('/admin/requests/'.$request->id.'/decision', ['decision' => 'approved'])->assertConflict();
+        $this->actingAs($admin)->postJson('/admin/requests/'.$request->id.'/decision', ['decision' => 'approved'])->assertConflict();
 
         $this->assertDatabaseCount('approval_actions', 1);
+        $this->assertDatabaseHas('approval_actions', ['employee_request_id' => $request->id, 'user_id' => $sdm->id, 'decision' => 'approved']);
         $this->assertDatabaseCount('attendance_sessions', 1);
+    }
+
+    public function test_admin_sdm_cannot_take_over_branch_approvals_or_requests_outside_office_scope(): void
+    {
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $sdm = User::factory()->create(['role' => 'admin_sdm', 'all_offices' => false]);
+        $branchApprover = User::factory()->create(['role' => 'kepala_cabang']);
+        $own = Employee::factory()->create();
+        $outside = Employee::factory()->create();
+        DB::table('user_offices')->insert(['user_id' => $sdm->id, 'office_id' => $own->office_id]);
+        $outsideRequest = $this->requestFor($admin, $outside, 'sakit', '2026-12-01', '2026-12-01');
+        $branchRequest = $this->requestFor($branchApprover, $own, 'sakit', '2026-12-01', '2026-12-01');
+
+        $this->actingAs($sdm)->get('/admin/requests')->assertInertia(fn (Assert $page) => $page
+            ->where('data.rows.total', 1)->where('data.rows.data.0.id', $branchRequest->id)->where('data.rows.data.0.can_decide', false));
+        $this->postJson('/admin/requests/'.$outsideRequest->id.'/decision', ['decision' => 'approved'])->assertForbidden();
+        $this->postJson('/admin/requests/'.$branchRequest->id.'/decision', ['decision' => 'approved'])->assertForbidden();
+        $this->assertDatabaseCount('approval_actions', 0);
     }
 }

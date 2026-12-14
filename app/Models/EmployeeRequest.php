@@ -2,13 +2,25 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+
 class EmployeeRequest extends Record
 {
     protected $table = 'employee_requests';
 
-    protected $hidden = ['attachment_path', 'attachments'];
+    protected $hidden = ['attachment_path', 'attachments', 'employee', 'approver'];
 
     protected $appends = ['attachment_files'];
+
+    public function employee(): BelongsTo
+    {
+        return $this->belongsTo(Employee::class);
+    }
+
+    public function approver(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'approver_id');
+    }
 
     public function getAttachmentFilesAttribute(): array
     {
