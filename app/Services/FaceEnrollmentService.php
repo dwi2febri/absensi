@@ -264,15 +264,23 @@ class FaceEnrollmentService
         $attempts = DB::table('face_verification_attempts')->where('employee_id', $employee->id)->orderByDesc('id')->limit(10)->get(['id', 'outcome', 'created_at'])->map(fn ($item) => [...(array) $item, 'kind' => 'attendance']);
         $registrations = DB::table('face_enrollment_challenges')->where('employee_id', $employee->id)->whereNotNull('outcome')->orderByDesc('created_at')->limit(10)->get(['id', 'outcome', 'used_at as created_at'])->map(fn ($item) => [...(array) $item, 'kind' => 'enrollment']);
 
-        return [...$this->status($employee), 'employee' => $employee->only(['id', 'name', 'nip']),
+        $status = $this->status($employee);
+
+        return [...$status, 'registered_at' => $this->adminTimestamp($status['registered_at']), 'employee' => $employee->only(['id', 'name', 'nip']),
             'photo_url' => $photo ? route('employees.face-photo', $employee, absolute: false) : null,
-            'registration' => $row ? ['source' => $row->source, 'registered_at' => $row->created_at, 'updated_at' => $row->updated_at,
+            'registration' => $row ? ['source' => $row->source, 'registered_at' => $this->adminTimestamp($row->created_at), 'updated_at' => $this->adminTimestamp($row->updated_at),
                 'registered_by' => DB::table('users')->where('id', $row->enrolled_by)->value('name'),
                 'platform' => $row->device_id ? EmployeeDevice::where('employee_id', $employee->id)->where('device_id', $row->device_id)->value('platform') : null,
-                'liveness_verified_at' => $row->liveness_verified_at] : ($photo ? ['source' => 'mobile', 'registered_at' => $photo->consent_accepted_at, 'updated_at' => $photo->updated_at, 'registered_by' => $employee->name, 'platform' => $photo->platform, 'liveness_verified_at' => null] : null),
+                'liveness_verified_at' => $this->adminTimestamp($row->liveness_verified_at)] : ($photo ? ['source' => 'mobile', 'registered_at' => $this->adminTimestamp($photo->consent_accepted_at), 'updated_at' => $this->adminTimestamp($photo->updated_at), 'registered_by' => $employee->name, 'platform' => $photo->platform, 'liveness_verified_at' => null] : null),
             'verification' => ['passed' => DB::table('face_verification_attempts')->where('employee_id', $employee->id)->where('outcome', 'passed')->count(),
                 'failed' => DB::table('face_verification_attempts')->where('employee_id', $employee->id)->where('outcome', '!=', 'passed')->count()],
-            'history' => $attempts->concat($registrations)->sortByDesc('created_at')->take(10)->values()];
+            'history' => $attempts->concat($registrations)->sortByDesc('created_at')->take(10)->values()
+                ->map(fn (array $item): array => [...$item, 'created_at' => $this->adminTimestamp($item['created_at'])])];
+    }
+
+    private function adminTimestamp(?string $value): ?string
+    {
+        return $value === null ? null : CarbonImmutable::parse($value, config('app.timezone'))->toISOString();
     }
 
     public function registeredPhoto(Employee $employee): ?string

@@ -8,6 +8,7 @@ use App\Models\Office;
 use App\Models\User;
 use App\Services\ApiError;
 use App\Services\FacePhotoMatcher;
+use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
@@ -148,6 +149,7 @@ class MobileFaceRegistrationTest extends TestCase
 
     public function test_ios_registration_is_visible_read_only_in_admin_and_cannot_be_overwritten(): void
     {
+        $this->travelTo(CarbonImmutable::parse('2026-12-12 00:53:00', 'UTC'));
         $this->acceptFacePhoto();
         Storage::fake('local');
         [$employee, $device] = $this->client('ios');
@@ -155,6 +157,11 @@ class MobileFaceRegistrationTest extends TestCase
         $this->postJson('/api/v1/face/registration-photos', $payload)->assertOk();
         $this->postJson('/api/v1/face/registration-photos', $payload)->assertConflict();
         $this->assertDatabaseCount('face_registration_photos', 1);
+        $this->travelTo(CarbonImmutable::parse('2026-12-14 00:45:00', 'UTC'));
+        DB::table('face_verification_attempts')->insert([
+            'employee_id' => $employee->id, 'challenge_id' => 'uji-absensi', 'outcome' => 'FACE_MISMATCH',
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
         auth()->forgetGuards();
         $photoUrl = route('employees.face-photo', $employee, absolute: false);
         $this->withHeader('Authorization', '')->getJson($photoUrl)->assertUnauthorized();
@@ -166,6 +173,9 @@ class MobileFaceRegistrationTest extends TestCase
             ->assertJsonPath('data.status', 'photo_registered')->assertJsonPath('data.registration.platform', 'ios')
             ->assertJsonPath('data.photo_url', $photoUrl)
             ->assertJsonPath('data.registration.source', 'mobile')->assertJsonPath('data.registration.liveness_verified_at', null)
+            ->assertJsonPath('data.registration.registered_at', '2026-12-12T00:53:00.000000Z')
+            ->assertJsonPath('data.history.0.kind', 'attendance')->assertJsonPath('data.history.0.created_at', '2026-12-14T00:45:00.000000Z')
+            ->assertJsonPath('data.history.1.kind', 'enrollment')->assertJsonPath('data.history.1.created_at', '2026-12-12T00:53:00.000000Z')
             ->assertDontSee('encrypted_path')->assertDontSee('face-registrations/');
         $preview = $this->get($photoUrl)->assertOk()->assertHeader('Content-Type', 'image/jpeg');
         $this->assertStringContainsString('no-store', $preview->headers->get('Cache-Control'));
