@@ -6,9 +6,10 @@ import { DataTable, Empty, Pagination, dateTime, labels } from './components';
 import { DateControl, SelectControl } from './controls';
 import RequestAttachment from './request-attachment';
 
-type Item = { key: string; id: number; kind: string; title: string; subtitle: string; bytes: number; action?: string; captured_at?: string; deleted_at?: string; photo_url: string | null; attachment_url?: string | null };
+type Item = { key: string; id: number; kind: string; title: string; subtitle: string; bytes: number; action?: string; captured_at?: string; deleted_at?: string; photo_url: string | null; attachment_url?: string | null; reset_url?: string; office_name?: string; platform?: string };
 type Operation = 'trash' | 'restore' | 'purge';
-type StorageTab = 'documents' | 'requests' | 'recycle';
+type Confirmation = { operation: Operation; keys: string[] } | { operation: 'reset'; item: Item };
+type StorageTab = 'documents' | 'requests' | 'registrations' | 'recycle';
 type StorageLayout = 'grid' | 'list';
 type StorageFilters = Partial<Record<'q' | 'from' | 'to' | 'branch_id' | 'office_id' | 'storage_action', string | number | null>>;
 type Office = { id: number; code: string; name: string; type: string; branch_id: number | null };
@@ -18,6 +19,7 @@ type RequestDocument = { employee_name: string; nip: string; office_name: string
 const tabs: { id: StorageTab; label: string; href: string }[] = [
     { id: 'documents', label: 'Dokumen absensi', href: '/admin/storage' },
     { id: 'requests', label: 'Dokumen pengajuan', href: '/admin/storage?storage_tab=requests' },
+    { id: 'registrations', label: 'Dokumen registrasi', href: '/admin/storage?storage_tab=registrations' },
     { id: 'recycle', label: 'Recycle bin', href: '/admin/storage?storage_tab=recycle' },
 ];
 const size = (bytes: number) => bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${(bytes / 1024).toFixed(1)} KB`;
@@ -113,6 +115,7 @@ function RequestDocuments({ rows, files, layout, selected, toggle }: { rows: any
 export default function StoragePage({ data, filters, offices, branches }: { data: any; filters: StorageFilters; offices: Office[]; branches: Branch[] }) {
     const isBin = data.tab === 'recycle';
     const isRequests = data.tab === 'requests';
+    const isRegistrations = data.tab === 'registrations';
     const averagePhotoBytes = data.summary.photos > 0 ? data.summary.photo_bytes / data.summary.photos : 0;
     const averageRequestFileBytes = data.summary.request_files > 0 ? data.summary.request_file_bytes / data.summary.request_files : 0;
     const items: Item[] = isRequests ? [] : data.rows.data;
@@ -135,24 +138,38 @@ export default function StoragePage({ data, filters, offices, branches }: { data
     }, [layout]);
     const [selected, setSelected] = useState<string[]>([]);
     const [preview, setPreview] = useState<Item | null>(null);
-    const [confirmation, setConfirmation] = useState<{ operation: Operation; keys: string[] } | null>(null);
+    const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
     const rowKeys = visibleKeys.join(',');
     useEffect(() => { setSelected([]); }, [rowKeys, data.tab]);
     const toggle = (key: string) => setSelected(current => current.includes(key) ? current.filter(value => value !== key) : [...current, key]);
     const ask = (operation: Operation, keys: string[]) => { setError(''); setConfirmation({ operation, keys }); };
+    const askReset = (item: Item) => { setError(''); setConfirmation({ operation: 'reset', item }); };
     const submit = () => {
-        if (!confirmation || busy) { return; }
+        if (!confirmation || busy || (confirmation.operation === 'reset' && !confirmation.item.reset_url)) { return; }
         setBusy(true);
-        router.post('/admin/storage/actions', { operation: confirmation.operation, items: confirmation.keys, confirmed: true }, {
+        const options = {
             preserveScroll: true,
             onSuccess: () => { setConfirmation(null); setSelected([]); setPreview(null); },
-            onError: errors => setError(Object.values(errors).join(' ')),
+            onError: (errors: Record<string, string>) => setError(Object.values(errors).join(' ')),
             onFinish: () => setBusy(false),
-        });
+        };
+        if (confirmation.operation === 'reset' && confirmation.item.reset_url) {
+            router.delete(confirmation.item.reset_url, { ...options, data: { confirmed: true } });
+        } else if (confirmation.operation !== 'reset') {
+            router.post('/admin/storage/actions', { operation: confirmation.operation, items: confirmation.keys, confirmed: true }, options);
+        }
     };
     const allChecked = visibleKeys.length > 0 && visibleKeys.every(key => selected.includes(key));
+    const photoLabel = isRegistrations ? 'foto registrasi wajah' : 'foto absensi';
+    const photoType = (item: Item) => isRegistrations ? ({ android: 'Android', ios: 'iOS', web: 'Web' } as Record<string, string>)[item.platform ?? ''] ?? '—' : item.action === 'check-in' ? 'Clock In' : 'Clock Out';
+    const photoAction = (item: Item) => isRegistrations
+        ? <button type="button" className="text-button" aria-label={`Reset wajah ${item.title}`} onClick={() => askReset(item)}>Reset wajah</button>
+        : <button type="button" className="text-button" onClick={() => ask('trash', [item.key])}>Hapus foto</button>;
+    const photoPreview = (item: Item, imageClass: string) => item.photo_url
+        ? <button type="button" className="block w-full rounded-lg bg-slate-100" onClick={() => setPreview(item)} aria-label={`Pratinjau ${photoLabel} ${item.title}`}><img loading="lazy" decoding="async" src={isRegistrations ? item.photo_url : `${item.photo_url}?thumbnail=1`} alt={`${photoLabel} ${item.title}`} className={imageClass}/></button>
+        : <div className="grid min-h-16 place-items-center bg-slate-100 p-3 text-sm text-slate-500">Foto tidak tersedia</div>;
     return <div className="space-y-5">
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
             <section className="panel p-5"><div className="flex items-center gap-2 text-slate-500"><Image size={18}/>Foto absensi</div><p className="mt-3 text-2xl font-semibold">{data.summary.photos.toLocaleString('id-ID')}</p><small>{size(data.summary.photo_bytes)} tersimpan</small><p className="mt-2 text-sm text-slate-500">Rata-rata {size(averagePhotoBytes)} / foto tersimpan</p></section>
@@ -166,41 +183,43 @@ export default function StoragePage({ data, filters, offices, branches }: { data
         </nav>
         <StorageFilterForm key={JSON.stringify([data.tab, filters])} tab={data.tab} filters={filters} offices={offices} branches={branches}/>
         <div className="flex flex-wrap items-center justify-between gap-3">
-            <label className="flex items-center gap-2"><input type="checkbox" checked={allChecked} disabled={!visibleKeys.length} onChange={() => setSelected(allChecked ? [] : visibleKeys)}/>Pilih halaman ini <span className="muted">({selected.length} dipilih)</span></label>
+            {isRegistrations ? <span className="muted">{data.rows.total.toLocaleString('id-ID')} foto registrasi</span> : <label className="flex items-center gap-2"><input type="checkbox" checked={allChecked} disabled={!visibleKeys.length} onChange={() => setSelected(allChecked ? [] : visibleKeys)}/>Pilih halaman ini <span className="muted">({selected.length} dipilih)</span></label>}
             <div className="flex flex-wrap items-center gap-3">
                 {!isBin && <div role="group" aria-label={isRequests ? 'Tampilan dokumen pengajuan' : 'Tampilan foto'} className="flex gap-1 rounded-lg border border-slate-200 p-1">
                     <button type="button" className={layout === 'grid' ? 'primary' : 'secondary'} aria-pressed={layout === 'grid'} onClick={() => setLayout('grid')}><LayoutGrid size={16}/>Grid</button>
                     <button type="button" className={layout === 'list' ? 'primary' : 'secondary'} aria-pressed={layout === 'list'} onClick={() => setLayout('list')}><List size={16}/>Daftar</button>
                 </div>}
                 {isBin && <button type="button" className="secondary" disabled={!selected.length} onClick={() => ask('restore', selected)}><RotateCcw size={16}/>Pulihkan</button>}
-                <button type="button" className="secondary" disabled={!selected.length} onClick={() => ask(isBin ? 'purge' : 'trash', selected)}><Trash2 size={16}/>{isBin ? 'Hapus permanen' : trashLabel}</button>
+                {!isRegistrations && <button type="button" className="secondary" disabled={!selected.length} onClick={() => ask(isBin ? 'purge' : 'trash', selected)}><Trash2 size={16}/>{isBin ? 'Hapus permanen' : trashLabel}</button>}
             </div>
         </div>
         {isRequests ? <RequestDocuments rows={data.rows} files={requestFiles} layout={layout} selected={selected} toggle={toggle}/> : isBin ? <section className="panel"><DataTable headers={['Pilih', 'Nama data', 'Jenis', 'Dihapus pada (WIB)', 'Ukuran', 'Tindakan']} empty={!items.length} emptyTitle="Recycle bin kosong" emptyDescription="Data yang dihapus akan ditampilkan di sini.">
             {items.map(item => <tr key={item.key}><td><input type="checkbox" aria-label={`Pilih ${item.title}`} checked={selected.includes(item.key)} onChange={() => toggle(item.key)}/></td><td>{item.attachment_url ? <RequestAttachment url={item.attachment_url} name={item.title}/> : <><strong>{item.title}</strong><small className="cell-sub">{item.subtitle}</small></>}</td><td>{kinds[item.kind] || item.kind}</td><td>{dateTime(item.deleted_at)}</td><td>{size(item.bytes)}</td><td><div className="flex flex-wrap gap-2">{item.photo_url && <button type="button" className="text-button" onClick={() => setPreview(item)}>Preview</button>}<button type="button" className="text-button" onClick={() => ask('restore', [item.key])}>Pulihkan</button><button type="button" className="text-button" onClick={() => ask('purge', [item.key])}>Hapus permanen</button></div></td></tr>)}
         </DataTable><Pagination rows={data.rows}/></section> : <section>
-            {!items.length ? <div className="panel"><Empty title="Belum ada foto absensi" description="Coba ubah pencarian atau rentang tanggal."/></div> : layout === 'list' ? <div className="panel"><DataTable headers={['Pilih', 'Foto', 'Pegawai / NIP', 'Presensi', 'Waktu (WIB)', 'Ukuran', 'Tindakan']}>
+            {!items.length ? <div className="panel"><Empty title={`Belum ada ${photoLabel}`} description="Coba ubah pencarian atau rentang tanggal."/></div> : layout === 'list' ? <div className="panel"><DataTable headers={[...(isRegistrations ? [] : ['Pilih']), 'Foto', 'Pegawai / NIP', isRegistrations ? 'Platform' : 'Presensi', isRegistrations ? 'Registrasi (WIB)' : 'Waktu (WIB)', 'Ukuran', 'Tindakan']}>
                 {items.map(item => <tr key={item.key}>
-                    <td><input type="checkbox" aria-label={`Pilih ${item.title}`} checked={selected.includes(item.key)} onChange={() => toggle(item.key)}/></td>
-                    <td><button type="button" className="block rounded-lg bg-slate-100" onClick={() => setPreview(item)} aria-label={`Preview foto ${item.title}`}><img loading="lazy" decoding="async" src={`${item.photo_url}?thumbnail=1`} alt={`Foto absensi ${item.title}`} className="h-16 w-16 rounded-lg object-contain"/></button></td>
-                    <td><strong>{item.title}</strong><small className="cell-sub">{item.subtitle}</small></td>
-                    <td className="whitespace-nowrap">{item.action === 'check-in' ? 'Clock In' : 'Clock Out'}</td>
+                    {!isRegistrations && <td><input type="checkbox" aria-label={`Pilih ${item.title}`} checked={selected.includes(item.key)} onChange={() => toggle(item.key)}/></td>}
+                    <td>{photoPreview(item, 'h-16 w-16 rounded-lg object-contain')}</td>
+                    <td><strong>{item.title}</strong><small className="cell-sub">{[item.subtitle, item.office_name].filter(Boolean).join(' · ')}</small></td>
+                    <td className="whitespace-nowrap">{photoType(item)}</td>
                     <td className="whitespace-nowrap">{dateTime(item.captured_at)}</td><td className="whitespace-nowrap">{size(item.bytes)}</td>
-                    <td><div className="flex gap-3 whitespace-nowrap"><button type="button" className="text-button" onClick={() => setPreview(item)}>Preview</button><button type="button" className="text-button" onClick={() => ask('trash', [item.key])}>Hapus foto</button></div></td>
+                    <td><div className="flex gap-3 whitespace-nowrap">{item.photo_url && <button type="button" className="text-button" onClick={() => setPreview(item)}>Preview</button>}{photoAction(item)}</div></td>
                 </tr>)}
             </DataTable></div> : <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">{items.map(item => <article key={item.key} className="panel overflow-hidden">
-                <div className="relative bg-slate-100"><button type="button" className="block w-full" onClick={() => setPreview(item)} aria-label={`Preview foto ${item.title}`}><img loading="lazy" decoding="async" src={`${item.photo_url}?thumbnail=1`} alt={`Foto absensi ${item.title}`} className="h-48 w-full object-contain"/></button><input type="checkbox" className="absolute top-3 left-3" aria-label={`Pilih ${item.title}`} checked={selected.includes(item.key)} onChange={() => toggle(item.key)}/></div>
-                <div className="space-y-2 p-4"><strong>{item.title}</strong><p className="muted text-sm">{item.subtitle} · {item.action === 'check-in' ? 'Clock In' : 'Clock Out'}</p><p className="text-sm">{dateTime(item.captured_at)} WIB</p><div className="flex items-center justify-between"><small className="muted">{size(item.bytes)}</small><button type="button" className="text-button" onClick={() => ask('trash', [item.key])}>Hapus foto</button></div></div>
+                <div className="relative flex min-h-48 items-center justify-center bg-slate-100">{photoPreview(item, 'h-48 w-full object-contain')}{!isRegistrations && <input type="checkbox" className="absolute top-3 left-3" aria-label={`Pilih ${item.title}`} checked={selected.includes(item.key)} onChange={() => toggle(item.key)}/>}</div>
+                <div className="space-y-2 p-4"><strong>{item.title}</strong><p className="muted text-sm">{[item.subtitle, item.office_name, photoType(item)].filter(Boolean).join(' · ')}</p><p className="text-sm">{dateTime(item.captured_at)} WIB</p><div className="flex items-center justify-between"><small className="muted">{size(item.bytes)}</small>{photoAction(item)}</div></div>
             </article>)}</div>}
             <Pagination rows={data.rows}/>
         </section>}
         {isBin && <p className="info-line">Recycle bin memuat foto absensi, lampiran pengajuan, kantor, pola jadwal, dan penugasan lokasi yang dihapus. Data yang masih terkait riwayat dilindungi dari penghapusan permanen. Reset keamanan dan pencabutan sesi tidak dapat dipulihkan.</p>}
-        {preview && <StorageDialog title="Preview foto absensi" close={() => setPreview(null)}><img src={preview.photo_url!} alt={`Foto absensi ${preview.title}`} className="max-h-[65dvh] w-full object-contain"/><p className="mt-3 font-semibold">{preview.title}</p></StorageDialog>}
-        {confirmation && <StorageDialog title={confirmation.operation === 'restore' ? 'Pulihkan data' : confirmation.operation === 'purge' ? 'Hapus permanen' : trashLabel} close={() => { if (!busy) { setConfirmation(null); } }}>
-            <p>{confirmation.keys.length} data akan {confirmation.operation === 'restore' ? 'dipulihkan' : confirmation.operation === 'purge' ? 'dihapus permanen' : 'dipindahkan ke recycle bin'}.</p>
-            <p className="mt-3 text-sm text-slate-500">{confirmation.operation === 'purge' ? 'Data yang dihapus permanen tidak dapat dipulihkan. Data yang masih terkait riwayat atau penugasan akan dilewati; data lainnya tetap dihapus. Proses ini langsung dilakukan oleh aplikasi tanpa melalui recycle bin aaPanel.' : confirmation.operation === 'restore' ? 'Kantor yang dipulihkan tetap nonaktif sampai diaktifkan kembali.' : isRequests ? 'Lampiran dapat dipulihkan dari Recycle bin. Catatan pengajuan tetap tersimpan.' : 'Foto dapat dipulihkan dari recycle bin. Transaksi dan jam absensi tetap tersimpan.'}</p>
+        {preview && <StorageDialog title={`Pratinjau ${photoLabel}`} close={() => setPreview(null)}><img src={preview.photo_url!} alt={`${photoLabel} ${preview.title}`} className="max-h-[65dvh] w-full object-contain"/><p className="mt-3 font-semibold">{preview.title}</p></StorageDialog>}
+        {confirmation && <StorageDialog title={confirmation.operation === 'reset' ? 'Reset wajah' : confirmation.operation === 'restore' ? 'Pulihkan data' : confirmation.operation === 'purge' ? 'Hapus permanen' : trashLabel} close={() => { if (!busy) { setConfirmation(null); } }}>
+            {confirmation.operation === 'reset' ? <><p>Reset registrasi wajah <strong>{confirmation.item.title}</strong>?</p><p className="mt-3 text-sm text-slate-500">Pegawai perlu mendaftarkan ulang wajah sebelum bisa Clock In atau Clock Out. Riwayat absensi tetap tersimpan.</p></> : <>
+                <p>{confirmation.keys.length} data akan {confirmation.operation === 'restore' ? 'dipulihkan' : confirmation.operation === 'purge' ? 'dihapus permanen' : 'dipindahkan ke recycle bin'}.</p>
+                <p className="mt-3 text-sm text-slate-500">{confirmation.operation === 'purge' ? 'Data yang dihapus permanen tidak dapat dipulihkan. Data yang masih terkait riwayat atau penugasan akan dilewati; data lainnya tetap dihapus. Proses ini langsung dilakukan oleh aplikasi tanpa melalui recycle bin aaPanel.' : confirmation.operation === 'restore' ? 'Kantor yang dipulihkan tetap nonaktif sampai diaktifkan kembali.' : isRequests ? 'Lampiran dapat dipulihkan dari Recycle bin. Catatan pengajuan tetap tersimpan.' : 'Foto dapat dipulihkan dari recycle bin. Transaksi dan jam absensi tetap tersimpan.'}</p>
+            </>}
             {error && <p role="alert" className="mt-4 text-red-600">{error}</p>}
-            <div className="mt-6 flex justify-end gap-3"><button type="button" className="secondary" disabled={busy} onClick={() => setConfirmation(null)}>Batal</button><button type="button" className="primary" disabled={busy} onClick={submit}>{busy ? 'Memproses…' : confirmation.operation === 'restore' ? 'Pulihkan' : confirmation.operation === 'purge' ? 'Hapus permanen' : trashLabel}</button></div>
+            <div className="mt-6 flex justify-end gap-3"><button type="button" className="secondary" disabled={busy} onClick={() => setConfirmation(null)}>Batal</button><button type="button" className="primary" disabled={busy} onClick={submit}>{busy ? 'Memproses…' : confirmation.operation === 'reset' ? 'Reset wajah' : confirmation.operation === 'restore' ? 'Pulihkan' : confirmation.operation === 'purge' ? 'Hapus permanen' : trashLabel}</button></div>
         </StorageDialog>}
     </div>;
 }

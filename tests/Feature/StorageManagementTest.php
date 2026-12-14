@@ -17,6 +17,7 @@ use App\Services\StorageManager;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Testing\TestResponse;
@@ -50,6 +51,47 @@ class StorageManagementTest extends TestCase
     private function action(string $operation, array $items): TestResponse
     {
         return $this->from('/admin/storage')->post('/admin/storage/actions', ['operation' => $operation, 'items' => $items, 'confirmed' => true]);
+    }
+
+    public function test_registration_documents_are_scoped_and_can_be_reset_from_storage(): void
+    {
+        $this->withoutVite();
+        $disk = Storage::fake('local');
+        $admin = User::factory()->create(['role' => 'admin_sdm', 'all_offices' => false]);
+        $branch = Branch::create(['code' => '901', 'name' => 'Cabang Uji']);
+        $office = Office::factory()->create(['branch_id' => $branch->id, 'type' => 'KK']);
+        DB::table('user_offices')->insert(['user_id' => $admin->id, 'office_id' => $office->id]);
+        $attendance = $this->photo($office);
+        $employee = Employee::findOrFail(AttendanceSession::findOrFail($attendance->attendance_session_id)->employee_id);
+        $otherEmployee = Employee::factory()->create();
+        foreach ([$employee, $otherEmployee] as $registered) {
+            $path = 'face-registrations/'.$registered->id.'.enc';
+            $jpeg = UploadedFile::fake()->image('wajah.jpg')->getContent();
+            $disk->put($path, Crypt::encryptString(base64_encode($jpeg)));
+            DB::table('face_registration_photos')->insert([
+                'employee_id' => $registered->id, 'encrypted_path' => $path, 'device_id' => 'phone',
+                'platform' => 'android', 'consent_accepted_at' => now(), 'created_at' => now(), 'updated_at' => now(),
+            ]);
+        }
+
+        $url = '/admin/storage?storage_tab=registrations';
+        $photo = route('employees.face-photo', $employee, absolute: false);
+        $reset = route('employees.face.reset', $employee, absolute: false);
+        $this->actingAs($admin)->get($url.'&branch_id='.$branch->id.'&q='.urlencode($employee->nip))->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->where('data.tab', 'registrations')->where('data.rows.total', 1)
+                ->where('data.rows.data.0.title', $employee->name)->where('data.rows.data.0.office_name', $office->name)
+                ->where('data.rows.data.0.photo_url', $photo)->where('data.rows.data.0.reset_url', $reset)
+                ->missing('data.rows.data.0.encrypted_path'));
+        $this->get($photo)->assertOk()->assertHeader('Cache-Control', 'no-store, private');
+        $this->get(route('employees.face-photo', $otherEmployee))->assertForbidden();
+        $this->delete(route('employees.face.reset', $otherEmployee), ['confirmed' => true])->assertForbidden();
+        $this->from($url)->delete($reset)->assertSessionHasErrors('confirmed');
+        $this->from($url)->delete($reset, ['confirmed' => true])->assertSessionHasNoErrors()->assertRedirect($url);
+        $this->get($url)->assertInertia(fn (Assert $page) => $page->where('data.rows.total', 0));
+        $disk->assertMissing('face-registrations/'.$employee->id.'.enc');
+        $this->assertDatabaseHas('face_registration_photos', ['employee_id' => $otherEmployee->id]);
+        $this->assertDatabaseHas('attendance_event_photos', ['attendance_event_id' => $attendance->id]);
+        $this->assertDatabaseHas('audit_logs', ['action' => 'face.reset', 'subject' => (string) $employee->id]);
     }
 
     public function test_attendance_documents_filter_by_historical_branch_cash_office_and_action(): void

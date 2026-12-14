@@ -62,6 +62,9 @@ class StorageManager
         if ($tab === 'requests') {
             return ['rows' => $this->requestDocuments($user, $filters), 'summary' => $summary, 'tab' => $tab];
         }
+        if ($tab === 'registrations') {
+            return ['rows' => $this->registrationDocuments($user, $filters), 'summary' => $summary, 'tab' => $tab];
+        }
 
         if (! $isBin) {
             if (isset($filters['branch_id']) || isset($filters['office_id'])) {
@@ -95,6 +98,41 @@ class StorageManager
         });
 
         return ['rows' => $rows, 'summary' => $summary, 'tab' => $tab];
+    }
+
+    private function registrationDocuments(User $user, array $filters): LengthAwarePaginator
+    {
+        $disk = Storage::disk('local');
+
+        return DB::table('face_registration_photos as photo')
+            ->join('employees as employee', 'employee.id', '=', 'photo.employee_id')
+            ->leftJoin('offices as office', 'office.id', '=', 'employee.office_id')
+            ->whereIn('employee.office_id', app(ReportService::class)->offices($user, $filters))
+            ->when(! empty($filters['q']), function (Builder $query) use ($filters): void {
+                $term = '%'.$filters['q'].'%';
+                $query->where(fn (Builder $search) => $search->whereLike('employee.name', $term)->orWhereLike('employee.nip', $term));
+            })
+            ->when(! empty($filters['from']), fn (Builder $query) => $query->where('photo.consent_accepted_at', '>=', CarbonImmutable::parse($filters['from'], 'Asia/Jakarta')->startOfDay()->setTimezone(config('app.timezone'))))
+            ->when(! empty($filters['to']), fn (Builder $query) => $query->where('photo.consent_accepted_at', '<', CarbonImmutable::parse($filters['to'], 'Asia/Jakarta')->addDay()->startOfDay()->setTimezone(config('app.timezone'))))
+            ->orderByDesc('photo.consent_accepted_at')->orderByDesc('photo.id')
+            ->paginate(24, ['photo.employee_id', 'photo.encrypted_path', 'photo.consent_accepted_at', 'photo.platform', 'employee.name', 'employee.nip', 'office.name as office_name'])
+            ->withQueryString()->through(function (object $row) use ($disk): array {
+                $bytes = @filesize($disk->path($row->encrypted_path));
+
+                return [
+                    'key' => 'registration:'.$row->employee_id,
+                    'id' => $row->employee_id,
+                    'kind' => 'registration',
+                    'title' => $row->name,
+                    'subtitle' => $row->nip,
+                    'office_name' => $row->office_name,
+                    'platform' => $row->platform,
+                    'captured_at' => CarbonImmutable::parse($row->consent_accepted_at, config('app.timezone'))->toISOString(),
+                    'bytes' => $bytes === false ? 0 : $bytes,
+                    'photo_url' => $bytes !== false ? route('employees.face-photo', ['employee' => $row->employee_id], absolute: false) : null,
+                    'reset_url' => route('employees.face.reset', ['employee' => $row->employee_id], absolute: false),
+                ];
+            });
     }
 
     /** @return EloquentBuilder<EmployeeRequest> */
