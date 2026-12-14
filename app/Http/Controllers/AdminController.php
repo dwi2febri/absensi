@@ -1024,29 +1024,30 @@ class AdminController extends Controller
     public function user(Request $r): RedirectResponse
     {
         Access::manage($r->user());
-        abort_if($r->filled('role') && $r->input('role') !== 'admin', 403);
+        $roles = $r->user()->role === 'super_admin' ? ['admin', 'admin_sdm'] : ['admin'];
+        abort_if($r->has('role') && ! in_array($r->input('role'), $roles, true), 403);
         $data = $r->validate([
             'name' => 'required|string|max:255',
             'username' => 'required|string|max:100|alpha_dash|unique:users,username',
             'email' => 'required|email|max:255|unique:users,email',
             'password' => 'required|string|min:12|max:128|confirmed',
-            'role' => 'sometimes|in:admin',
+            'role' => ['sometimes', 'required', Rule::in($roles)],
         ]);
         DB::transaction(function () use ($data, $r): void {
             $user = User::create([
                 'name' => $data['name'], 'username' => $data['username'],
                 'email' => $data['email'], 'password' => $data['password'],
-                'role' => 'admin', 'active' => true, 'all_offices' => Access::global($r->user()),
+                'role' => $data['role'] ?? 'admin', 'active' => true, 'all_offices' => Access::global($r->user()),
             ]);
             if (! $user->all_offices) {
                 foreach (Access::officeIds($r->user()) as $officeId) {
                     DB::table('user_offices')->insert(['user_id' => $user->id, 'office_id' => $officeId]);
                 }
             }
-            Access::audit($r->user(), 'user.create', (string) $user->id, ['name' => $user->name, 'role' => 'admin']);
+            Access::audit($r->user(), 'user.create', (string) $user->id, ['name' => $user->name, 'role' => $user->role]);
         });
 
-        return back()->with('success', 'Akun admin pemantau dibuat.');
+        return back()->with('success', 'Akun admin dibuat.');
     }
 
     private function authorizeUserEditing(User $actor, User $user): void
@@ -1061,11 +1062,16 @@ class AdminController extends Controller
     public function updateUser(Request $r, User $user): RedirectResponse
     {
         $this->authorizeUserEditing($r->user(), $user);
-        abort_if($r->hasAny(['role', 'all_offices', 'active']), 403);
+        abort_if($r->hasAny(['all_offices', 'active']), 403);
+        if ($r->has('role')) {
+            abort_unless($r->user()->role === 'super_admin' && $user->role !== 'super_admin'
+                && in_array($r->input('role'), ['admin', 'admin_sdm'], true), 403);
+        }
         $data = $r->validate([
             'name' => 'required|string|max:255',
             'username' => ['required', 'string', 'max:100', 'alpha_dash', Rule::unique('users', 'username')->ignore($user->id)],
             'email' => ['required', 'email', 'max:255', Rule::unique('users', 'email')->ignore($user->id)],
+            'role' => ['sometimes', 'required', Rule::in(['admin', 'admin_sdm'])],
         ]);
         DB::transaction(function () use ($r, $user, $data): void {
             $user->update($data);

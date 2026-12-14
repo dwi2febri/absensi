@@ -10,25 +10,38 @@ type Filters = {q?: string; from: string; to: string; audit_action?: string};
 
 export function UserManagement({data, filters, open, auth}: {data: {rows: Rows<UserRow>}; filters: Filters; open: (form: FormSpec) => void; auth: {user: {id: number; role: string}}}) {
     const search = useForm({q: filters.q || ''});
+    const isSuperAdmin = auth.user.role === 'super_admin';
+    const roleField: Field = {
+        name: 'role', label: 'Peran', type: 'select', required: true,
+        options: (isSuperAdmin ? ['admin', 'admin_sdm'] : ['admin']).map(role => ({value: role, label: labels[role]})),
+    };
     const addUser = () => {
         const fields: Field[] = [
             {name: 'name', label: 'Nama lengkap', required: true},
             {name: 'username', label: 'Username', required: true},
             {name: 'email', label: 'Email', type: 'email', required: true},
+            roleField,
             {name: 'password', label: 'Kata sandi (minimal 12 karakter)', type: 'password', min: 12, required: true},
             {name: 'password_confirmation', label: 'Konfirmasi kata sandi', type: 'password', required: true},
         ];
-        open({title: 'Tambah admin pemantau', description: 'Akun baru mendapat akses baca dashboard dengan cakupan kantor mengikuti akun pembuatnya.', url: '/admin/users', initial: {name: '', username: '', email: '', password: '', password_confirmation: '', role: 'admin'}, fields});
+        open({title: 'Tambah admin', description: 'Cakupan kantor akun baru mengikuti akun pembuatnya.', url: '/admin/users', initial: {name: '', username: '', email: '', password: '', password_confirmation: '', role: 'admin'}, fields});
     };
-    const editUser = (user: UserRow) => open({
-        title: 'Edit pengguna', description: 'Perbarui identitas akun admin.', method: 'put', url: `/admin/users/${user.id}`,
-        initial: {name: user.name, username: user.username || '', email: user.email},
-        fields: [
+    const editUser = (user: UserRow) => {
+        const canEditRole = isSuperAdmin && user.role !== 'super_admin';
+        const fields: Field[] = [
             {name: 'name', label: 'Nama lengkap', required: true},
             {name: 'username', label: 'Username', required: true},
             {name: 'email', label: 'Email', type: 'email', required: true},
-        ], submitLabel: 'Simpan perubahan',
-    });
+        ];
+        if (canEditRole) fields.push(roleField);
+        open({
+            title: 'Edit pengguna',
+            description: canEditRole ? 'Perbarui identitas dan peran akun admin.' : `Peran akun ${labels[user.role] || user.role}.`,
+            method: 'put', url: `/admin/users/${user.id}`,
+            initial: {name: user.name, username: user.username || '', email: user.email, ...(canEditRole ? {role: user.role} : {})},
+            fields, submitLabel: 'Simpan perubahan',
+        });
+    };
     const changePassword = (user: UserRow) => open({
         title: 'Ubah password', description: `Ganti password ${user.name}. Sesi login lainnya akan diakhiri.`, method: 'put', url: `/admin/users/${user.id}/password`,
         initial: {current_password: '', password: '', password_confirmation: ''},

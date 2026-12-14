@@ -59,6 +59,22 @@ class AdminManagementTest extends TestCase
         $this->get('/admin/users')->assertInertia(fn (Assert $page) => $page->where('data.rows.total', 2));
     }
 
+    public function test_only_super_admin_can_create_an_admin_sdm_account(): void
+    {
+        $super = User::factory()->create(['role' => 'super_admin']);
+        $admin = User::factory()->create(['role' => 'admin_sdm', 'all_offices' => true]);
+        $payload = ['name' => 'Admin baru', 'username' => 'sdm-baru', 'email' => 'sdm-baru@example.test', 'password' => 'admin-password-123', 'password_confirmation' => 'admin-password-123', 'role' => 'admin_sdm'];
+
+        $this->actingAs($admin)->post('/admin/users', $payload)->assertForbidden();
+        $this->assertDatabaseMissing('users', ['username' => $payload['username']]);
+
+        $this->actingAs($super)->post('/admin/users', $payload)->assertRedirect()->assertSessionHasNoErrors();
+        $user = User::where('username', $payload['username'])->firstOrFail();
+        $this->assertSame('admin_sdm', $user->role);
+        $this->assertTrue($user->all_offices);
+        $this->assertDatabaseHas('audit_logs', ['action' => 'user.create', 'subject' => (string) $user->id, 'user_id' => $super->id]);
+    }
+
     public function test_head_and_regional_offices_are_filterable_independently_of_branches(): void
     {
         $this->withoutVite();

@@ -45,6 +45,28 @@ class AdminUserEditingTest extends TestCase
         $this->assertStringNotContainsString($password, $audit->changes);
     }
 
+    public function test_only_super_admin_can_switch_admin_roles_without_expanding_office_scope(): void
+    {
+        $super = User::factory()->create(['role' => 'super_admin']);
+        $admin = User::factory()->create(['role' => 'admin_sdm', 'all_offices' => true]);
+        $monitor = User::factory()->create(['role' => 'admin', 'all_offices' => false]);
+        $payload = ['name' => $monitor->name, 'username' => 'monitor-lokal', 'email' => $monitor->email];
+        $url = '/admin/users/'.$monitor->id;
+
+        $this->actingAs($admin)->put($url, [...$payload, 'role' => 'admin_sdm'])->assertForbidden();
+        $this->assertSame('admin', $monitor->fresh()->role);
+
+        $this->actingAs($super)->put($url, [...$payload, 'role' => 'admin_sdm'])->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('users', ['id' => $monitor->id, 'role' => 'admin_sdm', 'all_offices' => false]);
+
+        $this->put($url, [...$payload, 'role' => 'admin'])->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('users', ['id' => $monitor->id, 'role' => 'admin', 'all_offices' => false]);
+        $this->assertDatabaseHas('audit_logs', ['action' => 'user.update', 'subject' => (string) $monitor->id, 'user_id' => $super->id]);
+
+        $this->put('/admin/users/'.$super->id, ['role' => 'admin'])->assertForbidden();
+        $this->assertSame('super_admin', $super->fresh()->role);
+    }
+
     public function test_own_password_change_requires_current_password_and_matching_confirmation(): void
     {
         $admin = User::factory()->create(['role' => 'super_admin', 'password' => 'old-password-123']);
