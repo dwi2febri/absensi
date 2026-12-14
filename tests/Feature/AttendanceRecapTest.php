@@ -9,6 +9,7 @@ use App\Models\Office;
 use App\Models\Shift;
 use App\Models\User;
 use App\Services\ReportService;
+use App\Services\ReportWriter;
 use App\Services\WorkCalendarService;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
@@ -21,6 +22,24 @@ use Tests\TestCase;
 class AttendanceRecapTest extends TestCase
 {
     use LazilyRefreshDatabase;
+
+    public function test_pdf_recap_with_all_offices_fits_the_standard_memory_limit(): void
+    {
+        $disk = Storage::fake('local');
+        $rows = collect(range(1, 1470))->map(fn (int $number): array => [
+            'nip' => 'UJI-'.$number,
+            'name' => 'Pegawai Uji Semua Cabang '.$number,
+            'office_name' => 'Kantor Cabang Pengujian',
+            'absent' => 0, 'late_clock_in' => 0, 'early_clock_out' => 0,
+            'no_clock_in' => 0, 'no_clock_out' => 1, 'sakit' => 0, 'cuti' => 0,
+        ]);
+        $path = $disk->path('rekap-semua-cabang.pdf');
+        app(ReportWriter::class)->write(new User, ['view' => 'recap', 'from' => '2026-12-14', 'to' => '2026-12-14'], 'pdf', $path, $rows);
+
+        $pdf = $disk->get('rekap-semua-cabang.pdf');
+        $this->assertStringStartsWith('%PDF-', $pdf);
+        $this->assertMatchesRegularExpression('~/Type\s*/Pages\b[\s\S]*?/Count\s+[1-9]\d+~', $pdf);
+    }
 
     public function test_recap_counts_scoped_employee_days_and_approved_workday_leave(): void
     {
