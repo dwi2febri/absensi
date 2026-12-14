@@ -56,7 +56,7 @@ class AttendanceRecapTest extends TestCase
             $reports->shouldReceive('attendanceRows')->once()->withArgs(fn (User $user, array $data): bool => $user->is($admin) && $data === $filters)->andReturn($rows);
         });
 
-        $this->actingAs($admin)->get('/reports/export?'.http_build_query($filters))->assertOk()->assertDownload('kehadiran.pdf');
+        $this->actingAs($admin)->get('/reports/export?'.http_build_query($filters))->assertOk()->assertDownload('kehadiran-2026-12-14_sd_2026-12-14.pdf');
         $pdf = $disk->get(DB::table('report_exports')->where('user_id', $admin->id)->value('path'));
         $this->assertStringStartsWith('%PDF-', $pdf);
         $this->assertMatchesRegularExpression('~/Type\s*/Pages\b[\s\S]*?/Count\s+[1-9]\d+~', $pdf);
@@ -152,7 +152,8 @@ class AttendanceRecapTest extends TestCase
         } finally {
             unlink($path);
         }
-        $pdf = $this->get('/reports/export?'.http_build_query([...$filters, 'format' => 'pdf']))->assertOk()->assertDownload('rekap-kehadiran.pdf');
+        $pdf = $this->get('/reports/export?'.http_build_query([...$filters, 'format' => 'pdf']))->assertOk()
+            ->assertDownload('rekap-kehadiran-'.$filters['from'].'_sd_'.$filters['to'].'.pdf');
         $path = $pdf->baseResponse->getFile()->getPathname();
         try {
             $this->assertStringStartsWith('%PDF-', file_get_contents($path));

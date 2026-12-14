@@ -121,7 +121,7 @@ class ReportController extends Controller
     private function downloadName(array $filters, string $format): string
     {
         $name = ($filters['view'] ?? null) === 'recap' ? 'rekap-kehadiran' : 'kehadiran';
-        if ($format === 'xlsx' && isset($filters['from'], $filters['to'])) {
+        if (in_array($format, ['xlsx', 'pdf'], true) && isset($filters['from'], $filters['to'])) {
             $name .= '-'.$filters['from'].'_sd_'.$filters['to'];
         }
 
