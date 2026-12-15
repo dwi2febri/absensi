@@ -55,28 +55,49 @@ class WorkCalendarService
 
     public function range(Employee $employee, string $from, string $to, bool $includeFlexible = true): array
     {
+        return $this->ranges(collect([$employee]), $from, $to, $includeFlexible)->current();
+    }
+
+    /** @param Collection<int, Employee> $employees */
+    public function ranges(Collection $employees, string $from, string $to, bool $includeFlexible = true): \Generator
+    {
+        if ($employees->isEmpty()) {
+            return;
+        }
+
+        $ids = $employees->pluck('id')->all();
         $manual = DB::table('work_schedules')->join('shifts', 'shifts.id', '=', 'work_schedules.shift_id')
-            ->where('employee_id', $employee->id)->whereBetween('work_date', [$from, $to])
-            ->select('work_schedules.id', 'work_date', 'shift_id', 'shifts.name', 'start_time', 'end_time', 'grace_minutes', 'daily_times')->get()->keyBy('work_date');
-        $result = [];
+            ->whereIntegerInRaw('employee_id', $ids)->whereBetween('work_date', [$from, $to])
+            ->get(['employee_id', 'work_schedules.id', 'work_date', 'shift_id', 'shifts.name', 'start_time', 'end_time', 'grace_minutes', 'daily_times'])
+            ->groupBy('employee_id');
         $weeklyDates = iterator_to_array($this->workingDates($from, $to));
-        $custom = $this->customSchedulesBetween($from, $to)->where('employee_custom_schedules.employee_id', $employee->id)
+        $custom = $this->customSchedulesBetween($from, $to)->whereIntegerInRaw('employee_custom_schedules.employee_id', $ids)
             ->orderByDesc('employee_custom_schedules.id')
-            ->get(['shift_id', 'starts_on', 'ends_on', 'stopped_on', 'shifts.name', 'start_time', 'end_time', 'grace_minutes', 'daily_times'])
+            ->get(['employee_custom_schedules.employee_id', 'shift_id', 'starts_on', 'ends_on', 'stopped_on', 'shifts.name', 'start_time', 'end_time', 'grace_minutes', 'daily_times'])
             ->map(function (object $rule): array {
                 $rule->daily_times = json_decode($rule->daily_times, true, flags: JSON_THROW_ON_ERROR);
 
                 return (array) $rule;
-            });
+            })->groupBy('employee_id');
         $flexiblePositions = $includeFlexible ? $this->flexibleWeekdaysByDate($from, $to) : array_fill_keys(array_keys($weeklyDates), []);
+        $weekdays = array_map(fn (string $date) => CarbonImmutable::parse($date)->isoWeekday(), array_keys($flexiblePositions));
+        $weekdays = array_combine(array_keys($flexiblePositions), $weekdays);
+        foreach ($employees as $employee) {
+            yield $employee->id => $this->resolveRange($employee, ($manual[$employee->id] ?? collect())->keyBy('work_date'), $custom[$employee->id] ?? collect(), $weeklyDates, $flexiblePositions, $weekdays);
+        }
+    }
+
+    private function resolveRange(Employee $employee, Collection $manual, Collection $custom, array $weeklyDates, array $flexiblePositions, array $weekdays): array
+    {
+        $result = [];
         $position = mb_strtolower(trim($employee->position ?? ''));
         foreach ($flexiblePositions as $date => $positions) {
-            $weekday = CarbonImmutable::parse($date)->isoWeekday();
+            $weekday = $weekdays[$date];
             $override = array_key_exists($date, $weeklyDates) ? $custom->first(fn (array $rule) => $rule['starts_on'] <= $date
                 && ($rule['ends_on'] === null || $rule['ends_on'] >= $date)
                 && ($rule['stopped_on'] === null || $rule['stopped_on'] > $date) && isset($rule['daily_times'][$weekday])) : null;
             if ($override !== null) {
-                unset($override['starts_on'], $override['ends_on'], $override['stopped_on']);
+                unset($override['employee_id'], $override['starts_on'], $override['ends_on'], $override['stopped_on']);
                 $result[] = $this->forDay([...$override, 'id' => null, 'work_date' => $date], $weekday);
             } elseif (isset($positions[$position])) {
                 if (! in_array($weekday, $positions[$position], true)) {
@@ -90,6 +111,7 @@ class WorkCalendarService
                 continue;
             } elseif (isset($manual[$date])) {
                 $schedule = (array) $manual[$date];
+                unset($schedule['employee_id']);
                 $schedule['daily_times'] = json_decode($schedule['daily_times'] ?? 'null', true);
                 $result[] = $this->forDay($schedule, $weekday);
             } elseif ($weeklyDates[$date] !== null) {

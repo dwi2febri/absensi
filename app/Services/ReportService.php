@@ -145,7 +145,7 @@ class ReportService
     {
         unset($filters['status'], $filters['similarity_range']);
         $officeIds = $this->offices($user, $filters);
-        $counts = array_fill_keys(['absent', 'late_clock_in', 'early_clock_out', 'no_clock_in', 'no_clock_out', 'sakit', 'cuti'], 0);
+        $counts = array_fill_keys(['work_days', 'attendance_days', 'absent', 'late_clock_in', 'early_clock_out', 'no_clock_in', 'no_clock_out', 'sakit', 'cuti'], 0);
         $rows = [];
         $addEmployee = function (int $id, string $name, string $nip, string $office) use (&$rows, $counts): void {
             $rows[$id] ??= ['employee_id' => $id, 'name' => $name, 'nip' => $nip, 'office_name' => $office, ...$counts];
@@ -159,6 +159,7 @@ class ReportService
             $addEmployee($employee->id, $employee->name, $employee->nip, $employee->office_name);
         }
         $cases = [
+            'attendance_days' => 'check_in_at IS NOT NULL OR check_out_at IS NOT NULL',
             'absent' => "status = 'alpha'",
             'late_clock_in' => 'late_minutes > 0',
             'early_clock_out' => 'early_minutes > 0',
@@ -197,7 +198,38 @@ class ReportService
             }
         }
 
+        foreach ($this->scheduledWorkDayCounts(array_keys($rows), $officeIds, $filters['from'], $filters['to']) as $id => $count) {
+            $rows[$id]['work_days'] = $count;
+        }
+
         return collect($rows)->sortBy([['name', 'asc'], ['employee_id', 'asc']])->values();
+    }
+
+    /** @return iterable<int, int> */
+    private function scheduledWorkDayCounts(array $employeeIds, array $officeIds, string $from, string $to): iterable
+    {
+        $employees = Employee::whereIntegerInRaw('id', $employeeIds)->get(['id', 'office_id', 'position', 'created_at'])->keyBy('id');
+        $placements = DB::table('employee_assignments')->whereIntegerInRaw('employee_id', $employeeIds)
+            ->orderByDesc('valid_from')->orderByDesc('id')->get(['employee_id', 'office_id', 'valid_from', 'valid_until'])->groupBy('employee_id');
+        $offices = array_fill_keys($officeIds, true);
+        foreach ($this->calendar->ranges($employees, $from, $to) as $id => $schedule) {
+            $employee = $employees[$id];
+            $firstDate = $employee->created_at?->setTimezone('Asia/Jakarta')->toDateString();
+            $history = $placements[$id] ?? null;
+            $count = 0;
+            foreach ($schedule as $day) {
+                $date = $day['work_date'];
+                if ($firstDate !== null && $date < $firstDate) {
+                    continue;
+                }
+
+                $office = $history === null ? $employee->office_id : $history->first(
+                    fn (object $placement): bool => $placement->valid_from <= $date && ($placement->valid_until === null || $placement->valid_until >= $date)
+                )?->office_id;
+                $count += (int) isset($offices[$office]);
+            }
+            yield $id => $count;
+        }
     }
 
     private function approvedAbsencesOn(string $date, ?array $weekly, array $officeIds, array $filters): Builder

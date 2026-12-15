@@ -24,10 +24,10 @@ class ReportWriter
         $isRecap = ($filters['view'] ?? null) === 'recap';
         if ($isRecap) {
             $rows = ($recap ?? app(ReportService::class)->attendanceRecap($user, $filters))->map(fn (array $employee) => [
-                $employee['nip'], $employee['name'], $employee['office_name'], $employee['absent'], $employee['late_clock_in'],
+                $employee['nip'], $employee['name'], $employee['office_name'], $employee['work_days'], $employee['attendance_days'], $employee['absent'], $employee['late_clock_in'],
                 $employee['early_clock_out'], $employee['no_clock_in'], $employee['no_clock_out'], $employee['sakit'], $employee['cuti'],
             ]);
-            $headers = ['NIP', 'Pegawai', 'Kantor', 'Absent', 'Late Clock In', 'Early Clock Out', 'No Clock In', 'No Clock Out', 'Sakit', 'Cuti'];
+            $headers = ['NIP', 'Pegawai', 'Kantor', 'Hari kerja', 'Kehadiran', 'Absent', 'Late Clock In', 'Early Clock Out', 'No Clock In', 'No Clock Out', 'Sakit', 'Cuti'];
         }
         if ($format === 'pdf') {
             $this->writePdf($rows, $headers, $filters, $path, $isRecap);
@@ -51,8 +51,9 @@ class ReportWriter
                 $sheet->setCellValueExplicit([$j + 1, $i + 1], is_int($value) ? $value : (string) $value, is_int($value) ? DataType::TYPE_NUMERIC : DataType::TYPE_STRING);
             }
         }
-        $sheet->getStyle('A1:J1')->getFont()->setBold(true);
-        foreach (range('A', 'J') as $col) {
+        $lastColumn = $sheet->getHighestColumn();
+        $sheet->getStyle('A1:'.$lastColumn.'1')->getFont()->setBold(true);
+        foreach (range('A', $lastColumn) as $col) {
             $sheet->getColumnDimension($col)->setAutoSize(true);
         }
         (new Xlsx($spreadsheet))->save($path);
@@ -71,7 +72,7 @@ class ReportWriter
         $bodyWidth = $canvas->get_width() - 2 * $margin;
         $bottom = $canvas->get_height() - 40;
         $columnFractions = $isRecap
-            ? [0.10, 0.255, 0.185, 0.055, 0.075, 0.08, 0.075, 0.075, 0.05, 0.05]
+            ? [0.08, 0.19, 0.14, 0.067, 0.073, 0.052, 0.072, 0.075, 0.072, 0.075, 0.052, 0.052]
             : [0.09, 0.085, 0.145, 0.13, 0.1375, 0.1375, 0.065, 0.08, 0.08, 0.05];
         $widths = array_map(fn (float $fraction): float => $fraction * $bodyWidth, $columnFractions);
         $title = 'SEMAR BKK Jateng - '.($isRecap ? 'Rekap kehadiran per pegawai' : 'Laporan kehadiran');

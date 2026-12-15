@@ -8,6 +8,7 @@ use App\Models\EmployeeRequest;
 use App\Models\Office;
 use App\Models\Shift;
 use App\Models\User;
+use App\Models\WorkSchedule;
 use App\Services\ReportService;
 use App\Services\ReportWriter;
 use App\Services\WorkCalendarService;
@@ -31,7 +32,7 @@ class AttendanceRecapTest extends TestCase
             'nip' => 'UJI-'.$number,
             'name' => 'Pegawai Uji Semua Cabang '.$number,
             'office_name' => 'Kantor Cabang Pengujian',
-            'absent' => 0, 'late_clock_in' => 0, 'early_clock_out' => 0,
+            'work_days' => 1, 'attendance_days' => 1, 'absent' => 0, 'late_clock_in' => 0, 'early_clock_out' => 0,
             'no_clock_in' => 0, 'no_clock_out' => 1, 'sakit' => 0, 'cuti' => 0,
         ]);
         $path = $disk->path('rekap-semua-cabang.pdf');
@@ -90,6 +91,10 @@ class AttendanceRecapTest extends TestCase
             ->assertOk()->assertInertia(fn (Assert $page) => $page->where('data.rows.total', 5)->has('data.rows.data', 5)
             ->where('data.rows.data', function ($rows) use ($staff): bool {
                 $employees = collect($rows)->keyBy('employee_id');
+                $this->assertSame(3, $employees[$staff[0]->id]['work_days']);
+                $this->assertSame(0, $employees[$staff[0]->id]['attendance_days']);
+                $this->assertSame(1, $employees[$staff[1]->id]['attendance_days']);
+                $this->assertSame(1, $employees[$staff[2]->id]['attendance_days']);
                 $this->assertSame(1, $employees[$staff[0]->id]['absent']);
                 $this->assertSame(1, $employees[$staff[1]->id]['late_clock_in']);
                 $this->assertSame(1, $employees[$staff[1]->id]['early_clock_out']);
@@ -119,6 +124,31 @@ class AttendanceRecapTest extends TestCase
         $this->assertSame(25, $reports->attendanceSummary($admin, $filters)['no_clock_in']);
     }
 
+    public function test_recap_counts_scheduled_sunday_and_counts_both_clock_actions_as_one_day(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-12-04 07:00:00', 'Asia/Jakarta'));
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $office = Office::factory()->create();
+        [$regular, $scheduledSunday] = Employee::factory()->count(2)->create(['office_id' => $office->id]);
+        $shift = Shift::create(['name' => 'Reguler', 'start_time' => '07:45', 'end_time' => '16:00', 'grace_minutes' => 0, 'weekdays' => [1, 2, 3, 4, 5]]);
+        app(WorkCalendarService::class)->activate($admin, $shift);
+        WorkSchedule::create(['employee_id' => $scheduledSunday->id, 'work_date' => '2026-12-06', 'shift_id' => $shift->id]);
+        $attendance = [
+            'employee_id' => $scheduledSunday->id, 'work_date' => '2026-12-06', 'status' => 'hadir',
+            'check_in_at' => '2026-12-06 00:45:00', 'check_out_at' => '2026-12-06 09:00:00',
+            'schedule_snapshot' => [], 'employee_snapshot' => ['office_id' => $office->id],
+        ];
+        AttendanceSession::create($attendance);
+        $this->travelTo(CarbonImmutable::parse('2026-12-07 12:00:00', 'Asia/Jakarta'));
+
+        $rows = app(ReportService::class)->attendanceRecap($admin, ['from' => '2026-12-06', 'to' => '2026-12-07'])->keyBy('employee_id');
+
+        $this->assertSame(1, $rows[$regular->id]['work_days']);
+        $this->assertSame(0, $rows[$regular->id]['attendance_days']);
+        $this->assertSame(2, $rows[$scheduledSunday->id]['work_days']);
+        $this->assertSame(1, $rows[$scheduledSunday->id]['attendance_days']);
+    }
+
     public function test_recap_exports_all_filtered_employees_in_excel_and_pdf(): void
     {
         $this->withoutVite();
@@ -144,9 +174,9 @@ class AttendanceRecapTest extends TestCase
             $book = IOFactory::load($path);
             $sheet = $book->getActiveSheet();
             $this->assertSame(52, $sheet->getHighestRow());
-            $this->assertSame(['NIP', 'Pegawai', 'Kantor', 'Absent', 'Late Clock In', 'Early Clock Out', 'No Clock In', 'No Clock Out', 'Sakit', 'Cuti'], $sheet->rangeToArray('A1:J1')[0]);
+            $this->assertSame(['NIP', 'Pegawai', 'Kantor', 'Hari kerja', 'Kehadiran', 'Absent', 'Late Clock In', 'Early Clock Out', 'No Clock In', 'No Clock Out', 'Sakit', 'Cuti'], $sheet->rangeToArray('A1:L1')[0]);
             $this->assertSame($recorded->nip, $sheet->getCell('A2')->getValue());
-            $this->assertSame([0, 1, 1, 0, 0, 0, 0], $sheet->rangeToArray('D2:J2', null, true, false)[0]);
+            $this->assertSame([0, 1, 0, 1, 1, 0, 0, 0, 0], $sheet->rangeToArray('D2:L2', null, true, false)[0]);
             $this->assertNotContains($excluded->nip, array_column($sheet->toArray(), 0));
             $book->disconnectWorksheets();
         } finally {
