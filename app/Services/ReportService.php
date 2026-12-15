@@ -164,14 +164,18 @@ class ReportService
             'late_clock_in' => 'late_minutes > 0',
             'early_clock_out' => 'early_minutes > 0',
             'no_clock_in' => 'check_in_at IS NULL',
-            'no_clock_out' => 'check_in_at IS NOT NULL AND check_out_at IS NULL',
+            'no_clock_out' => "check_in_at IS NOT NULL AND check_out_at IS NULL AND
+                (COALESCE(LOWER(JSON_EXTRACT(schedule_snapshot, '$.flexible')), '') NOT IN ('1', 'true')
+                    OR NOT EXISTS (SELECT 1 FROM employees WHERE employees.id = recap_rows.employee_id AND LOWER(TRIM(employees.position)) = ?)
+                    OR check_in_at < ?)",
         ];
         foreach ($this->attendanceQueries($user, $filters) as $query) {
             $daily = DB::query()->fromSub($query->reorder(), 'recap_rows')->select('employee_id', 'work_date')
                 ->selectRaw('MAX(employee_name) AS employee_name, MAX(nip) AS nip, MAX(office_name) AS office_name, MAX(employee_snapshot) AS employee_snapshot')
                 ->groupBy('employee_id', 'work_date');
             foreach ($cases as $key => $condition) {
-                $daily->selectRaw("MAX(CASE WHEN {$condition} THEN 1 ELSE 0 END) AS {$key}");
+                $bindings = $key === 'no_clock_out' ? [AttendanceService::OVERNIGHT_POSITION, now('UTC')->subHours(24)->toDateTimeString()] : [];
+                $daily->selectRaw("MAX(CASE WHEN {$condition} THEN 1 ELSE 0 END) AS {$key}", $bindings);
             }
             foreach ($daily->get() as $day) {
                 $snapshot = json_decode($day->employee_snapshot ?? '{}', true) ?? [];
@@ -264,7 +268,7 @@ class ReportService
         $status = $filters['status'] ?? null;
         $lastClosedDay = min($filters['to'], today('Asia/Jakarta')->subDay()->toDateString());
         $direction = $descending ? 'desc' : 'asc';
-        $sessionRows = $sessions->select('id', 'employee_id', 'work_date', 'status', 'check_in_at', 'check_out_at', 'late_minutes', 'early_minutes', 'employee_snapshot')
+        $sessionRows = $sessions->select('id', 'employee_id', 'work_date', 'status', 'check_in_at', 'check_out_at', 'late_minutes', 'early_minutes', 'employee_snapshot', 'schedule_snapshot')
             ->selectRaw('NULL AS employee_name, NULL AS nip, NULL AS office_name')->toBase();
         if (isset($filters['similarity_range']) || ($status && $status !== 'alpha') || $lastClosedDay < $filters['from']) {
             yield $sessionRows->orderBy('work_date', $direction)->orderBy('id', $direction);
@@ -320,7 +324,7 @@ class ReportService
             ->where(fn ($query) => $query->whereNotNull('staff.historical_office_id')
                 ->orWhereNotExists(DB::table('employee_assignments')->whereColumn('employee_id', 'staff.id')))
             ->selectRaw("NULL AS id, staff.id AS employee_id, ? AS work_date, 'alpha' AS status, NULL AS check_in_at, NULL AS check_out_at,
-                NULL AS late_minutes, NULL AS early_minutes, NULL AS employee_snapshot, staff.name AS employee_name, staff.nip, offices.name AS office_name", [$date]);
+                NULL AS late_minutes, NULL AS early_minutes, NULL AS employee_snapshot, NULL AS schedule_snapshot, staff.name AS employee_name, staff.nip, offices.name AS office_name", [$date]);
     }
 
     private function attendanceRow(object $row): AttendanceSession

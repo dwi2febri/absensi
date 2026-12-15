@@ -444,6 +444,77 @@ class HadirTest extends TestCase
             ->assertOk()->assertJsonPath('data.absent', 0)->assertJsonPath('data.no_clock_in', 0);
     }
 
+    public function test_satpam_closes_the_previous_shift_before_starting_a_new_one(): void
+    {
+        [$employee, $user, $admin, $token] = $this->staff();
+        $employee->update(['position' => 'Satpam']);
+        $this->location($employee, $admin);
+        $this->face();
+        DB::table('flexible_attendance_rules')->insert(['effective_from' => '2026-11-30', 'positions' => '{"satpam":[1]}']);
+        $this->travelTo(CarbonImmutable::parse('2026-11-30 21:00', 'Asia/Jakarta'));
+        $this->withHeader('Idempotency-Key', 'satpam-night-in')->postJson('/api/v1/attendance/check-in', $this->capture($token))
+            ->assertOk()->assertJsonPath('attendance_session.work_date', '2026-11-30');
+        $previous = AttendanceSession::sole();
+        AttendanceSession::create([
+            'employee_id' => $employee->id, 'work_date' => '2026-12-01', 'status' => 'hadir',
+            'schedule_snapshot' => [...$previous->schedule_snapshot, 'work_date' => '2026-12-01'],
+            'employee_snapshot' => $previous->employee_snapshot,
+        ]);
+
+        $this->travelTo(CarbonImmutable::parse('2026-12-01 07:00', 'Asia/Jakarta'));
+        $token = $user->createToken('next morning', ['mobile'], now()->addDay())->plainTextToken;
+        auth()->forgetGuards();
+        $this->withToken($token)->getJson('/api/v1/me/schedule?from=2026-12-01&to=2026-12-01')
+            ->assertOk()->assertJsonCount(0, 'data')->assertJsonPath('active_overnight_shift.work_date', '2026-11-30');
+        $this->withHeader('Idempotency-Key', 'satpam-block-in')->postJson('/api/v1/attendance/check-in', $this->capture($token))
+            ->assertJsonPath('error.code', 'PREVIOUS_SHIFT_OPEN');
+        $this->withHeader('Idempotency-Key', 'satpam-night-out')->postJson('/api/v1/attendance/check-out', $this->capture($token, 'check-out'))
+            ->assertOk()->assertJsonPath('attendance_session.work_date', '2026-11-30');
+        $this->assertSame('07:00', $previous->fresh()->check_out_at->setTimezone('Asia/Jakarta')->format('H:i'));
+        $this->assertDatabaseHas('attendance_sessions', ['employee_id' => $employee->id, 'work_date' => '2026-12-01', 'check_in_at' => null, 'check_out_at' => null]);
+        $this->getJson('/api/v1/me/schedule?from=2026-12-01&to=2026-12-01')->assertJsonPath('active_overnight_shift', null);
+    }
+
+    public function test_satpam_uses_correction_when_the_previous_shift_exceeds_24_hours(): void
+    {
+        [$employee, $user, $admin, $token] = $this->staff();
+        $employee->update(['position' => 'Satpam']);
+        $this->location($employee, $admin);
+        $this->face();
+        DB::table('flexible_attendance_rules')->insert(['effective_from' => '2026-11-30', 'positions' => '["satpam"]']);
+        $this->travelTo(CarbonImmutable::parse('2026-11-30 21:00', 'Asia/Jakarta'));
+        $this->withHeader('Idempotency-Key', 'satpam-unclosed')->postJson('/api/v1/attendance/check-in', $this->capture($token))->assertOk();
+        $filters = ['from' => '2026-11-30', 'to' => '2026-12-01'];
+        $this->travelTo(CarbonImmutable::parse('2026-12-01 20:59', 'Asia/Jakarta'));
+        $this->assertSame(0, app(ReportService::class)->attendanceSummary($admin, $filters)['no_clock_out']);
+
+        $this->travelTo(CarbonImmutable::parse('2026-12-01 21:01', 'Asia/Jakarta'));
+        $token = $user->createToken('expired shift', ['mobile'], now()->addDay())->plainTextToken;
+        auth()->forgetGuards();
+        $this->withHeader('Idempotency-Key', 'satpam-expired-out')->postJson('/api/v1/attendance/check-out', $this->capture($token, 'check-out'))
+            ->assertJsonPath('error.code', 'PREVIOUS_SHIFT_EXPIRED');
+        $this->assertNull(AttendanceSession::sole()->check_out_at);
+        $this->assertSame(1, app(ReportService::class)->attendanceSummary($admin, $filters)['no_clock_out']);
+        $this->withHeader('Idempotency-Key', 'satpam-next-in')->postJson('/api/v1/attendance/check-in', $this->capture($token))
+            ->assertOk()->assertJsonPath('attendance_session.work_date', '2026-12-01');
+    }
+
+    public function test_other_flexible_positions_keep_their_existing_no_clock_out_rule(): void
+    {
+        [$employee, , $admin, $token] = $this->staff();
+        $employee->update(['position' => 'Sopir']);
+        $this->location($employee, $admin);
+        $this->face();
+        DB::table('flexible_attendance_rules')->insert(['effective_from' => '2026-11-30', 'positions' => '["sopir"]']);
+        $this->travelTo(CarbonImmutable::parse('2026-11-30 21:00', 'Asia/Jakarta'));
+        $this->withHeader('Idempotency-Key', 'sopir-check-in')->postJson('/api/v1/attendance/check-in', $this->capture($token))->assertOk();
+
+        $this->travelTo(CarbonImmutable::parse('2026-12-01 06:30', 'Asia/Jakarta'));
+        $this->getJson('/api/v1/me/schedule?from=2026-12-01&to=2026-12-01')
+            ->assertOk()->assertJsonPath('data.0.flexible', true)->assertJsonPath('active_overnight_shift', null);
+        $this->assertSame(1, app(ReportService::class)->attendanceSummary($admin, ['from' => '2026-11-30', 'to' => '2026-12-01'])['no_clock_out']);
+    }
+
     public function test_flexible_position_settings_validate_access_and_do_not_rewrite_past_rules(): void
     {
         [$employee, $user, $admin] = $this->staff();

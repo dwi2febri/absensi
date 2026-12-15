@@ -12,6 +12,8 @@ use Illuminate\Support\Facades\DB;
 
 class AttendanceService
 {
+    public const OVERNIGHT_POSITION = 'satpam';
+
     public function __construct(private FaceVerificationProvider $faces, private FacePhotoMatcher $photoMatcher, private FaceEnrollmentService $enrollments, private AttendancePhotoStore $photos) {}
 
     public function schedule(Employee $employee, string $action): array
@@ -21,12 +23,25 @@ class AttendanceService
         $yesterday = $now->subDay()->toDateString();
         $sessions = AttendanceSession::where('employee_id', $employee->id)
             ->whereBetween('work_date', [$yesterday, $today])->get()->keyBy('work_date');
-        if ($currentSnapshot = $sessions->get($today)?->schedule_snapshot) {
+        $currentSession = $sessions->get($today);
+        $previous = $sessions->get($yesterday);
+        $previousSnapshot = $previous?->schedule_snapshot;
+        if ($this->isSatpam($employee) && $this->hasOpenFlexibleShift($previous)) {
+            if ($now->lte(Carbon::instance($previous->check_in_at)->addHours(24))) {
+                if ($action === 'check-in') {
+                    ApiError::fail('PREVIOUS_SHIFT_OPEN', 'Clock Out dulu untuk menutup shift sebelumnya.');
+                }
+
+                return $previousSnapshot;
+            }
+            if ($action === 'check-out' && $currentSession?->check_in_at === null) {
+                ApiError::fail('PREVIOUS_SHIFT_EXPIRED', 'Batas Clock Out 24 jam sudah lewat. Gunakan Pengajuan Koreksi Absensi.');
+            }
+        }
+        if ($currentSnapshot = $currentSession?->schedule_snapshot) {
             return $currentSnapshot;
         }
         if ($action === 'check-out') {
-            $previous = $sessions->get($yesterday);
-            $previousSnapshot = $previous?->schedule_snapshot;
             if (! empty($previousSnapshot['flexible'])) {
                 if ($previous->check_in_at && $now->lte(Carbon::instance($previous->check_in_at)->addHours(24))
                     && ($previous->check_out_at === null || $previous->check_out_at->copy()->setTimezone('Asia/Jakarta')->toDateString() === $today)) {
@@ -55,6 +70,36 @@ class AttendanceService
             return $current;
         }
         ApiError::fail('SCHEDULE_NOT_FOUND', 'Jadwal kerja belum tersedia untuk tanggal ini.');
+    }
+
+    /** @return array{work_date: string, check_in_at: string, expires_at: string}|null */
+    public function activeOvernightShift(Employee $employee): ?array
+    {
+        if (! $this->isSatpam($employee)) {
+            return null;
+        }
+        $now = Carbon::now('Asia/Jakarta');
+        $previous = AttendanceSession::where('employee_id', $employee->id)->where('work_date', $now->subDay()->toDateString())->first();
+        if (! $this->hasOpenFlexibleShift($previous)) {
+            return null;
+        }
+        $expires = Carbon::instance($previous->check_in_at)->addHours(24);
+
+        return $now->gt($expires) ? null : [
+            'work_date' => $previous->work_date,
+            'check_in_at' => $previous->check_in_at->toIso8601String(),
+            'expires_at' => $expires->toIso8601String(),
+        ];
+    }
+
+    private function isSatpam(Employee $employee): bool
+    {
+        return mb_strtolower(trim($employee->position ?? '')) === self::OVERNIGHT_POSITION;
+    }
+
+    private function hasOpenFlexibleShift(?AttendanceSession $session): bool
+    {
+        return ! empty($session?->schedule_snapshot['flexible']) && $session->check_in_at !== null && $session->check_out_at === null;
     }
 
     public static function distance(float $lat, float $lon, float $targetLat, float $targetLon): float

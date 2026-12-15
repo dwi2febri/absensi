@@ -193,14 +193,19 @@ class MobileController extends Controller
         return ['data' => $profile['locations'], 'default_office' => $profile['default_office']];
     }
 
-    public function schedule(Request $r): array
+    public function schedule(Request $r, AttendanceService $attendance): array
     {
         $data = $r->validate(['from' => 'sometimes|date_format:Y-m-d', 'to' => 'sometimes|date_format:Y-m-d|after_or_equal:from']);
         $from = $data['from'] ?? today('Asia/Jakarta')->toDateString();
         $to = $data['to'] ?? CarbonImmutable::parse($from)->addMonth()->toDateString();
         abort_if(CarbonImmutable::parse($from)->diffInDays($to, false) > 366 || $to < $from, 422, 'Rentang maksimal 366 hari.');
 
-        return ['data' => app(WorkCalendarService::class)->range($this->employee($r), $from, $to)];
+        $employee = $this->employee($r);
+
+        return [
+            'data' => app(WorkCalendarService::class)->range($employee, $from, $to),
+            'active_overnight_shift' => $attendance->activeOvernightShift($employee),
+        ];
     }
 
     public function devices(Request $r): array
