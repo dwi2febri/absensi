@@ -54,7 +54,7 @@ function DailyTimes({selected, times, onChange}: {selected:number[]; times:Recor
 function CustomScheduleDialog({employees,offices,serverDate,onClose}: {employees:Candidate[];offices:{id:number;name:string}[];serverDate:string;onClose:()=>void}) {
     const dialog = useRef<HTMLDialogElement>(null);
     const title = useId();
-    const form = useForm({office:'', position:'', employee_ids:[] as string[], name:'', from:serverDate, to:'', weekdays:[] as number[], overnight_checkout:false,
+    const form = useForm({office:'', position:'', employee_ids:[] as string[], name:'', from:serverDate, to:'', weekdays:[] as number[], overnight_checkout:false, flexible:true,
         times:Object.fromEntries(days.map((_,index)=>[index+1,{start_time:'',end_time:'',grace_minutes:0}])) as Record<string,DayTimes>});
     useEffect(()=>{
         const element = dialog.current;
@@ -82,8 +82,8 @@ function CustomScheduleDialog({employees,offices,serverDate,onClose}: {employees
         <form onSubmit={event=>{
             event.preventDefault();
             form.transform(values=>({name:values.name,employee_ids:values.employee_ids,from:values.from,to:values.to||null,
-                overnight_checkout:values.overnight_checkout,
-                days:values.weekdays.map(weekday=>({weekday,...values.times[weekday]}))}));
+                overnight_checkout:values.overnight_checkout,flexible:values.flexible,
+                days:values.weekdays.map(weekday=>values.flexible ? {weekday} : {weekday,...values.times[weekday]})}));
             form.post('/admin/schedules/custom',{preserveScroll:true,onSuccess:onClose});
         }} className="flex max-h-[90dvh] flex-col">
             <header className="flex justify-between gap-4 border-b border-slate-200 p-5">
@@ -105,12 +105,18 @@ function CustomScheduleDialog({employees,offices,serverDate,onClose}: {employees
                     </label>
                 </div>
                 <label className="weekly-apply-all">
+                    <input type="checkbox" checked={form.data.flexible} onChange={event=>form.setData('flexible',event.target.checked)}/>
+                    <span><strong>Absen fleksibel 24 jam</strong><small>Clock In dan Clock Out tersedia pukul 00.00–23.59 WIB pada hari kerja yang dipilih.</small></span>
+                </label>
+                <label className="weekly-apply-all">
                     <input type="checkbox" checked={form.data.overnight_checkout} onChange={event=>form.setData('overnight_checkout',event.target.checked)}/>
                     <span><strong>Izinkan Clock Out lintas hari</strong><small>Clock Out tetap tercatat pada tanggal kerja saat Clock In, hingga 24 jam sejak Clock In.</small></span>
                 </label>
                 <Workdays selected={form.data.weekdays} onChange={selected=>form.setData('weekdays',selected)}/>
-                <div className="weekly-days-heading"><span>Jam kerja per hari (WIB)</span></div>
-                <DailyTimes selected={form.data.weekdays} times={form.data.times} onChange={(day,field,value)=>form.setData(current=>({...current,times:{...current.times,[day]:{...current.times[day],[field]:value}}}))}/>
+                {!form.data.flexible && <>
+                    <div className="weekly-days-heading"><span>Jam kerja per hari (WIB)</span></div>
+                    <DailyTimes selected={form.data.weekdays} times={form.data.times} onChange={(day,field,value)=>form.setData(current=>({...current,times:{...current.times,[day]:{...current.times[day],[field]:value}}}))}/>
+                </>}
             </div>
             <footer className="flex shrink-0 justify-end gap-3 border-t border-slate-200 p-4">
                 <button type="button" className="secondary" disabled={form.processing} onClick={onClose}>Batal</button>

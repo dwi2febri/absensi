@@ -837,6 +837,7 @@ class AdminController extends Controller
     public function customSchedule(Request $request, WorkCalendarService $calendar): RedirectResponse
     {
         Access::manage($request->user());
+        $flexible = $request->boolean('flexible');
         $data = $request->validate([
             'name' => ['required', 'string', 'max:100'],
             'employee_ids' => ['required', 'array', 'list', 'min:1'],
@@ -844,18 +845,21 @@ class AdminController extends Controller
             'from' => ['required', 'date_format:Y-m-d'],
             'to' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:from', 'before_or_equal:'.now()->addYear()->toDateString()],
             'overnight_checkout' => ['sometimes', 'boolean'],
+            'flexible' => ['sometimes', 'boolean'],
             'days' => ['required', 'array', 'list', 'min:1', 'max:7'],
             'days.*' => ['required', 'array:weekday,start_time,end_time,grace_minutes'],
             'days.*.weekday' => ['required', 'integer', 'between:1,7', 'distinct'],
-            'days.*.start_time' => ['required', 'date_format:H:i'],
-            'days.*.end_time' => ['required', 'date_format:H:i', 'different:days.*.start_time'],
-            'days.*.grace_minutes' => ['required', 'integer', 'between:0,120'],
+            'days.*.start_time' => [Rule::excludeIf($flexible), 'required', 'date_format:H:i'],
+            'days.*.end_time' => [Rule::excludeIf($flexible), 'required', 'date_format:H:i', 'different:days.*.start_time'],
+            'days.*.grace_minutes' => [Rule::excludeIf($flexible), 'required', 'integer', 'between:0,120'],
         ], ['employee_ids.required' => 'Pilih minimal satu pegawai.', 'days.required' => 'Pilih minimal satu hari kerja.']);
         $customTimes = [];
         foreach ($data['days'] as $day) {
             $customTimes[(int) $day['weekday']] = [
-                'start_time' => $day['start_time'], 'end_time' => $day['end_time'], 'grace_minutes' => (int) $day['grace_minutes'],
-                ...(array_key_exists('overnight_checkout', $data) ? ['overnight_checkout' => (bool) $data['overnight_checkout']] : []),
+                ...($flexible
+                    ? ['start_time' => '00:00:00', 'end_time' => '23:59:59', 'grace_minutes' => 0, 'flexible' => true]
+                    : ['start_time' => $day['start_time'], 'end_time' => $day['end_time'], 'grace_minutes' => (int) $day['grace_minutes']]),
+                ...($flexible || array_key_exists('overnight_checkout', $data) ? ['overnight_checkout' => (bool) ($data['overnight_checkout'] ?? false)] : []),
             ];
         }
         ksort($customTimes);

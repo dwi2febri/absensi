@@ -301,6 +301,9 @@ class ReportService
 
     private function alphaRows(string $date, bool $weekly, array $officeIds, array $flexiblePositions, ?int $employeeId, ?string $search = null): Query
     {
+        $weekday = CarbonImmutable::parse($date, 'Asia/Jakarta')->isoWeekday();
+        $flexibleCustom = $this->calendar->customSchedulesOn($date, 'employees.id')
+            ->where("shifts.daily_times->{$weekday}->flexible", true);
         $placement = DB::table('employee_assignments')->select('office_id')->whereColumn('employee_id', 'employees.id')
             ->where('valid_from', '<=', $date)->where(fn ($query) => $query->whereNull('valid_until')->orWhere('valid_until', '>=', $date))
             ->orderByDesc('valid_from')->orderByDesc('id')->limit(1);
@@ -315,6 +318,7 @@ class ReportService
             ->when(! $weekly, fn ($query) => $query->where(fn ($scheduled) => $scheduled
                 ->whereExists(DB::table('work_schedules')->whereColumn('employee_id', 'employees.id')->where('work_date', $date))
                 ->orWhereExists($this->calendar->customSchedulesOn($date, 'employees.id'))))
+            ->whereNotExists($flexibleCustom)
             ->whereNotExists(AttendanceSession::whereColumn('employee_id', 'employees.id')->where('work_date', $date)->toBase())
             ->whereNotExists(EmployeeRequest::whereColumn('employee_id', 'employees.id')->whereIn('type', ['cuti', 'sakit', 'izin'])
                 ->where('status', 'approved')->where('start_date', '<=', $date)->where('end_date', '>=', $date)->toBase());

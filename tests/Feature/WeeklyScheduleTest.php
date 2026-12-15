@@ -105,6 +105,35 @@ class WeeklyScheduleTest extends TestCase
             ->has('data.shifts', 1)->where('data.shifts.0.id', $regular->id)->has('data.employees', 2));
     }
 
+    public function test_custom_flexible_schedule_uses_the_full_day_without_manual_hours(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-12-04 09:00', 'Asia/Jakarta'));
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $employee = Employee::factory()->create(['position' => 'Staf']);
+        $this->activate();
+        $payload = [
+            'name' => 'Fleksibel per pegawai', 'employee_ids' => [$employee->id],
+            'from' => '2026-12-04', 'to' => '2026-12-04',
+            'overnight_checkout' => true, 'days' => [['weekday' => 5]],
+        ];
+        $this->actingAs($admin)->from('/admin/schedules')->post(route('schedules.custom.store'), $payload)
+            ->assertSessionHasErrors(['days.0.start_time', 'days.0.end_time']);
+        $this->post(route('schedules.custom.store'), [...$payload, 'flexible' => true])->assertSessionHasNoErrors();
+
+        $this->travelTo(CarbonImmutable::parse('2026-12-04 23:55', 'Asia/Jakarta'));
+        $schedule = app(AttendanceService::class)->schedule($employee, 'check-in');
+        $this->assertTrue($schedule['flexible']);
+        $this->assertTrue($schedule['overnight_checkout']);
+        $this->assertSame('2026-12-03T17:00:00+00:00', $schedule['start']);
+        $this->assertSame('2026-12-04T16:59:59+00:00', $schedule['end']);
+        $this->assertSame([0, 0], AttendanceService::timingMinutes($schedule, now(), null));
+
+        $this->travelTo(CarbonImmutable::parse('2026-12-05 08:00', 'Asia/Jakarta'));
+        $row = app(ReportService::class)->attendanceRecap($admin, ['from' => '2026-12-04', 'to' => '2026-12-04', 'employee_id' => $employee->id])->sole();
+        $this->assertSame(1, $row['work_days']);
+        $this->assertSame(0, $row['absent']);
+    }
+
     public function test_open_ended_schedule_stops_for_one_employee_without_erasing_past_occurrences(): void
     {
         $this->travelTo(CarbonImmutable::parse('2026-12-04 09:00', 'Asia/Jakarta'));
