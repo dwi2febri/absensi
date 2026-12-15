@@ -173,6 +173,7 @@ function FlexiblePositions({rules, options}: FlexiblePositionSettings) {
         ? {...rule, weekdays: rule.weekdays.includes(day) ? rule.weekdays.filter(value => value !== day) : [...rule.weekdays, day].sort((a, b) => a - b)}
         : rule));
     const missingWeekdays = form.data.rules.some(rule => rule.weekdays.length === 0);
+    const satpamEnabled = rules.some(rule => rule.position === 'satpam' && rule.weekdays.length > 0);
 
     return <section className="panel">
         <div className="panel-heading"><div><h2>Absen 24 jam berdasarkan jabatan</h2><p>Clock In dan Clock Out tersedia 24 jam pada hari yang dipilih, termasuk hari libur yang jatuh pada hari tersebut.</p></div><Clock3 size={22} aria-hidden="true"/></div>
@@ -183,6 +184,16 @@ function FlexiblePositions({rules, options}: FlexiblePositionSettings) {
             <label>Jabatan
                 <SelectControl label="Jabatan absen 24 jam" placeholder="Pilih jabatan dari SIMPEG" value={form.data.rules.map(rule => rule.position)} options={options} multiple disabled={form.processing} onChange={setPositions}/>
             </label>
+            <div className="info-line">
+                <Info size={17} className="shrink-0" aria-hidden="true"/>
+                <div>
+                    <strong>Clock Out lintas hari Satpam {satpamEnabled ? 'aktif' : 'belum aktif'}</strong>
+                    <p className="mt-1">{satpamEnabled
+                        ? 'Sesi mengikuti tanggal Clock In. Clock Out tetap bisa dilakukan setelah tengah malam hingga 24 jam sejak Clock In, termasuk saat hari berikutnya libur.'
+                        : 'Pilih jabatan Satpam, tentukan hari kerjanya, lalu simpan jadwal untuk mengaktifkan Clock Out lintas hari.'}</p>
+                    {satpamEnabled && <p className="mt-1">Jika lewat 24 jam, gunakan Pengajuan Koreksi Absensi.</p>}
+                </div>
+            </div>
             {form.data.rules.map(rule => <fieldset key={rule.position} disabled={form.processing}>
                 <legend className="mb-2 text-sm font-semibold">Hari kerja {options.find(option => option.value === rule.position)?.label ?? rule.position}</legend>
                 <div className="weekly-days">{days.map((label, index) => {
