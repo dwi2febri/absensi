@@ -779,14 +779,16 @@ class AdminController extends Controller
         Access::manage($request->user());
         abort_unless(Access::global($request->user()), 403);
         $settings = $calendar->flexiblePositionSettings();
+        $current = array_column($settings['rules'], null, 'position');
         $available = Rule::in(array_column($settings['options'], 'value'));
         if ($request->has('rules')) {
             $data = $request->validate([
                 'rules' => ['present', 'array', 'list'],
-                'rules.*' => ['array:position,weekdays'],
+                'rules.*' => ['array:position,weekdays,overnight_checkout'],
                 'rules.*.position' => ['required', 'string', 'distinct', $available],
                 'rules.*.weekdays' => ['required', 'array', 'list', 'min:1', 'max:7'],
                 'rules.*.weekdays.*' => ['required', 'integer', 'between:1,7'],
+                'rules.*.overnight_checkout' => ['sometimes', 'boolean'],
             ], [
                 'rules.*.position.in' => 'Pilih jabatan yang tersedia dari SIMPEG.',
                 'rules.*.weekdays.required' => 'Pilih minimal satu hari kerja untuk setiap jabatan.',
@@ -797,11 +799,16 @@ class AdminController extends Controller
                 'positions' => ['present', 'array', 'list'],
                 'positions.*' => ['string', 'distinct', $available],
             ], ['positions.*.in' => 'Pilih jabatan yang tersedia dari SIMPEG.']);
-            $current = array_column($settings['rules'], 'weekdays', 'position');
             $rules = array_map(fn (string $position) => [
-                'position' => $position, 'weekdays' => $current[$position] ?? WorkCalendarService::ALL_WEEKDAYS,
+                'position' => $position, 'weekdays' => $current[$position]['weekdays'] ?? WorkCalendarService::ALL_WEEKDAYS,
             ], $data['positions']);
         }
+        foreach ($rules as &$rule) {
+            if ($rule['position'] === AttendanceService::OVERNIGHT_POSITION) {
+                $rule['overnight_checkout'] = (bool) ($rule['overnight_checkout'] ?? $current[$rule['position']]['overnight_checkout'] ?? true);
+            }
+        }
+        unset($rule);
         $calendar->saveFlexiblePositions($request->user(), $rules);
 
         return back()->with('success', 'Jabatan dengan akses absen 24 jam berhasil disimpan.');
@@ -836,6 +843,7 @@ class AdminController extends Controller
             'employee_ids.*' => ['required', 'integer', 'distinct', 'exists:employees,id'],
             'from' => ['required', 'date_format:Y-m-d'],
             'to' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:from', 'before_or_equal:'.now()->addYear()->toDateString()],
+            'overnight_checkout' => ['sometimes', 'boolean'],
             'days' => ['required', 'array', 'list', 'min:1', 'max:7'],
             'days.*' => ['required', 'array:weekday,start_time,end_time,grace_minutes'],
             'days.*.weekday' => ['required', 'integer', 'between:1,7', 'distinct'],
@@ -847,6 +855,7 @@ class AdminController extends Controller
         foreach ($data['days'] as $day) {
             $customTimes[(int) $day['weekday']] = [
                 'start_time' => $day['start_time'], 'end_time' => $day['end_time'], 'grace_minutes' => (int) $day['grace_minutes'],
+                ...(array_key_exists('overnight_checkout', $data) ? ['overnight_checkout' => (bool) $data['overnight_checkout']] : []),
             ];
         }
         ksort($customTimes);

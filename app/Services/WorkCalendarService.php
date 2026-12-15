@@ -31,6 +31,7 @@ class WorkCalendarService
             'start' => $start->utc()->toIso8601String(), 'end' => $end->utc()->toIso8601String(),
             'grace_minutes' => $schedule['grace_minutes'],
             ...(! empty($schedule['flexible']) ? ['flexible' => true] : []),
+            ...(array_key_exists('overnight_checkout', $schedule) ? ['overnight_checkout' => $schedule['overnight_checkout']] : []),
         ];
     }
 
@@ -79,7 +80,7 @@ class WorkCalendarService
 
                 return (array) $rule;
             })->groupBy('employee_id');
-        $flexiblePositions = $includeFlexible ? $this->flexibleWeekdaysByDate($from, $to) : array_fill_keys(array_keys($weeklyDates), []);
+        $flexiblePositions = $includeFlexible ? $this->flexibleRulesByDate($from, $to) : array_fill_keys(array_keys($weeklyDates), []);
         $weekdays = array_map(fn (string $date) => CarbonImmutable::parse($date)->isoWeekday(), array_keys($flexiblePositions));
         $weekdays = array_combine(array_keys($flexiblePositions), $weekdays);
         foreach ($employees as $employee) {
@@ -100,12 +101,13 @@ class WorkCalendarService
                 unset($override['employee_id'], $override['starts_on'], $override['ends_on'], $override['stopped_on']);
                 $result[] = $this->forDay([...$override, 'id' => null, 'work_date' => $date], $weekday);
             } elseif (isset($positions[$position])) {
-                if (! in_array($weekday, $positions[$position], true)) {
+                if (! in_array($weekday, $positions[$position]['weekdays'], true)) {
                     continue;
                 }
                 $result[] = [
                     'id' => null, 'shift_id' => null, 'work_date' => $date, 'name' => 'Absen 24 jam',
                     'start_time' => '00:00:00', 'end_time' => '23:59:59', 'grace_minutes' => 0, 'flexible' => true,
+                    ...($position === AttendanceService::OVERNIGHT_POSITION ? ['overnight_checkout' => $positions[$position]['overnight_checkout']] : []),
                 ];
             } elseif (! array_key_exists($date, $weeklyDates)) {
                 continue;
@@ -137,19 +139,19 @@ class WorkCalendarService
             ->whereJsonContains('shifts.weekdays', CarbonImmutable::parse($date)->isoWeekday());
     }
 
-    /** @return array<string, array<string, list<int>>> */
-    public function flexibleWeekdaysByDate(string $from, string $to): array
+    /** @return array<string, array<string, array{weekdays: list<int>, overnight_checkout: bool}>> */
+    public function flexibleRulesByDate(string $from, string $to): array
     {
         $positions = DB::table('flexible_attendance_rules')->where('effective_from', '<', $from)
             ->orderByDesc('effective_from')->value('positions');
         $changes = DB::table('flexible_attendance_rules')->whereBetween('effective_from', [$from, $to])
             ->pluck('positions', 'effective_from');
         $byDate = [];
-        $selected = $this->decodeFlexibleWeekdays($positions ?? '[]');
+        $selected = $this->decodeFlexibleRules($positions ?? '[]');
         foreach (CarbonPeriod::create($from, $to) as $day) {
             $date = $day->toDateString();
             if (isset($changes[$date])) {
-                $selected = $this->decodeFlexibleWeekdays($changes[$date]);
+                $selected = $this->decodeFlexibleRules($changes[$date]);
             }
             $byDate[$date] = $selected;
         }
@@ -157,16 +159,19 @@ class WorkCalendarService
         return $byDate;
     }
 
-    /** @return array<string, list<int>> */
-    private function decodeFlexibleWeekdays(string $stored): array
+    /** @return array<string, array{weekdays: list<int>, overnight_checkout: bool}> */
+    private function decodeFlexibleRules(string $stored): array
     {
         $rules = [];
-        foreach (json_decode($stored, true, flags: JSON_THROW_ON_ERROR) as $position => $weekdays) {
-            if (is_string($weekdays)) {
-                $rules[$weekdays] = self::ALL_WEEKDAYS;
-            } else {
-                $rules[$position] = $weekdays;
+        foreach (json_decode($stored, true, flags: JSON_THROW_ON_ERROR) as $position => $rule) {
+            if (is_string($rule)) {
+                $position = $rule;
+                $rule = self::ALL_WEEKDAYS;
             }
+            $rules[$position] = [
+                'weekdays' => $rule['weekdays'] ?? $rule,
+                'overnight_checkout' => $position === AttendanceService::OVERNIGHT_POSITION && ($rule['overnight_checkout'] ?? true),
+            ];
         }
 
         return $rules;
@@ -175,8 +180,8 @@ class WorkCalendarService
     public function flexiblePositionSettings(): array
     {
         $today = today('Asia/Jakarta')->toDateString();
-        $weekdays = $this->flexibleWeekdaysByDate($today, $today)[$today];
-        $selected = array_map('strval', array_keys($weekdays));
+        $rules = $this->flexibleRulesByDate($today, $today)[$today];
+        $selected = array_map('strval', array_keys($rules));
         $options = $this->positionLabels();
         foreach ($selected as $position) {
             if (! $options->has($position)) {
@@ -186,7 +191,10 @@ class WorkCalendarService
 
         return [
             'selected' => $selected,
-            'rules' => array_map(fn (string $position) => ['position' => $position, 'weekdays' => $weekdays[$position]], $selected),
+            'rules' => array_map(fn (string $position) => [
+                'position' => $position, 'weekdays' => $rules[$position]['weekdays'],
+                ...($position === AttendanceService::OVERNIGHT_POSITION ? ['overnight_checkout' => $rules[$position]['overnight_checkout']] : []),
+            ], $selected),
             'options' => $options->map(fn (string $label, string $value) => compact('label', 'value'))->values()->all(),
         ];
     }
@@ -260,7 +268,7 @@ class WorkCalendarService
                 throw ValidationException::withMessages(['employee_ids' => 'Ada pegawai dengan penugasan khusus yang bertumpang tindih. Hentikan penugasan sebelumnya atau pilih rentang lain.']);
             }
             $shift = Shift::create([
-                ...reset($times), 'name' => $data['name'], 'weekdays' => array_keys($times),
+                ...array_intersect_key(reset($times), array_flip(['start_time', 'end_time', 'grace_minutes'])), 'name' => $data['name'], 'weekdays' => array_keys($times),
                 'daily_times' => $times, 'assignment_only' => true,
             ]);
             $now = now();
@@ -290,7 +298,7 @@ class WorkCalendarService
         }, 3);
     }
 
-    /** @param list<array{position: string, weekdays: list<int|string>}> $rules */
+    /** @param list<array{position: string, weekdays: list<int|string>, overnight_checkout?: bool}> $rules */
     public function saveFlexiblePositions(User $actor, array $rules): void
     {
         $date = today('Asia/Jakarta')->toDateString();
@@ -298,7 +306,9 @@ class WorkCalendarService
         foreach ($rules as $rule) {
             $days = array_unique(array_map('intval', $rule['weekdays']));
             sort($days);
-            $weekdays[$rule['position']] = $days;
+            $weekdays[$rule['position']] = $rule['position'] === AttendanceService::OVERNIGHT_POSITION && ! ($rule['overnight_checkout'] ?? true)
+                ? ['weekdays' => $days, 'overnight_checkout' => false]
+                : $days;
         }
         ksort($weekdays);
         DB::transaction(function () use ($actor, $date, $weekdays): void {

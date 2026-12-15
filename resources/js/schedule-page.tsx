@@ -12,7 +12,7 @@ const decode = (value: any) => typeof value === 'string' ? JSON.parse(value) : v
 type DayTimes = {start_time:string;end_time:string;grace_minutes:number};
 type Candidate = {id:number; name:string; nip:string; office_id:number; position:string|null; active:boolean};
 type CustomAssignment = {id:number; employee_id:number; shift_id:number; starts_on:string; ends_on:string|null};
-type FlexiblePositionRule = {position: string; weekdays: number[]};
+type FlexiblePositionRule = {position: string; weekdays: number[]; overnight_checkout?: boolean};
 type FlexiblePositionSettings = {rules: FlexiblePositionRule[]; options: {value: string; label: string}[]};
 const patternSummary = (shift:any, weekdays:number[]) => shift.daily_times
     ? weekdays.map(day=>`${days[day-1].slice(0,3)} ${shift.daily_times[day]?.start_time?.slice(0,5)??shift.start_time.slice(0,5)} - ${shift.daily_times[day]?.end_time?.slice(0,5)??shift.end_time.slice(0,5)}`).join(' | ')
@@ -54,7 +54,7 @@ function DailyTimes({selected, times, onChange}: {selected:number[]; times:Recor
 function CustomScheduleDialog({employees,offices,serverDate,onClose}: {employees:Candidate[];offices:{id:number;name:string}[];serverDate:string;onClose:()=>void}) {
     const dialog = useRef<HTMLDialogElement>(null);
     const title = useId();
-    const form = useForm({office:'', position:'', employee_ids:[] as string[], name:'', from:serverDate, to:'', weekdays:[] as number[],
+    const form = useForm({office:'', position:'', employee_ids:[] as string[], name:'', from:serverDate, to:'', weekdays:[] as number[], overnight_checkout:false,
         times:Object.fromEntries(days.map((_,index)=>[index+1,{start_time:'',end_time:'',grace_minutes:0}])) as Record<string,DayTimes>});
     useEffect(()=>{
         const element = dialog.current;
@@ -82,6 +82,7 @@ function CustomScheduleDialog({employees,offices,serverDate,onClose}: {employees
         <form onSubmit={event=>{
             event.preventDefault();
             form.transform(values=>({name:values.name,employee_ids:values.employee_ids,from:values.from,to:values.to||null,
+                overnight_checkout:values.overnight_checkout,
                 days:values.weekdays.map(weekday=>({weekday,...values.times[weekday]}))}));
             form.post('/admin/schedules/custom',{preserveScroll:true,onSuccess:onClose});
         }} className="flex max-h-[90dvh] flex-col">
@@ -103,6 +104,10 @@ function CustomScheduleDialog({employees,offices,serverDate,onClose}: {employees
                         <small className="cell-sub">{form.data.to?<button className="text-button" type="button" onClick={()=>form.setData('to','')}>Kosongkan tanggal akhir</button>:'Kosong berarti berlaku sampai penugasan dihentikan.'}</small>
                     </label>
                 </div>
+                <label className="weekly-apply-all">
+                    <input type="checkbox" checked={form.data.overnight_checkout} onChange={event=>form.setData('overnight_checkout',event.target.checked)}/>
+                    <span><strong>Izinkan Clock Out lintas hari</strong><small>Clock Out tetap tercatat pada tanggal kerja saat Clock In, hingga 24 jam sejak Clock In.</small></span>
+                </label>
                 <Workdays selected={form.data.weekdays} onChange={selected=>form.setData('weekdays',selected)}/>
                 <div className="weekly-days-heading"><span>Jam kerja per hari (WIB)</span></div>
                 <DailyTimes selected={form.data.weekdays} times={form.data.times} onChange={(day,field,value)=>form.setData(current=>({...current,times:{...current.times,[day]:{...current.times[day],[field]:value}}}))}/>
@@ -173,7 +178,7 @@ function FlexiblePositions({rules, options}: FlexiblePositionSettings) {
         ? {...rule, weekdays: rule.weekdays.includes(day) ? rule.weekdays.filter(value => value !== day) : [...rule.weekdays, day].sort((a, b) => a - b)}
         : rule));
     const missingWeekdays = form.data.rules.some(rule => rule.weekdays.length === 0);
-    const satpamEnabled = rules.some(rule => rule.position === 'satpam' && rule.weekdays.length > 0);
+    const satpam = form.data.rules.find(rule => rule.position === 'satpam');
 
     return <section className="panel">
         <div className="panel-heading"><div><h2>Absen 24 jam berdasarkan jabatan</h2><p>Clock In dan Clock Out tersedia 24 jam pada hari yang dipilih, termasuk hari libur yang jatuh pada hari tersebut.</p></div><Clock3 size={22} aria-hidden="true"/></div>
@@ -184,16 +189,12 @@ function FlexiblePositions({rules, options}: FlexiblePositionSettings) {
             <label>Jabatan
                 <SelectControl label="Jabatan absen 24 jam" placeholder="Pilih jabatan dari SIMPEG" value={form.data.rules.map(rule => rule.position)} options={options} multiple disabled={form.processing} onChange={setPositions}/>
             </label>
-            <div className="info-line">
-                <Info size={17} className="shrink-0" aria-hidden="true"/>
-                <div>
-                    <strong>Clock Out lintas hari Satpam {satpamEnabled ? 'aktif' : 'belum aktif'}</strong>
-                    <p className="mt-1">{satpamEnabled
-                        ? 'Sesi mengikuti tanggal Clock In. Clock Out tetap bisa dilakukan setelah tengah malam hingga 24 jam sejak Clock In, termasuk saat hari berikutnya libur.'
-                        : 'Pilih jabatan Satpam, tentukan hari kerjanya, lalu simpan jadwal untuk mengaktifkan Clock Out lintas hari.'}</p>
-                    {satpamEnabled && <p className="mt-1">Jika lewat 24 jam, gunakan Pengajuan Koreksi Absensi.</p>}
-                </div>
-            </div>
+            {satpam && <label className="weekly-apply-all">
+                <input type="checkbox" checked={satpam.overnight_checkout ?? true} disabled={form.processing}
+                    onChange={event=>form.setData('rules', form.data.rules.map(rule=>rule.position === satpam.position
+                        ? {...rule, overnight_checkout: event.target.checked} : rule))}/>
+                <span><strong>Izinkan Clock Out lintas hari Satpam</strong><small>Berlaku hingga 24 jam sejak Clock In, termasuk saat hari berikutnya libur.</small></span>
+            </label>}
             {form.data.rules.map(rule => <fieldset key={rule.position} disabled={form.processing}>
                 <legend className="mb-2 text-sm font-semibold">Hari kerja {options.find(option => option.value === rule.position)?.label ?? rule.position}</legend>
                 <div className="weekly-days">{days.map((label, index) => {

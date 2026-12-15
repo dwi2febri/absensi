@@ -26,7 +26,7 @@ class AttendanceService
         $currentSession = $sessions->get($today);
         $previous = $sessions->get($yesterday);
         $previousSnapshot = $previous?->schedule_snapshot;
-        if ($this->isSatpam($employee) && $this->hasOpenFlexibleShift($previous)) {
+        if ($this->hasOpenShift($previous) && $this->allowsOvernightCheckout($employee, $previousSnapshot)) {
             if ($now->lte(Carbon::instance($previous->check_in_at)->addHours(24))) {
                 if ($action === 'check-in') {
                     ApiError::fail('PREVIOUS_SHIFT_OPEN', 'Clock Out dulu untuk menutup shift sebelumnya.');
@@ -38,10 +38,14 @@ class AttendanceService
                 ApiError::fail('PREVIOUS_SHIFT_EXPIRED', 'Batas Clock Out 24 jam sudah lewat. Gunakan Pengajuan Koreksi Absensi.');
             }
         }
+        if ($action === 'check-out' && ($previousSnapshot['overnight_checkout'] ?? null) === false
+            && $this->hasOpenShift($previous) && $currentSession?->check_in_at === null) {
+            ApiError::fail('PREVIOUS_SHIFT_OVERNIGHT_DISABLED', 'Clock Out lintas hari tidak aktif pada jadwal sebelumnya. Gunakan Pengajuan Koreksi Absensi.');
+        }
         if ($currentSnapshot = $currentSession?->schedule_snapshot) {
             return $currentSnapshot;
         }
-        if ($action === 'check-out') {
+        if ($action === 'check-out' && ($previousSnapshot['overnight_checkout'] ?? null) !== false) {
             if (! empty($previousSnapshot['flexible'])) {
                 if ($previous->check_in_at && $now->lte(Carbon::instance($previous->check_in_at)->addHours(24))
                     && ($previous->check_out_at === null || $previous->check_out_at->copy()->setTimezone('Asia/Jakarta')->toDateString() === $today)) {
@@ -75,12 +79,9 @@ class AttendanceService
     /** @return array{work_date: string, check_in_at: string, expires_at: string}|null */
     public function activeOvernightShift(Employee $employee): ?array
     {
-        if (! $this->isSatpam($employee)) {
-            return null;
-        }
         $now = Carbon::now('Asia/Jakarta');
         $previous = AttendanceSession::where('employee_id', $employee->id)->where('work_date', $now->subDay()->toDateString())->first();
-        if (! $this->hasOpenFlexibleShift($previous)) {
+        if (! $this->hasOpenShift($previous) || ! $this->allowsOvernightCheckout($employee, $previous->schedule_snapshot)) {
             return null;
         }
         $expires = Carbon::instance($previous->check_in_at)->addHours(24);
@@ -92,14 +93,15 @@ class AttendanceService
         ];
     }
 
-    private function isSatpam(Employee $employee): bool
+    private function allowsOvernightCheckout(Employee $employee, ?array $schedule): bool
     {
-        return mb_strtolower(trim($employee->position ?? '')) === self::OVERNIGHT_POSITION;
+        return $schedule['overnight_checkout'] ?? (! empty($schedule['flexible'])
+            && mb_strtolower(trim($employee->position ?? '')) === self::OVERNIGHT_POSITION);
     }
 
-    private function hasOpenFlexibleShift(?AttendanceSession $session): bool
+    private function hasOpenShift(?AttendanceSession $session): bool
     {
-        return ! empty($session?->schedule_snapshot['flexible']) && $session->check_in_at !== null && $session->check_out_at === null;
+        return $session?->check_in_at !== null && $session->check_out_at === null;
     }
 
     public static function distance(float $lat, float $lon, float $targetLat, float $targetLon): float
@@ -132,6 +134,10 @@ class AttendanceService
 
     public static function clockTimeFitsSchedule(array $schedule, CarbonInterface $time, ?CarbonInterface $entry = null): bool
     {
+        if ($entry && ! empty($schedule['overnight_checkout'])) {
+            return $time->gt($entry) && $time->lte(Carbon::instance($entry)->addHours(24));
+        }
+
         $start = Carbon::parse($schedule['start']);
         $end = Carbon::parse($schedule['end']);
         if (empty($schedule['flexible'])) {
@@ -165,7 +171,7 @@ class AttendanceService
             $counts['late_clock_in'] += (int) ($session->status === 'terlambat' || $session->late_minutes > 0);
             $counts['early_clock_out'] += (int) ($session->check_out_at !== null && $session->early_minutes > 0);
             $end = $session->schedule_snapshot['end'] ?? ($schedules->has($date) ? $calendar->snapshot($schedules[$date])['end'] : null);
-            if (! empty($session->schedule_snapshot['flexible']) && $session->check_in_at) {
+            if (($session->schedule_snapshot['overnight_checkout'] ?? ! empty($session->schedule_snapshot['flexible'])) && $session->check_in_at) {
                 $end = Carbon::instance($session->check_in_at)->addHours(24);
             }
             $finished = $end === null ? $date < $today : $now->gte(Carbon::parse($end));

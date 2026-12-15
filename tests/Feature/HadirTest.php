@@ -499,6 +499,58 @@ class HadirTest extends TestCase
             ->assertOk()->assertJsonPath('attendance_session.work_date', '2026-12-01');
     }
 
+    public function test_custom_schedule_allows_overnight_checkout_for_an_explicitly_selected_employee(): void
+    {
+        [$employee, $user, $admin, $token] = $this->staff();
+        $employee->update(['position' => 'Sopir']);
+        $this->location($employee, $admin);
+        $this->face();
+        $this->actingAs($admin)->post(route('schedules.custom.store'), [
+            'name' => 'Jadwal malam', 'employee_ids' => [$employee->id], 'from' => '2026-11-30', 'to' => '2026-11-30',
+            'overnight_checkout' => true,
+            'days' => [['weekday' => 1, 'start_time' => '21:00', 'end_time' => '23:00', 'grace_minutes' => 0]],
+        ])->assertSessionHasNoErrors();
+
+        $this->travelTo(CarbonImmutable::parse('2026-11-30 21:00', 'Asia/Jakarta'));
+        auth()->forgetGuards();
+        $this->withHeader('Idempotency-Key', 'custom-overnight-in')->postJson('/api/v1/attendance/check-in', $this->capture($token))
+            ->assertOk()->assertJsonPath('attendance_session.schedule_snapshot.overnight_checkout', true);
+        $this->travelTo(CarbonImmutable::parse('2026-12-01 07:00', 'Asia/Jakarta'));
+        $token = $user->createToken('custom next morning', ['mobile'], now()->addDay())->plainTextToken;
+        auth()->forgetGuards();
+        $this->withToken($token)->getJson('/api/v1/me/schedule?from=2026-12-01&to=2026-12-01')
+            ->assertOk()->assertJsonCount(0, 'data')->assertJsonPath('active_overnight_shift.work_date', '2026-11-30');
+        $this->withHeader('Idempotency-Key', 'custom-overnight-out')->postJson('/api/v1/attendance/check-out', $this->capture($token, 'check-out'))
+            ->assertOk()->assertJsonPath('attendance_session.work_date', '2026-11-30');
+        $this->assertSame('07:00', AttendanceSession::sole()->check_out_at->setTimezone('Asia/Jakarta')->format('H:i'));
+    }
+
+    public function test_satpam_can_disable_overnight_checkout_without_disabling_flexible_hours(): void
+    {
+        [$employee, $user, $admin, $token] = $this->staff();
+        $employee->update(['position' => 'Satpam']);
+        $this->location($employee, $admin);
+        $this->face();
+        $this->actingAs($admin)->put(route('schedules.flexible-positions.update'), [
+            'rules' => [['position' => 'satpam', 'weekdays' => [1, 2], 'overnight_checkout' => false]],
+        ])->assertSessionHasNoErrors();
+
+        $this->travelTo(CarbonImmutable::parse('2026-11-30 21:00', 'Asia/Jakarta'));
+        auth()->forgetGuards();
+        $this->withHeader('Idempotency-Key', 'satpam-disabled-in')->postJson('/api/v1/attendance/check-in', $this->capture($token))
+            ->assertOk()->assertJsonPath('attendance_session.schedule_snapshot.flexible', true)
+            ->assertJsonPath('attendance_session.schedule_snapshot.overnight_checkout', false);
+
+        $this->travelTo(CarbonImmutable::parse('2026-12-01 07:00', 'Asia/Jakarta'));
+        $token = $user->createToken('satpam morning', ['mobile'], now()->addDay())->plainTextToken;
+        auth()->forgetGuards();
+        $this->withToken($token)->getJson('/api/v1/me/schedule?from=2026-12-01&to=2026-12-01')
+            ->assertOk()->assertJsonPath('data.0.flexible', true)->assertJsonPath('active_overnight_shift', null);
+        $this->withHeader('Idempotency-Key', 'satpam-disabled-out')->postJson('/api/v1/attendance/check-out', $this->capture($token, 'check-out'))
+            ->assertJsonPath('error.code', 'PREVIOUS_SHIFT_OVERNIGHT_DISABLED');
+        $this->assertNull(AttendanceSession::sole()->check_out_at);
+    }
+
     public function test_other_flexible_positions_keep_their_existing_no_clock_out_rule(): void
     {
         [$employee, , $admin, $token] = $this->staff();

@@ -200,17 +200,18 @@ class WeeklyScheduleTest extends TestCase
         $calendar = app(WorkCalendarService::class);
 
         $this->actingAs($admin)->get('/admin/schedules')->assertInertia(fn (Assert $page) => $page
-            ->where('data.flexiblePositions.rules', [['position' => 'satpam', 'weekdays' => [1, 2, 3, 4, 5, 6, 7]]]));
+            ->where('data.flexiblePositions.rules', [['position' => 'satpam', 'weekdays' => [1, 2, 3, 4, 5, 6, 7], 'overnight_checkout' => true]]));
         $this->travelTo(CarbonImmutable::parse('2026-12-04 09:00', 'Asia/Jakarta'));
         $endpoint = route('schedules.flexible-positions.update');
         $this->from('/admin/schedules')->put($endpoint, ['rules' => [['position' => 'satpam', 'weekdays' => []]]])
             ->assertSessionHasErrors('rules.0.weekdays');
-        $this->put($endpoint, ['rules' => [['position' => 'satpam', 'weekdays' => [6, 7]], ['position' => 'sopir', 'weekdays' => [5, 6]]]])
+        $this->put($endpoint, ['rules' => [['position' => 'satpam', 'weekdays' => [6, 7], 'overnight_checkout' => false], ['position' => 'sopir', 'weekdays' => [5, 6]]]])
             ->assertRedirect('/admin/schedules')->assertSessionHasNoErrors();
 
         $this->assertSame(['2026-12-03', '2026-12-05', '2026-12-06'], array_column($calendar->range($guard, '2026-12-03', '2026-12-06'), 'work_date'));
         $this->assertSame(['2026-12-04', '2026-12-05'], array_column($calendar->range($driver, '2026-12-04', '2026-12-06'), 'work_date'));
         $this->assertSame(['2026-12-04', '2026-12-05'], array_column($calendar->range($clerk, '2026-12-04', '2026-12-06'), 'work_date'));
+        $this->assertSame([true, false, false], array_column($calendar->range($guard, '2026-12-03', '2026-12-06'), 'overnight_checkout'));
         $this->travelTo(CarbonImmutable::parse('2026-12-06 21:00', 'Asia/Jakarta'));
         $this->assertSame('2026-12-06', app(AttendanceService::class)->schedule($guard, 'check-in')['work_date']);
     }
