@@ -7,6 +7,7 @@ use App\Models\AttendanceLocation;
 use App\Models\Branch;
 use App\Models\Office;
 use App\Services\Access;
+use App\Services\EmployeeDirectory;
 use App\Services\ReportService;
 use App\Services\ReportWriter;
 use Illuminate\Http\Request;
@@ -38,32 +39,51 @@ class ReportController extends Controller
                 continue;
             }
             foreach ($points->isEmpty() ? [null] : $points as $point) {
-                $rows[] = [$office->code, $office->name, $types[$office->type] ?? $office->type, $office->type === 'KK' ? ($branches[$office->branch_id] ?? '') : '', $office->address, $office->active ? 'Aktif' : 'Nonaktif', $statuses[$status], $point?->name, $point?->latitude, $point?->longitude, $point?->radius_m, $point ? ($point->active ? 'Aktif' : 'Nonaktif') : ''];
+                $rows[] = [$office->code, $office->name, $types[$office->type] ?? $office->type, $office->type === 'KK' ? ($branches[$office->branch_id] ?? '') : '', $office->address, $office->active ? 'Aktif' : 'Nonaktif', $statuses[$status], $point?->name, $point?->latitude, $point?->longitude, (string) $point?->radius_m, $point ? ($point->active ? 'Aktif' : 'Nonaktif') : ''];
             }
         }
         Access::audit($request->user(), 'office.export', 'xlsx', $filters);
 
-        return response()->streamDownload(function () use ($rows): void {
+        return $this->downloadSpreadsheet($rows, 'Cabang dan kantor', 'cabang-dan-kantor.xlsx');
+    }
+
+    public function exportEmployees(Request $request, EmployeeDirectory $directory): StreamedResponse
+    {
+        abort_if($request->user()->role === 'pegawai', 403);
+        $filters = $request->validate(EmployeeDirectory::FILTER_RULES);
+        $rows = $directory->exportRows($request->user(), $filters);
+        Access::audit($request->user(), 'employee.export', 'xlsx', ['rows' => count($rows)]);
+
+        return $this->downloadSpreadsheet([
+            ['Nama pegawai', 'NIP', 'ID SIMPEG', 'Kode penempatan', 'Penempatan', 'Jabatan', 'Unit kerja', 'Level', 'Grup jabatan', 'Nomor telepon', 'Email', 'Lokasi diizinkan', 'Status'],
+            ...$rows,
+        ], 'Data pegawai', 'data-pegawai-'.today('Asia/Jakarta')->toDateString().'.xlsx');
+    }
+
+    private function downloadSpreadsheet(array $rows, string $title, string $filename): StreamedResponse
+    {
+        return response()->streamDownload(function () use ($rows, $title): void {
             $spreadsheet = new Spreadsheet;
             try {
-                $sheet = $spreadsheet->getActiveSheet()->setTitle('Cabang dan kantor');
+                $sheet = $spreadsheet->getActiveSheet()->setTitle($title);
                 foreach ($rows as $index => $row) {
                     foreach ($row as $column => $value) {
-                        $sheet->setCellValueExplicit([$column + 1, $index + 1], (string) $value, DataType::TYPE_STRING);
+                        $sheet->setCellValueExplicit([$column + 1, $index + 1], is_int($value) ? $value : (string) $value, is_int($value) ? DataType::TYPE_NUMERIC : DataType::TYPE_STRING);
                     }
                 }
-                $sheet->getStyle('A1:L1')->getFont()->setBold(true)->getColor()->setARGB('FFFFFFFF');
-                $sheet->getStyle('A1:L1')->getFill()->setFillType('solid')->getStartColor()->setARGB('FF124684');
+                $lastColumn = $sheet->getHighestColumn();
+                $sheet->getStyle('A1:'.$lastColumn.'1')->getFont()->setBold(true)->getColor()->setARGB('FFFFFFFF');
+                $sheet->getStyle('A1:'.$lastColumn.'1')->getFill()->setFillType('solid')->getStartColor()->setARGB('FF124684');
                 $sheet->freezePane('A2');
-                $sheet->setAutoFilter('A1:L'.count($rows));
-                foreach (range('A', 'L') as $column) {
+                $sheet->setAutoFilter('A1:'.$lastColumn.count($rows));
+                foreach (range('A', $lastColumn) as $column) {
                     $sheet->getColumnDimension($column)->setAutoSize(true);
                 }
                 (new Xlsx($spreadsheet))->save('php://output');
             } finally {
                 $spreadsheet->disconnectWorksheets();
             }
-        }, 'cabang-dan-kantor.xlsx', ['Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Cache-Control' => 'private, no-store']);
+        }, $filename, ['Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Cache-Control' => 'private, no-store']);
     }
 
     public function export(Request $r, ReportService $reports, ReportWriter $writer): Response
