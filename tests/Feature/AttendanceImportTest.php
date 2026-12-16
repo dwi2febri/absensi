@@ -144,29 +144,37 @@ class AttendanceImportTest extends TestCase
             '100-001,2026-12-14,CHECK_OUT,07:30',
             '100-001,2026-12-13,CHECK_IN,09:00',
             '100-001,2026-12-13,CHECK_OUT,07:30',
+            '100-001,2026-12-12,CHECK_IN,99:00',
+            '100-001,2026-12-15,CHECK_IN,99:00',
+            '100-001,2026-12-13,CHECK_IN,99:00',
+            '100-001,2026-11-31,CHECK_IN,99:00',
         ]);
         $upload = fn () => UploadedFile::fake()->createWithContent('kehadiran.csv', $csv);
         $url = route('attendance.import.store');
         $preview = $this->actingAs($admin)->postJson($url, ['file' => $upload(), 'record_without_times' => true])
-            ->assertOk()->assertJsonPath('filled', 0)->assertJsonPath('presence_only', 1)->assertJsonPath('presence_only_rows', 2)
-            ->assertJsonPath('skipped.existing_session', 1)->assertJsonPath('skipped.leave', 2);
+            ->assertOk()->assertJsonPath('filled', 0)->assertJsonPath('presence_only', 2)->assertJsonPath('presence_only_rows', 3)
+            ->assertJsonPath('current_office', 2)->assertJsonPath('skipped.existing_session', 2)
+            ->assertJsonPath('skipped.leave', 3)->assertJsonPath('skipped.invalid', 1);
         $this->assertDatabaseCount('attendance_sessions', 1);
 
         $input = ['file' => $upload(), 'preview_token' => $preview->json('preview_token')];
         $this->postJson($url, $input)->assertUnprocessable();
         $this->postJson($url, [...$input, 'file' => $upload(), 'record_without_times' => true])
-            ->assertOk()->assertJsonPath('applied', true)->assertJsonPath('presence_only', 1);
+            ->assertOk()->assertJsonPath('applied', true)->assertJsonPath('presence_only', 2);
         $this->assertSame($original, $existing->fresh()->getRawOriginal());
         $this->assertDatabaseHas('employee_requests', ['id' => $leave->id, 'status' => 'approved']);
         $this->assertDatabaseMissing('attendance_sessions', ['employee_id' => $employee->id, 'work_date' => '2026-12-13']);
         $this->assertDatabaseHas('attendance_sessions', [
             'employee_id' => $employee->id, 'work_date' => '2026-12-14', 'status' => 'hadir', 'check_in_at' => null, 'check_out_at' => null,
         ]);
-        $this->withoutVite()->get('/admin/attendance?from=2026-12-14&to=2026-12-14&view=recap')
-            ->assertOk()->assertInertia(fn (Assert $page) => $page->where('data.rows.data.0.attendance_days', 1));
+        $this->assertDatabaseHas('attendance_sessions', [
+            'employee_id' => $employee->id, 'work_date' => '2026-12-12', 'status' => 'hadir', 'check_in_at' => null, 'check_out_at' => null,
+        ]);
+        $this->withoutVite()->get('/admin/attendance?from=2026-12-12&to=2026-12-14&view=recap')
+            ->assertOk()->assertInertia(fn (Assert $page) => $page->where('data.rows.data.0.attendance_days', 2));
         $this->postJson($url, [...$input, 'file' => $upload(), 'record_without_times' => true])
             ->assertOk()->assertJsonPath('presence_only', 0)->assertJsonPath('filled', 0);
-        $this->assertDatabaseCount('attendance_sessions', 2);
+        $this->assertDatabaseCount('attendance_sessions', 3);
         $this->assertDatabaseCount('audit_logs', 1);
     }
 

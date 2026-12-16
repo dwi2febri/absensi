@@ -26,6 +26,8 @@ class AttendanceImport
 
     private const COLUMNS = ['IN' => 'check_in_at', 'OUT' => 'check_out_at'];
 
+    private const INVALID_TIME_ROWS = 'invalid_time_rows';
+
     private const EXCEL_MAX_ROWS = 50_000;
 
     private const EXCEL_BATCH_ROWS = 10_000;
@@ -50,6 +52,7 @@ class AttendanceImport
         $wib = new DateTimeZone('Asia/Jakarta');
         $storageTimezone = new DateTimeZone(config('app.timezone'));
         $now = now()->getTimestamp();
+        $today = now($wib)->toDateString();
         foreach ($this->rows($file) as [$identifier, $date, $action, $time]) {
             $totals['total']++;
             $action = strtoupper(str_replace([' ', '-'], '_', trim($action)));
@@ -57,7 +60,13 @@ class AttendanceImport
             $timestamp = $column ? $this->timestamp($date, $time, $column, $wib) : null;
             $employeeId = $employees[mb_strtolower(trim($identifier))] ?? null;
             if (! $timestamp || $timestamp->getTimestamp() > $now) {
-                $this->skip($totals, 'invalid');
+                if ($recordWithoutTimes && $employeeId !== null && $date <= $today && $this->workDay($date, $wib) !== null) {
+                    $matchedEmployees[$employeeId] = true;
+                    $proposals[$date][$employeeId][self::INVALID_TIME_ROWS] =
+                        ($proposals[$date][$employeeId][self::INVALID_TIME_ROWS] ?? 0) + 1;
+                } else {
+                    $this->skip($totals, 'invalid');
+                }
 
                 continue;
             }
@@ -127,13 +136,14 @@ class AttendanceImport
 
                 continue;
             }
+            $rowCount = count($proposed) + (isset($proposed[self::INVALID_TIME_ROWS]) ? $proposed[self::INVALID_TIME_ROWS] - 1 : 0);
             if (! isset($offices[$session->employee_snapshot['office_id'] ?? 0])) {
-                $this->skip($result, 'scope', count($proposed));
+                $this->skip($result, 'scope', $rowCount);
 
                 continue;
             }
             if ($recordWithoutTimes) {
-                $this->skip($result, 'existing_session', count($proposed));
+                $this->skip($result, 'existing_session', $rowCount);
 
                 continue;
             }
@@ -189,21 +199,24 @@ class AttendanceImport
         $schedules = $apply ? iterator_to_array($calendar->ranges($employees, $date, $date)) : [];
 
         foreach ($missing as $id => $changes) {
+            $invalidTimeRows = $changes[self::INVALID_TIME_ROWS] ?? 0;
+            unset($changes[self::INVALID_TIME_ROWS]);
+            $rowCount = count($changes) + $invalidTimeRows;
             $employee = $employees->get($id);
             $officeId = $employee?->historical_office_id ?? $employee?->office_id;
             if (! isset($offices[$officeId])) {
-                $this->skip($result, 'scope', count($changes));
+                $this->skip($result, 'scope', $rowCount);
 
                 continue;
             }
             if ($onLeave->has($id)) {
-                $this->skip($result, 'leave', count($changes));
+                $this->skip($result, 'leave', $rowCount);
 
                 continue;
             }
             $entry = $changes['check_in_at'] ?? null;
             $exit = $changes['check_out_at'] ?? null;
-            $presenceOnly = $entry && $exit && $exit <= $entry;
+            $presenceOnly = $changes === [] || ($entry && $exit && $exit <= $entry);
             if ($presenceOnly) {
                 if (! $recordWithoutTimes) {
                     $this->skip($result, 'order', count($changes));
@@ -211,9 +224,11 @@ class AttendanceImport
                     continue;
                 }
                 $result['presence_only']++;
-                $result['presence_only_rows'] += count($changes);
+                $result['presence_only_rows'] += $rowCount;
                 $changes = [];
                 $entry = $exit = null;
+            } elseif ($invalidTimeRows > 0) {
+                $this->skip($result, 'covered', $invalidTimeRows);
             }
             if ($apply) {
                 $schedule = isset($schedules[$id][0]) ? $calendar->snapshot($schedules[$id][0]) : [];
@@ -243,13 +258,20 @@ class AttendanceImport
         $result['skipped'][$reason] = ($result['skipped'][$reason] ?? 0) + $count;
     }
 
-    private function timestamp(string $date, string $time, string $column, DateTimeZone $timezone): ?DateTimeImmutable
+    private function workDay(string $date, DateTimeZone $timezone): ?DateTimeImmutable
     {
         if (! preg_match('/^\d{4}-\d{2}-\d{2}$/D', $date)) {
             return null;
         }
         $day = DateTimeImmutable::createFromFormat('!Y-m-d', $date, $timezone);
-        if (! $day || $day->format('Y-m-d') !== $date) {
+
+        return $day && $day->format('Y-m-d') === $date ? $day : null;
+    }
+
+    private function timestamp(string $date, string $time, string $column, DateTimeZone $timezone): ?DateTimeImmutable
+    {
+        $day = $this->workDay($date, $timezone);
+        if ($day === null) {
             return null;
         }
         if (preg_match('/^\d{2}:\d{2}(?::\d{2})?$/D', $time)) {

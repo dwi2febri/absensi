@@ -21,6 +21,7 @@ const skipLabels: Record<string, string> = {
     leave: 'Sudah ada cuti, sakit, atau izin yang disetujui',
     filled: 'Jam sudah terisi',
     existing_session: 'Sudah punya catatan kehadiran',
+    covered: 'Jam tidak valid, tanggal yang sama tercatat dari baris lain',
     duplicate: 'Baris duplikat',
     conflict: 'Jam berbeda untuk aksi yang sama',
     order: 'Clock Out tidak setelah Clock In',
@@ -98,13 +99,13 @@ export default function AttendanceImportDialog({onClose}: {onClose: () => void})
                         setResult(null);
                         setError('');
                     }}/>
-                    <span>Impor hanya catatan baru. Tandai Hadir tanpa jam jika Clock In dan Clock Out bentrok.</span>
+                    <span>Impor hanya catatan baru. Tandai Hadir tanpa jam jika jam bentrok atau tidak valid, selama pegawai dan tanggalnya cocok.</span>
                 </label>
                 {result && <div className="space-y-2" role="status">
                     <strong>{result.applied ? 'Hasil impor' : 'Pratinjau impor'}</strong>
                     <p>{result.filled.toLocaleString('id-ID')} dari {result.total.toLocaleString('id-ID')} jam {result.applied ? 'berhasil diisi' : 'siap diisi'}.</p>
                     {result.created > 0 && <p>{result.created.toLocaleString('id-ID')} catatan kehadiran baru {result.applied ? 'dibuat' : 'akan dibuat'}.</p>}
-                    {result.presence_only > 0 && <p>{result.presence_only.toLocaleString('id-ID')} hari {result.applied ? 'dicatat' : 'akan dicatat'} Hadir tanpa jam dari {result.presence_only_rows.toLocaleString('id-ID')} baris yang jamnya bentrok.</p>}
+                    {result.presence_only > 0 && <p>{result.presence_only.toLocaleString('id-ID')} hari {result.applied ? 'dicatat' : 'akan dicatat'} Hadir tanpa jam dari {result.presence_only_rows.toLocaleString('id-ID')} baris yang jamnya bentrok atau tidak valid.</p>}
                     {result.current_office > 0 && <p>{result.current_office.toLocaleString('id-ID')} dari catatan baru {result.applied ? 'memakai' : 'akan memakai'} kantor pegawai saat ini karena riwayat penempatan pada tanggal absensi belum tersedia.</p>}
                     {Object.keys(result.skipped).length > 0 && <ul className="list-disc pl-5">
                         {Object.entries(result.skipped).map(([reason, count]) =>
