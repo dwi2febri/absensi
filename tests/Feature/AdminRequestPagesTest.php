@@ -122,7 +122,8 @@ class AdminRequestPagesTest extends TestCase
     public function test_bulk_approval_candidates_follow_filters_across_pages(): void
     {
         $admin = User::factory()->create(['role' => 'super_admin']);
-        $employee = Employee::factory()->create();
+        $employee = Employee::factory()->create(['name' => 'Pegawai Pencarian Unik', 'nip' => '999-123']);
+        DB::table('leave_types')->where('id', 1)->update(['default_days' => 20]);
         $ids = [];
         for ($day = 1; $day <= 16; $day++) {
             $date = sprintf('2026-12-%02d', $day);
@@ -135,6 +136,10 @@ class AdminRequestPagesTest extends TestCase
         $url = '/admin/requests?status=submitted&request_type=cuti&from=2026-12-01&office_id='.$employee->office_id;
         $this->actingAs($admin)->get($url.'&page=2')->assertInertia(fn (Assert $page) => $page
             ->where('data.rows.total', 16)->has('data.rows.data', 1)->where('data.bulkApprovalIds', $ids));
+        foreach (['999-123', 'Pencarian Unik'] as $search) {
+            $this->get('/admin/requests?request_type=cuti&from=2026-12-01&q='.urlencode($search))
+                ->assertInertia(fn (Assert $page) => $page->where('data.rows.total', 16)->where('data.bulkApprovalIds', $ids));
+        }
         $this->get('/admin/requests?status=approved')->assertInertia(fn (Assert $page) => $page->has('data.bulkApprovalIds', 0));
     }
 
@@ -152,28 +157,38 @@ class AdminRequestPagesTest extends TestCase
             'employee_snapshot' => ['office_id' => $employee->office_id, 'name' => $employee->name, 'nip' => $employee->nip],
         ]);
         $correction = $this->requestFor($admin, $employee, 'koreksi', '2026-12-03', '2026-12-03');
-        $correction->update(['details' => ['proposed_check_in' => '2026-12-03T07:40:00+07:00']]);
+        $correction->update(['details' => [
+            'proposed_check_in' => '2026-12-03T07:40:00+07:00',
+            'proposed_check_out' => '2026-12-03T16:15:00+07:00',
+        ]]);
+        $recorded = $this->requestFor($admin, $employee, 'koreksi', '2026-12-03', '2026-12-03');
+        $recorded->update(['details' => ['proposed_check_out' => '2026-12-03T16:15:00+07:00']]);
         $leave = $this->requestFor($admin, $employee, 'cuti', '2026-12-04', '2026-12-04');
         $insufficient = $this->requestFor($admin, $employee, 'cuti', '2026-12-07', '2026-12-07');
         $insufficient->update(['duration' => 200]);
         $branch = $this->requestFor($branchApprover, $employee, 'cuti', '2026-12-08', '2026-12-08');
         $outside = $this->requestFor($admin, Employee::factory()->create(), 'cuti', '2026-12-09', '2026-12-09');
         $sick = $this->requestFor($admin, $employee, 'sakit', '2026-12-10', '2026-12-10');
-        $ids = [$correction->id, $leave->id, $insufficient->id, $branch->id, $outside->id, $sick->id];
+        $eligible = [$correction->id, $leave->id, $sick->id];
+        $ids = [...$eligible, $recorded->id, $insufficient->id, $branch->id, $outside->id];
 
-        $this->actingAs($admin)->from('/admin/requests')->post(route('requests.approve-all'), ['confirmed' => true, 'request_ids' => $ids])
-            ->assertRedirect('/admin/requests')->assertSessionHas('success', '2 pengajuan berhasil disetujui.')
-            ->assertSessionHas('warning', '3 pengajuan dilewati karena status atau aksesnya tidak sesuai. 1 pengajuan masih menunggu. Saldo cuti tidak mencukupi.');
+        $this->actingAs($admin)->get('/admin/requests?status=submitted')->assertInertia(fn (Assert $page) => $page
+            ->where('data.bulkApprovalIds', $eligible)->where('data.bulkApprovalBlockedCount', 3));
+
+        $this->from('/admin/requests')->post(route('requests.approve-all'), ['confirmed' => true, 'request_ids' => $ids])
+            ->assertRedirect('/admin/requests')->assertSessionHas('success', '3 pengajuan berhasil disetujui.')
+            ->assertSessionHas('warning', '2 pengajuan dilewati karena status atau aksesnya tidak sesuai. 2 pengajuan masih menunggu. Semua jam yang diajukan sudah tercatat. Saldo cuti tidak mencukupi.');
 
         $this->assertSame('07:40', $session->fresh()->check_in_at->setTimezone('Asia/Jakarta')->format('H:i'));
-        foreach ([$correction, $leave] as $approved) {
+        $this->assertSame('16:00', $session->fresh()->check_out_at->setTimezone('Asia/Jakarta')->format('H:i'));
+        foreach ([$correction, $leave, $sick] as $approved) {
             $this->assertDatabaseHas('employee_requests', ['id' => $approved->id, 'status' => 'approved']);
         }
-        foreach ([$insufficient, $branch, $outside, $sick] as $pending) {
+        foreach ([$recorded, $insufficient, $branch, $outside] as $pending) {
             $this->assertDatabaseHas('employee_requests', ['id' => $pending->id, 'status' => 'submitted']);
         }
         $this->post(route('requests.approve-all'), ['confirmed' => true, 'request_ids' => $ids])->assertSessionMissing('success');
-        $this->assertDatabaseCount('approval_actions', 2);
+        $this->assertDatabaseCount('approval_actions', 3);
         $this->assertDatabaseCount('leave_ledger', 1);
         $this->assertDatabaseHas('leave_ledger', ['employee_request_id' => $leave->id, 'change' => -1]);
     }

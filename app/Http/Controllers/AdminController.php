@@ -54,7 +54,7 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class AdminController extends Controller
 {
-    private const BULK_APPROVAL_TYPES = ['koreksi', 'cuti'];
+    private const BULK_APPROVAL_TYPES = ['koreksi', 'cuti', 'sakit', 'izin'];
 
     public function index(Request $r, ReportService $reports, string $page = 'dashboard'): Response
     {
@@ -74,7 +74,7 @@ class AdminController extends Controller
         }
         $validated = $r->validate([...EmployeeDirectory::FILTER_RULES, 'from' => 'nullable|date_format:Y-m-d', 'to' => 'nullable|date_format:Y-m-d'.($r->filled('from') ? '|after_or_equal:from' : ''), 'similarity_range' => 'nullable|integer|in:0,25,50,75', 'status' => 'nullable|string|max:30', 'per_page' => 'nullable|integer|in:15,25,50,100', 'leave_year' => 'nullable|integer|between:2020,2100', 'calendar_year' => 'nullable|integer|between:2020,2100',
             'storage_tab' => 'nullable|in:documents,requests,registrations,recycle', 'storage_action' => 'nullable|in:check-in,check-out', 'view' => 'nullable|in:recap',
-            'selected_request' => 'nullable|integer|min:1', 'request_type' => 'nullable|in:cuti,koreksi', 'audit_action' => 'nullable|string|max:100',
+            'selected_request' => 'nullable|integer|min:1', 'request_type' => 'nullable|in:'.implode(',', self::BULK_APPROVAL_TYPES), 'audit_action' => 'nullable|string|max:100',
         ]);
         $filters = [...$validated, 'from' => $r->input('from') ?: today('Asia/Jakarta')->toDateString(), 'to' => $r->input('to') ?: ($r->input('from') ?: today('Asia/Jakarta')->toDateString())];
         if (in_array($page, ['requests', 'claims', 'overtime', 'storage'], true)) {
@@ -255,6 +255,7 @@ class AdminController extends Controller
 
     private function requestData(Request $request, array $officeIds, string $page, array $filters): array
     {
+        $search = trim($filters['q'] ?? '');
         $requests = EmployeeRequest::whereIn('office_id', $officeIds)
             ->with(['employee:id,user_id', 'approver:id,role'])
             ->when($request->filled('selected_request'), fn ($query) => $query->whereKey($request->integer('selected_request')))
@@ -262,6 +263,8 @@ class AdminController extends Controller
             ->when($page === 'overtime', fn ($query) => $query->where('type', 'lembur'))
             ->when($page === 'requests', fn ($query) => $query->whereNotIn('type', ['klaim', 'lembur']))
             ->when($page === 'requests' && ! empty($filters['request_type']), fn ($query) => $query->where('type', $filters['request_type']))
+            ->when($page === 'requests' && $search !== '', fn ($query) => $query->whereHas('employee',
+                fn ($employee) => $employee->where(fn ($match) => $match->whereLike('name', '%'.$search.'%')->orWhereLike('nip', '%'.$search.'%'))))
             ->when(! empty($filters['from']), fn ($query) => $query->where('end_date', '>=', $filters['from']))
             ->when(! empty($filters['to']), fn ($query) => $query->where('start_date', '<=', $filters['to']))
             ->when($request->status, fn ($query) => $query->where('status', $request->status));
@@ -288,18 +291,21 @@ class AdminController extends Controller
             }
         }
 
+        $bulk = ['ids' => [], 'blocked' => 0];
+        if ($page === 'requests' && ! $request->filled('selected_request')
+            && in_array($filters['status'] ?? null, [null, 'submitted'], true)) {
+            $pending = $requests->where('status', 'submitted')->whereIn('type', self::BULK_APPROVAL_TYPES)
+                ->with('employee:id,user_id,position')->orderBy('id')
+                ->get(['id', 'office_id', 'employee_id', 'approver_id', 'type', 'start_date', 'duration', 'details']);
+            $bulk = app(RequestService::class)->bulkApprovalCandidates($actor, $pending);
+        }
+
         return [
             'rows' => $rows,
             'employees' => $employees,
             'actions' => DB::table('approval_actions')->whereIn('employee_request_id', EmployeeRequest::whereIn('office_id', $officeIds)->select('id'))->get(),
-            'bulkApprovalIds' => $page === 'requests' && ! $request->filled('selected_request')
-                && in_array($filters['status'] ?? null, [null, 'submitted'], true)
-                ? $requests->where('status', 'submitted')->whereIn('type', self::BULK_APPROVAL_TYPES)
-                    ->select(['id', 'office_id', 'approver_id', 'employee_id', 'type'])
-                    ->lazyById()
-                    ->filter(fn (EmployeeRequest $item) => $actor->can('decide', $item))
-                    ->pluck('id')->values()->all()
-                : [],
+            'bulkApprovalIds' => $bulk['ids'],
+            'bulkApprovalBlockedCount' => $bulk['blocked'],
         ];
     }
 

@@ -30,10 +30,10 @@ class AttendanceCorrection
     public function approve(User $actor, EmployeeRequest $request): void
     {
         $employee = Employee::query()->lockForUpdate()->findOrFail($request->employee_id);
-        $details = $request->details;
+        $details = $request->details ?? [];
         $date = substr((string) $request->start_date, 0, 10);
         $session = $this->session($employee, $date, $details);
-        [$changes, $schedule] = $this->changes($employee, $date, $details, $session);
+        [$changes, $schedule] = $this->changes($employee, $date, $details, $session, fillMissingOnly: true);
         $before = $session?->only(array_keys($changes));
         if ($session) {
             $session->update($changes);
@@ -52,14 +52,27 @@ class AttendanceCorrection
         ]);
     }
 
-    private function session(Employee $employee, string $date, array $details): ?AttendanceSession
+    public function checkApproval(EmployeeRequest $request): void
     {
-        $sessions = AttendanceSession::where('employee_id', $employee->id)->where('work_date', $date)->lockForUpdate();
+        $employee = $request->employee;
+        abort_unless($employee, 404);
+        $date = substr($request->start_date, 0, 10);
+        $details = $request->details ?? [];
+        $session = $this->session($employee, $date, $details, lock: false);
+        $this->changes($employee, $date, $details, $session, fillMissingOnly: true);
+    }
+
+    private function session(Employee $employee, string $date, array $details, bool $lock = true): ?AttendanceSession
+    {
+        $sessions = AttendanceSession::where('employee_id', $employee->id)->where('work_date', $date);
+        if ($lock) {
+            $sessions->lockForUpdate();
+        }
 
         return isset($details['session_id']) ? $sessions->findOrFail($details['session_id']) : $sessions->first();
     }
 
-    private function changes(Employee $employee, string $date, array $details, ?AttendanceSession $session): array
+    private function changes(Employee $employee, string $date, array $details, ?AttendanceSession $session, bool $fillMissingOnly = false): array
     {
         $legacy = isset($details['session_id']);
         $proposedEntry = $this->time($details['proposed_check_in'] ?? null);
@@ -68,7 +81,15 @@ class AttendanceCorrection
             ApiError::fail('CLOCK_TIME_REQUIRED', 'Masukkan waktu Clock In atau Clock Out.');
         }
         if (! $legacy && (($proposedEntry && $session?->check_in_at) || ($proposedExit && $session?->check_out_at))) {
-            ApiError::fail('CLOCK_ALREADY_RECORDED', 'Waktu yang diajukan sudah tercatat. Ajukan hanya waktu absensi yang kosong.', 409);
+            if ($fillMissingOnly) {
+                $proposedEntry = $session->check_in_at ? null : $proposedEntry;
+                $proposedExit = $session->check_out_at ? null : $proposedExit;
+            }
+            if (! $fillMissingOnly || (! $proposedEntry && ! $proposedExit)) {
+                ApiError::fail('CLOCK_ALREADY_RECORDED', $fillMissingOnly
+                    ? 'Semua jam yang diajukan sudah tercatat.'
+                    : 'Waktu yang diajukan sudah tercatat. Ajukan hanya waktu absensi yang kosong.', 409);
+            }
         }
         $entry = $proposedEntry ?? $session?->check_in_at;
         $exit = $proposedExit ?? ($legacy ? null : $session?->check_out_at);

@@ -7,8 +7,12 @@ use App\Models\EmployeeRequest;
 use App\Models\User;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonPeriod;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Http\Exceptions\HttpResponseException;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Validation\ValidationException;
 
 class RequestService
 {
@@ -105,6 +109,47 @@ class RequestService
 
             return $request;
         });
+    }
+
+    /**
+     * @param  Collection<int, EmployeeRequest>  $pending
+     * @return array{ids: list<int>, blocked: int}
+     */
+    public function bulkApprovalCandidates(User $actor, Collection $pending): array
+    {
+        $allowed = $pending->filter(fn (EmployeeRequest $item) => $item->employee && $actor->can('decide', $item));
+        $balances = [];
+        $leaveService = app(AnnualLeaveService::class);
+        foreach ($allowed->where('type', 'cuti')->groupBy(fn (EmployeeRequest $item) => substr($item->start_date, 0, 4)) as $year => $requests) {
+            $balances[$year] = $leaveService->summariesByType($requests->pluck('employee_id')->unique()->all(), (int) $year);
+        }
+
+        $ids = [];
+        $reserved = [];
+        $corrections = app(AttendanceCorrection::class);
+        foreach ($allowed as $item) {
+            if ($item->type === 'koreksi') {
+                try {
+                    $corrections->checkApproval($item);
+                } catch (ValidationException|HttpResponseException|ModelNotFoundException) {
+                    continue;
+                }
+            }
+            if ($item->type === 'cuti') {
+                $year = substr($item->start_date, 0, 4);
+                $type = (int) ($item->details['leave_type_id'] ?? AnnualLeaveService::ANNUAL_TYPE_ID);
+                $balance = collect($balances[$year][$item->employee_id] ?? [])->firstWhere('leave_type_id', $type);
+                $key = $item->employee_id.':'.$year.':'.$type;
+                $used = $reserved[$key] ?? 0;
+                if ($used + $item->duration > ($balance['remaining_days'] ?? 0)) {
+                    continue;
+                }
+                $reserved[$key] = $used + $item->duration;
+            }
+            $ids[] = $item->id;
+        }
+
+        return ['ids' => $ids, 'blocked' => $pending->count() - count($ids)];
     }
 
     public function decide(User $actor, EmployeeRequest $request, string $decision, ?string $note): EmployeeRequest
