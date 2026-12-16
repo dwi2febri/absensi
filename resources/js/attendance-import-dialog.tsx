@@ -6,6 +6,7 @@ type ImportResult = {
     total: number;
     filled: number;
     created: number;
+    current_office: number;
     skipped: Record<string, number>;
     preview_token: string | null;
     applied: boolean;
@@ -88,6 +89,7 @@ export default function AttendanceImportDialog({onClose}: {onClose: () => void})
                     <strong>{result.applied ? 'Hasil impor' : 'Pratinjau impor'}</strong>
                     <p>{result.filled.toLocaleString('id-ID')} dari {result.total.toLocaleString('id-ID')} jam {result.applied ? 'berhasil diisi' : 'siap diisi'}.</p>
                     {result.created > 0 && <p>{result.created.toLocaleString('id-ID')} catatan kehadiran baru {result.applied ? 'dibuat' : 'akan dibuat'}.</p>}
+                    {result.current_office > 0 && <p>{result.current_office.toLocaleString('id-ID')} dari catatan baru {result.applied ? 'memakai' : 'akan memakai'} kantor pegawai saat ini karena riwayat penempatan pada tanggal absensi belum tersedia.</p>}
                     {Object.keys(result.skipped).length > 0 && <ul className="list-disc pl-5">
                         {Object.entries(result.skipped).map(([reason, count]) =>
                             <li key={reason}>{count.toLocaleString('id-ID')} {skipLabels[reason]}</li>)}

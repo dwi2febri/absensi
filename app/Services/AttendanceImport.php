@@ -30,7 +30,7 @@ class AttendanceImport
 
     private const EXCEL_BATCH_ROWS = 10_000;
 
-    /** @return array{total: int, filled: int, created: int, skipped: array<string, int>} */
+    /** @return array{total: int, filled: int, created: int, current_office: int, skipped: array<string, int>} */
     public function process(User $actor, UploadedFile $file, bool $apply): array
     {
         $employees = [];
@@ -44,7 +44,7 @@ class AttendanceImport
             }
         }
 
-        $totals = ['total' => 0, 'filled' => 0, 'created' => 0, 'skipped' => []];
+        $totals = ['total' => 0, 'filled' => 0, 'created' => 0, 'current_office' => 0, 'skipped' => []];
         $proposals = [];
         $matchedEmployees = [];
         $wib = new DateTimeZone('Asia/Jakarta');
@@ -170,13 +170,13 @@ class AttendanceImport
 
     private function createSessions(string $date, array $missing, array $offices, bool $apply, array &$result): void
     {
-        $history = DB::table('employee_assignments')->whereColumn('employee_id', 'employees.id');
-        $placement = (clone $history)->select('office_id')->where('valid_from', '<=', $date)
+        $placement = DB::table('employee_assignments')->select('office_id')
+            ->whereColumn('employee_id', 'employees.id')->where('valid_from', '<=', $date)
             ->where(fn ($query) => $query->whereNull('valid_until')->orWhere('valid_until', '>=', $date))
             ->orderByDesc('valid_from')->orderByDesc('id')->limit(1);
         $employees = Employee::whereIntegerInRaw('id', array_keys($missing))
             ->select('id', 'name', 'nip', 'office_id', 'position')->selectSub($placement, 'historical_office_id')
-            ->selectSub($history->select('id')->limit(1), 'assignment_id')->get()->keyBy('id');
+            ->get()->keyBy('id');
         $onLeave = EmployeeRequest::whereIntegerInRaw('employee_id', array_keys($missing))
             ->whereIn('type', ['cuti', 'sakit', 'izin'])->where('status', 'approved')
             ->where('start_date', '<=', $date)->where('end_date', '>=', $date)->pluck('employee_id')->flip();
@@ -185,7 +185,7 @@ class AttendanceImport
 
         foreach ($missing as $id => $changes) {
             $employee = $employees->get($id);
-            $officeId = $employee?->historical_office_id ?? ($employee?->assignment_id === null ? $employee?->office_id : null);
+            $officeId = $employee?->historical_office_id ?? $employee?->office_id;
             if (! isset($offices[$officeId])) {
                 $this->skip($result, 'scope', count($changes));
 
@@ -214,10 +214,14 @@ class AttendanceImport
                     'employee_id' => $id, 'work_date' => $date, ...$changes,
                     'status' => $late > 0 ? 'terlambat' : 'hadir', 'late_minutes' => $late, 'early_minutes' => $early,
                     'schedule_snapshot' => [...$schedule, 'source' => 'import'],
-                    'employee_snapshot' => ['office_id' => (int) $officeId, 'office_name' => $offices[$officeId], 'name' => $employee->name, 'nip' => $employee->nip],
+                    'employee_snapshot' => [
+                        'office_id' => (int) $officeId, 'office_name' => $offices[$officeId], 'name' => $employee->name, 'nip' => $employee->nip,
+                        'office_source' => $employee->historical_office_id === null ? 'current' : 'history',
+                    ],
                 ]);
             }
             $result['created']++;
+            $result['current_office'] += $employee->historical_office_id === null ? 1 : 0;
             $result['filled'] += count($changes);
         }
     }
