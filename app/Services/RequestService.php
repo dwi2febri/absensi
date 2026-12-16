@@ -113,7 +113,7 @@ class RequestService
 
     /**
      * @param  Collection<int, EmployeeRequest>  $pending
-     * @return array{ids: list<int>, blocked: int}
+     * @return list<int>
      */
     public function bulkApprovalCandidates(User $actor, Collection $pending): array
     {
@@ -149,7 +149,7 @@ class RequestService
             $ids[] = $item->id;
         }
 
-        return ['ids' => $ids, 'blocked' => $pending->count() - count($ids)];
+        return $ids;
     }
 
     public function decide(User $actor, EmployeeRequest $request, string $decision, ?string $note): EmployeeRequest

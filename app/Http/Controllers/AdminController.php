@@ -74,7 +74,7 @@ class AdminController extends Controller
         }
         $validated = $r->validate([...EmployeeDirectory::FILTER_RULES, 'from' => 'nullable|date_format:Y-m-d', 'to' => 'nullable|date_format:Y-m-d'.($r->filled('from') ? '|after_or_equal:from' : ''), 'similarity_range' => 'nullable|integer|in:0,25,50,75', 'status' => 'nullable|string|max:30', 'per_page' => 'nullable|integer|in:15,25,50,100', 'leave_year' => 'nullable|integer|between:2020,2100', 'calendar_year' => 'nullable|integer|between:2020,2100',
             'storage_tab' => 'nullable|in:documents,requests,registrations,recycle', 'storage_action' => 'nullable|in:check-in,check-out', 'view' => 'nullable|in:recap',
-            'selected_request' => 'nullable|integer|min:1', 'request_type' => 'nullable|in:'.implode(',', self::BULK_APPROVAL_TYPES), 'audit_action' => 'nullable|string|max:100',
+            'selected_request' => 'nullable|integer|min:1', 'request_type' => 'nullable|in:'.implode(',', self::BULK_APPROVAL_TYPES), 'approval_blocked' => 'nullable|boolean', 'audit_action' => 'nullable|string|max:100',
         ]);
         $filters = [...$validated, 'from' => $r->input('from') ?: today('Asia/Jakarta')->toDateString(), 'to' => $r->input('to') ?: ($r->input('from') ?: today('Asia/Jakarta')->toDateString())];
         if (in_array($page, ['requests', 'claims', 'overtime', 'storage'], true)) {
@@ -268,8 +268,20 @@ class AdminController extends Controller
             ->when(! empty($filters['from']), fn ($query) => $query->where('end_date', '>=', $filters['from']))
             ->when(! empty($filters['to']), fn ($query) => $query->where('start_date', '<=', $filters['to']))
             ->when($request->status, fn ($query) => $query->where('status', $request->status));
-        $rows = (clone $requests)->orderByDesc('id')->paginate(15)->withQueryString();
         $actor = $request->user();
+        $onlyBlocked = $page === 'requests' && ($filters['approval_blocked'] ?? false);
+        $bulkApprovalIds = [];
+        $blockedIds = [];
+        if ($page === 'requests' && ! $request->filled('selected_request')
+            && in_array($filters['status'] ?? null, [null, 'submitted'], true)) {
+            $pending = (clone $requests)->where('status', 'submitted')->whereIn('type', self::BULK_APPROVAL_TYPES)
+                ->with('employee:id,user_id,position')->orderBy('id')
+                ->get(['id', 'office_id', 'employee_id', 'approver_id', 'type', 'start_date', 'duration', 'details']);
+            $bulkApprovalIds = app(RequestService::class)->bulkApprovalCandidates($actor, $pending);
+            $blockedIds = $pending->pluck('id')->diff($bulkApprovalIds)->all();
+        }
+        $rows = $requests->when($onlyBlocked, fn ($query) => $query->whereIntegerInRaw('id', $blockedIds))
+            ->orderByDesc('id')->paginate(15)->withQueryString();
         $rows->getCollection()->each(function (EmployeeRequest $item) use ($actor): void {
             $item->setAttribute('can_decide', $item->status === 'submitted' && $actor->can('decide', $item));
         });
@@ -291,21 +303,12 @@ class AdminController extends Controller
             }
         }
 
-        $bulk = ['ids' => [], 'blocked' => 0];
-        if ($page === 'requests' && ! $request->filled('selected_request')
-            && in_array($filters['status'] ?? null, [null, 'submitted'], true)) {
-            $pending = $requests->where('status', 'submitted')->whereIn('type', self::BULK_APPROVAL_TYPES)
-                ->with('employee:id,user_id,position')->orderBy('id')
-                ->get(['id', 'office_id', 'employee_id', 'approver_id', 'type', 'start_date', 'duration', 'details']);
-            $bulk = app(RequestService::class)->bulkApprovalCandidates($actor, $pending);
-        }
-
         return [
             'rows' => $rows,
             'employees' => $employees,
             'actions' => DB::table('approval_actions')->whereIn('employee_request_id', EmployeeRequest::whereIn('office_id', $officeIds)->select('id'))->get(),
-            'bulkApprovalIds' => $bulk['ids'],
-            'bulkApprovalBlockedCount' => $bulk['blocked'],
+            'bulkApprovalIds' => $onlyBlocked ? [] : $bulkApprovalIds,
+            'bulkApprovalBlockedCount' => count($blockedIds),
         ];
     }
 

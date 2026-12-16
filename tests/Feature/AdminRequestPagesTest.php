@@ -174,6 +174,16 @@ class AdminRequestPagesTest extends TestCase
 
         $this->actingAs($admin)->get('/admin/requests?status=submitted')->assertInertia(fn (Assert $page) => $page
             ->where('data.bulkApprovalIds', $eligible)->where('data.bulkApprovalBlockedCount', 3));
+        $this->get('/admin/requests?approval_blocked=1&status=submitted')->assertInertia(fn (Assert $page) => $page
+            ->where('data.rows.total', 3)
+            ->where('data.rows.data.0.id', $branch->id)
+            ->where('data.rows.data.1.id', $insufficient->id)
+            ->where('data.rows.data.2.id', $recorded->id)
+            ->where('data.bulkApprovalIds', [])->where('data.bulkApprovalBlockedCount', 3));
+        $this->get('/admin/requests?approval_blocked=1&request_type=koreksi')->assertInertia(fn (Assert $page) => $page
+            ->where('data.rows.total', 1)->where('data.rows.data.0.id', $recorded->id));
+        $this->get('/admin/requests?approval_blocked=1&request_type=sakit')->assertInertia(fn (Assert $page) => $page
+            ->where('data.rows.total', 0)->where('data.bulkApprovalBlockedCount', 0));
 
         $this->from('/admin/requests')->post(route('requests.approve-all'), ['confirmed' => true, 'request_ids' => $ids])
             ->assertRedirect('/admin/requests')->assertSessionHas('success', '3 pengajuan berhasil disetujui.')
