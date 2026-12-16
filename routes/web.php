@@ -69,6 +69,7 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::post('/admin/location-assignments', [AdminController::class, 'assign']);
     Route::put('/admin/employees/{employee}/location-assignments', [AdminController::class, 'updateEmployeeLocations'])->name('employees.locations.update');
     Route::delete('/admin/location-assignments/{assignment}', [AdminController::class, 'revokeAssignment']);
+    Route::post('/admin/requests/approve-all', [AdminController::class, 'approveAllRequests'])->name('requests.approve-all');
     Route::post('/admin/requests/{request}/decision', [AdminController::class, 'decide']);
     Route::get('/admin/requests/{request}/attachment/{index?}', [AdminController::class, 'requestAttachment'])->whereNumber('index')->name('requests.attachment');
     Route::post('/admin/shifts', [AdminController::class, 'shift']);

@@ -34,6 +34,9 @@ use App\Services\StorageManager;
 use App\Services\WorkCalendarService;
 use Carbon\Carbon;
 use Carbon\CarbonImmutable;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -51,6 +54,8 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class AdminController extends Controller
 {
+    private const BULK_APPROVAL_TYPES = ['koreksi', 'cuti'];
+
     public function index(Request $r, ReportService $reports, string $page = 'dashboard'): Response
     {
         abort_if($r->user()->role === 'pegawai', 403);
@@ -250,7 +255,7 @@ class AdminController extends Controller
 
     private function requestData(Request $request, array $officeIds, string $page, array $filters): array
     {
-        $rows = EmployeeRequest::whereIn('office_id', $officeIds)
+        $requests = EmployeeRequest::whereIn('office_id', $officeIds)
             ->with(['employee:id,user_id', 'approver:id,role'])
             ->when($request->filled('selected_request'), fn ($query) => $query->whereKey($request->integer('selected_request')))
             ->when($page === 'claims', fn ($query) => $query->where('type', 'klaim'))
@@ -259,8 +264,8 @@ class AdminController extends Controller
             ->when($page === 'requests' && ! empty($filters['request_type']), fn ($query) => $query->where('type', $filters['request_type']))
             ->when(! empty($filters['from']), fn ($query) => $query->where('end_date', '>=', $filters['from']))
             ->when(! empty($filters['to']), fn ($query) => $query->where('start_date', '<=', $filters['to']))
-            ->when($request->status, fn ($query) => $query->where('status', $request->status))
-            ->orderByDesc('id')->paginate(15)->withQueryString();
+            ->when($request->status, fn ($query) => $query->where('status', $request->status));
+        $rows = (clone $requests)->orderByDesc('id')->paginate(15)->withQueryString();
         $actor = $request->user();
         $rows->getCollection()->each(function (EmployeeRequest $item) use ($actor): void {
             $item->setAttribute('can_decide', $item->status === 'submitted' && $actor->can('decide', $item));
@@ -287,6 +292,14 @@ class AdminController extends Controller
             'rows' => $rows,
             'employees' => $employees,
             'actions' => DB::table('approval_actions')->whereIn('employee_request_id', EmployeeRequest::whereIn('office_id', $officeIds)->select('id'))->get(),
+            'bulkApprovalIds' => $page === 'requests' && ! $request->filled('selected_request')
+                && in_array($filters['status'] ?? null, [null, 'submitted'], true)
+                ? $requests->where('status', 'submitted')->whereIn('type', self::BULK_APPROVAL_TYPES)
+                    ->select(['id', 'office_id', 'approver_id', 'employee_id', 'type'])
+                    ->lazyById()
+                    ->filter(fn (EmployeeRequest $item) => $actor->can('decide', $item))
+                    ->pluck('id')->values()->all()
+                : [],
         ];
     }
 
@@ -679,6 +692,56 @@ class AdminController extends Controller
         $service->decide($r->user(), $request, $data['decision'], $data['note'] ?? null);
 
         return back()->with('success', $request->type === 'koreksi' && $data['decision'] === 'approved' ? 'Pengajuan absensi diterapkan ke laporan kehadiran.' : 'Keputusan pengajuan disimpan.');
+    }
+
+    public function approveAllRequests(Request $request, RequestService $service): RedirectResponse
+    {
+        $actor = $request->user();
+        abort_if($actor->role === 'pegawai', 403);
+        $data = $request->validate([
+            'confirmed' => 'accepted',
+            'request_ids' => 'required|array|list',
+            'request_ids.*' => 'required|integer|min:1|distinct',
+        ]);
+
+        $approved = 0;
+        $issues = [];
+        $skipped = count($data['request_ids']);
+        $items = Access::scope(EmployeeRequest::query(), $actor)
+            ->whereIn('type', self::BULK_APPROVAL_TYPES)
+            ->where('status', 'submitted')
+            ->whereIntegerInRaw('id', $data['request_ids'])
+            ->lazyById(100);
+
+        foreach ($items as $item) {
+            try {
+                $service->decide($actor, $item, 'approved', null);
+                $approved++;
+                $skipped--;
+            } catch (ValidationException $error) {
+                $issues[] = $error->getMessage();
+                $skipped--;
+            } catch (HttpResponseException $error) {
+                $issues[] = $error->getResponse()->getData(true)['error']['message'];
+                $skipped--;
+            } catch (AuthorizationException|ModelNotFoundException) {
+                continue;
+            }
+        }
+
+        $response = back();
+        if ($approved > 0) {
+            $response->with('success', "{$approved} pengajuan berhasil disetujui.");
+        }
+        if ($skipped > 0 || $issues !== []) {
+            $warning = $skipped > 0 ? "{$skipped} pengajuan dilewati karena status atau aksesnya tidak sesuai." : '';
+            if ($issues !== []) {
+                $warning .= ' '.count($issues).' pengajuan masih menunggu. '.implode(' ', array_unique($issues));
+            }
+            $response->with('warning', trim($warning));
+        }
+
+        return $response;
     }
 
     public function shift(Request $r, ?Shift $shift = null): RedirectResponse
