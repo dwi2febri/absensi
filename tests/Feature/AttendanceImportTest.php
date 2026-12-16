@@ -74,14 +74,17 @@ class AttendanceImportTest extends TestCase
             $this->assertSame([['ID pegawai', 'Tanggal absensi', 'Aksi absensi', 'Jam tercatat']], $sheet->rangeToArray('A1:D1'));
             $sheet->setCellValueExplicit('A2', '00123', DataType::TYPE_STRING);
             $sheet->fromArray([Date::formattedPHPToExcel(2026, 12, 15), 'Clock In', 0.3125], startCell: 'B2');
+            $sheet->setCellValueExplicit('A42331', '00123', DataType::TYPE_STRING);
+            $sheet->fromArray(['2026-12-15', 'Clock Out', '17:00'], startCell: 'B42331');
             (new XlsxWriter($book))->save($path);
             $book->disconnectWorksheets();
             $upload = fn () => new UploadedFile($path, 'kehadiran.xlsx', test: true);
             $preview = $this->postJson(route('attendance.import.store'), ['file' => $upload()])
-                ->assertOk()->assertJsonPath('filled', 1);
+                ->assertOk()->assertJsonPath('filled', 2);
             $this->postJson(route('attendance.import.store'), ['file' => $upload(), 'preview_token' => $preview->json('preview_token')])
-                ->assertOk()->assertJsonPath('filled', 1);
+                ->assertOk()->assertJsonPath('filled', 2);
             $this->assertSame('2026-12-15 00:30:00', $session->fresh()->getRawOriginal('check_in_at'));
+            $this->assertSame('2026-12-15 10:00:00', $session->fresh()->getRawOriginal('check_out_at'));
         } finally {
             unlink($path);
         }

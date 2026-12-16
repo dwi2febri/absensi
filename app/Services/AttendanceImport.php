@@ -12,6 +12,7 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use PhpOffice\PhpSpreadsheet\Reader\Exception as SpreadsheetReadException;
+use PhpOffice\PhpSpreadsheet\Reader\IReadFilter;
 use PhpOffice\PhpSpreadsheet\Reader\Xlsx;
 use PhpOffice\PhpSpreadsheet\Shared\Date;
 use ZipArchive;
@@ -21,6 +22,10 @@ class AttendanceImport
     public const HEADERS = ['ID pegawai', 'Tanggal absensi', 'Aksi absensi', 'Jam tercatat'];
 
     private const COLUMNS = ['IN' => 'check_in_at', 'OUT' => 'check_out_at'];
+
+    private const EXCEL_MAX_ROWS = 50_000;
+
+    private const EXCEL_BATCH_ROWS = 10_000;
 
     /** @return array{total: int, filled: int, skipped: array<string, int>} */
     public function process(User $actor, UploadedFile $file, bool $apply): array
@@ -242,18 +247,36 @@ class AttendanceImport
         $reader = new Xlsx;
         try {
             $info = $reader->listWorksheetInfo($path)[0] ?? null;
-            if (! $info || $info['totalRows'] > 10_001 || $info['totalColumns'] > 4) {
-                throw ValidationException::withMessages(['file' => 'Gunakan empat kolom pada template Excel dengan maksimal 10.000 baris data.']);
+            if (! $info || $info['totalColumns'] > 4) {
+                throw ValidationException::withMessages(['file' => 'Gunakan empat kolom pada template Excel.']);
             }
-            $book = $reader->setLoadSheetsOnly($info['worksheetName'])->setReadDataOnly(true)->setReadEmptyCells(false)->load($path);
+            if ($info['totalRows'] > self::EXCEL_MAX_ROWS + 1) {
+                throw ValidationException::withMessages([
+                    'file' => 'Excel maksimal '.number_format(self::EXCEL_MAX_ROWS, 0, ',', '.').' baris data. Gunakan CSV untuk file yang lebih panjang.',
+                ]);
+            }
+            $reader->setLoadSheetsOnly($info['worksheetName'])->setReadDataOnly(true)->setReadEmptyCells(false);
+            $lastRow = max(1, $info['totalRows']);
+            for ($first = 1; $first <= $lastRow; $first = $last + 1) {
+                $last = min($lastRow, $first + self::EXCEL_BATCH_ROWS - 1);
+                $reader->setReadFilter(new class($first, $last) implements IReadFilter
+                {
+                    public function __construct(private int $first, private int $last) {}
+
+                    public function readCell(string $columnAddress, int $row, string $worksheetName = ''): bool
+                    {
+                        return $row >= $this->first && $row <= $this->last;
+                    }
+                });
+                $book = $reader->load($path);
+                try {
+                    yield from $book->getActiveSheet()->rangeToArrayYieldRows("A{$first}:D{$last}", null, false, false);
+                } finally {
+                    $book->disconnectWorksheets();
+                }
+            }
         } catch (SpreadsheetReadException) {
             throw ValidationException::withMessages(['file' => 'File Excel tidak dapat dibaca.']);
-        }
-
-        try {
-            yield from $book->getActiveSheet()->rangeToArrayYieldRows('A1:D'.max(1, $info['totalRows']), null, false, false);
-        } finally {
-            $book->disconnectWorksheets();
         }
     }
 }

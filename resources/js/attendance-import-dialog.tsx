@@ -81,7 +81,7 @@ export default function AttendanceImportDialog({onClose}: {onClose: () => void})
                         setError('');
                     }}/>
                 </label>
-                <p className="muted">Maksimal 20 MB. Gunakan tanggal YYYY-MM-DD dan jam WIB. Aksi diisi Clock In atau Clock Out.</p>
+                <p className="muted">Maksimal 20 MB per file, 50.000 baris untuk Excel atau 100.000 baris untuk CSV. Gunakan tanggal YYYY-MM-DD dan jam WIB. Aksi diisi Clock In atau Clock Out.</p>
                 {result && <div className="space-y-2" role="status">
                     <strong>{result.applied ? 'Hasil impor' : 'Pratinjau impor'}</strong>
                     <p>{result.filled.toLocaleString('id-ID')} dari {result.total.toLocaleString('id-ID')} jam {result.applied ? 'berhasil diisi' : 'siap diisi'}.</p>
