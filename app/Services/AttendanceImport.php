@@ -1,0 +1,259 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\AttendanceSession;
+use App\Models\Employee;
+use App\Models\User;
+use DateTimeImmutable;
+use DateTimeZone;
+use Generator;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+use PhpOffice\PhpSpreadsheet\Reader\Exception as SpreadsheetReadException;
+use PhpOffice\PhpSpreadsheet\Reader\Xlsx;
+use PhpOffice\PhpSpreadsheet\Shared\Date;
+use ZipArchive;
+
+class AttendanceImport
+{
+    public const HEADERS = ['ID pegawai', 'Tanggal absensi', 'Aksi absensi', 'Jam tercatat'];
+
+    private const COLUMNS = ['IN' => 'check_in_at', 'OUT' => 'check_out_at'];
+
+    /** @return array{total: int, filled: int, skipped: array<string, int>} */
+    public function process(User $actor, UploadedFile $file, bool $apply): array
+    {
+        $employees = [];
+        foreach (Employee::query()->select('id', 'nip', 'simpeg_id')->cursor() as $employee) {
+            foreach ([$employee->nip, $employee->simpeg_id, $employee->ssoEmployeeId()] as $identifier) {
+                $key = mb_strtolower(trim($identifier));
+                if ($key !== '') {
+                    $employees[$key] = array_key_exists($key, $employees) && $employees[$key] !== $employee->id
+                        ? null : $employee->id;
+                }
+            }
+        }
+
+        $totals = ['total' => 0, 'filled' => 0, 'skipped' => []];
+        $proposals = [];
+        $wib = new DateTimeZone('Asia/Jakarta');
+        $storageTimezone = new DateTimeZone(config('app.timezone'));
+        $now = now()->getTimestamp();
+        foreach ($this->rows($file) as [$identifier, $date, $action, $time]) {
+            $totals['total']++;
+            $action = strtoupper(str_replace([' ', '-'], '_', trim($action)));
+            $column = preg_match('/^(?:CHECK|CLOCK)_(IN|OUT)$/D', $action, $parts) ? self::COLUMNS[$parts[1]] : null;
+            $timestamp = $column ? $this->timestamp($date, $time, $column, $wib) : null;
+            $employeeId = $employees[mb_strtolower(trim($identifier))] ?? null;
+            if (! $timestamp || $timestamp->getTimestamp() > $now) {
+                $this->skip($totals, 'invalid');
+
+                continue;
+            }
+            if ($employeeId === null) {
+                $this->skip($totals, 'employee');
+
+                continue;
+            }
+
+            $value = $timestamp->setTimezone($storageTimezone)->format('Y-m-d H:i:s');
+            if (array_key_exists($column, $proposals[$date][$employeeId] ?? [])) {
+                $previous = $proposals[$date][$employeeId][$column];
+                if ($previous === $value) {
+                    $this->skip($totals, 'duplicate');
+                } else {
+                    $proposals[$date][$employeeId][$column] = null;
+                    $this->skip($totals, 'conflict', $previous === null ? 1 : 2);
+                }
+
+                continue;
+            }
+            $proposals[$date][$employeeId][$column] = $value;
+        }
+
+        ksort($proposals);
+        $process = function () use ($actor, $proposals, $apply, $totals): array {
+            $result = $totals;
+            foreach ($proposals as $date => $byEmployee) {
+                foreach (array_chunk($byEmployee, 500, preserve_keys: true) as $batch) {
+                    $this->fillSessions($actor, $date, $batch, $apply, $result);
+                }
+            }
+            if ($apply && $result['filled'] > 0) {
+                Access::audit($actor, 'attendance.import', 'attendance_sessions', $result);
+            }
+
+            return $result;
+        };
+
+        return $apply ? DB::transaction($process, 3) : $process();
+    }
+
+    private function fillSessions(User $actor, string $date, array $batch, bool $apply, array &$result): void
+    {
+        $query = Access::scope(AttendanceSession::query(), $actor, 'employee_snapshot->office_id')
+            ->where('work_date', $date)->whereIntegerInRaw('employee_id', array_keys($batch))->orderBy('id')->toBase();
+        $sessions = ($apply ? $query->lockForUpdate() : $query)->get(['id', 'employee_id', ...array_values(self::COLUMNS)])->keyBy('employee_id');
+
+        foreach ($batch as $employeeId => $proposed) {
+            $session = $sessions->get($employeeId);
+            $changes = [];
+            foreach (array_filter($proposed) as $column => $value) {
+                if (! $session) {
+                    $this->skip($result, 'session');
+                } elseif ($session->{$column} !== null) {
+                    $this->skip($result, 'filled');
+                } else {
+                    $changes[$column] = $value;
+                }
+            }
+            if ($changes === []) {
+                continue;
+            }
+            $entry = $changes['check_in_at'] ?? $session->check_in_at;
+            $exit = $changes['check_out_at'] ?? $session->check_out_at;
+            if ($entry && $exit && $exit <= $entry) {
+                $this->skip($result, 'order', count($changes));
+
+                continue;
+            }
+            if ($apply) {
+                $update = DB::table('attendance_sessions')->where('id', $session->id);
+                foreach (array_keys($changes) as $column) {
+                    $update->whereNull($column);
+                }
+                if ($update->update($changes) !== 1) {
+                    $this->skip($result, 'filled', count($changes));
+
+                    continue;
+                }
+            }
+            $result['filled'] += count($changes);
+        }
+    }
+
+    private function skip(array &$result, string $reason, int $count = 1): void
+    {
+        $result['skipped'][$reason] = ($result['skipped'][$reason] ?? 0) + $count;
+    }
+
+    private function timestamp(string $date, string $time, string $column, DateTimeZone $timezone): ?DateTimeImmutable
+    {
+        if (! preg_match('/^\d{4}-\d{2}-\d{2}$/D', $date)) {
+            return null;
+        }
+        $day = DateTimeImmutable::createFromFormat('!Y-m-d', $date, $timezone);
+        if (! $day || $day->format('Y-m-d') !== $date) {
+            return null;
+        }
+        if (preg_match('/^\d{2}:\d{2}(?::\d{2})?$/D', $time)) {
+            $time = $date.' '.$time;
+        }
+        if (! preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(?::\d{2})?$/D', $time)) {
+            return null;
+        }
+        $format = strlen($time) === 16 ? 'Y-m-d H:i' : 'Y-m-d H:i:s';
+        $timestamp = DateTimeImmutable::createFromFormat('!'.$format, $time, $timezone);
+        if (! $timestamp || $timestamp->format($format) !== $time) {
+            return null;
+        }
+
+        return $timestamp->format('Y-m-d') === $date
+            || ($column === 'check_out_at' && $timestamp->format('Y-m-d') === $day->modify('+1 day')->format('Y-m-d'))
+            ? $timestamp
+            : null;
+    }
+
+    /** @return Generator<int, array{string, string, string, string}> */
+    private function rows(UploadedFile $file): Generator
+    {
+        $excel = strtolower($file->getClientOriginalExtension()) === 'xlsx';
+        $source = $excel ? $this->excelRows($file->getPathname()) : $this->csvRows($file->getPathname());
+        $headers = array_map(fn ($value) => mb_strtolower(trim((string) $value)), $source->current() ?? []);
+        $columns = [];
+        foreach (self::HEADERS as $header) {
+            $indexes = array_keys($headers, mb_strtolower($header), true);
+            if (count($indexes) !== 1) {
+                throw ValidationException::withMessages(['file' => 'Header wajib muncul satu kali: '.$header.'.']);
+            }
+            $columns[] = $indexes[0];
+        }
+
+        $rowNumber = 0;
+        for ($source->next(); $source->valid(); $source->next()) {
+            if (++$rowNumber > 100_000) {
+                throw ValidationException::withMessages(['file' => 'CSV maksimal 100.000 baris data.']);
+            }
+            $raw = $source->current();
+            $values = array_map(fn (int $index) => $raw[$index] ?? '', $columns);
+            if ($excel) {
+                foreach ([1, 3] as $index) {
+                    $value = $values[$index];
+                    if ((is_float($value) || is_int($value)) && $value >= 0 && $value < 3_000_000) {
+                        $format = $index === 1 ? 'Y-m-d' : ($value < 1 ? 'H:i:s' : 'Y-m-d H:i:s');
+                        $values[$index] = Date::excelToDateTimeObject($value)->format($format);
+                    }
+                }
+            }
+            $values = array_map(fn ($value) => trim((string) $value), $values);
+            if ($values !== ['', '', '', '']) {
+                yield $values;
+            }
+        }
+    }
+
+    private function csvRows(string $path): Generator
+    {
+        $stream = fopen($path, 'rb');
+        try {
+            $start = fread($stream, 3) === "\xEF\xBB\xBF" ? 3 : 0;
+            fseek($stream, $start);
+            $header = fgetcsv($stream, separator: ';', escape: '');
+            $separator = is_array($header) && count($header) > 1 ? ';' : ',';
+            fseek($stream, $start);
+            while (($row = fgetcsv($stream, separator: $separator, escape: '')) !== false) {
+                yield $row;
+            }
+        } finally {
+            fclose($stream);
+        }
+    }
+
+    private function excelRows(string $path): Generator
+    {
+        $archive = new ZipArchive;
+        if ($archive->open($path) !== true) {
+            throw ValidationException::withMessages(['file' => 'File Excel tidak dapat dibaca.']);
+        }
+        try {
+            $bytes = 0;
+            for ($index = 0; $index < $archive->numFiles; $index++) {
+                $bytes += $archive->statIndex($index)['size'];
+                if ($bytes > 32 * 1024 * 1024) {
+                    throw ValidationException::withMessages(['file' => 'Isi file Excel terlalu besar. Gunakan CSV untuk data yang lebih banyak.']);
+                }
+            }
+        } finally {
+            $archive->close();
+        }
+
+        $reader = new Xlsx;
+        try {
+            $info = $reader->listWorksheetInfo($path)[0] ?? null;
+            if (! $info || $info['totalRows'] > 10_001 || $info['totalColumns'] > 4) {
+                throw ValidationException::withMessages(['file' => 'Gunakan empat kolom pada template Excel dengan maksimal 10.000 baris data.']);
+            }
+            $book = $reader->setLoadSheetsOnly($info['worksheetName'])->setReadDataOnly(true)->setReadEmptyCells(false)->load($path);
+        } catch (SpreadsheetReadException) {
+            throw ValidationException::withMessages(['file' => 'File Excel tidak dapat dibaca.']);
+        }
+
+        try {
+            yield from $book->getActiveSheet()->rangeToArrayYieldRows('A1:D'.max(1, $info['totalRows']), null, false, false);
+        } finally {
+            $book->disconnectWorksheets();
+        }
+    }
+}
