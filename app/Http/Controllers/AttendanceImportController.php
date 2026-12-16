@@ -42,9 +42,11 @@ class AttendanceImportController extends Controller
         $data = $request->validate([
             'file' => ['required', 'file', 'extensions:csv,xlsx', 'mimes:csv,txt,xlsx', 'max:20480'],
             'preview_token' => ['nullable', 'string', 'max:1024'],
+            'record_without_times' => ['sometimes', 'boolean'],
         ]);
         $file = $data['file'];
-        $fingerprint = $actor->id.':'.hash_file('sha256', $file->getPathname());
+        $recordWithoutTimes = (bool) ($data['record_without_times'] ?? false);
+        $fingerprint = $actor->id.':'.hash_file('sha256', $file->getPathname()).':'.(int) $recordWithoutTimes;
         $token = $data['preview_token'] ?? null;
         if ($token !== null) {
             try {
@@ -53,12 +55,12 @@ class AttendanceImportController extends Controller
                 $preview = '';
             }
             if (! hash_equals($fingerprint, $preview)) {
-                throw ValidationException::withMessages(['file' => 'Pratinjau tidak cocok dengan file yang dipilih. Buat pratinjau ulang.']);
+                throw ValidationException::withMessages(['file' => 'Pratinjau tidak cocok dengan file atau opsi impor. Buat pratinjau ulang.']);
             }
         }
 
         return response()->json([
-            ...$import->process($actor, $file, $token !== null),
+            ...$import->process($actor, $file, $token !== null, $recordWithoutTimes),
             'applied' => $token !== null,
             'preview_token' => $token === null ? Crypt::encryptString($fingerprint) : null,
         ]);

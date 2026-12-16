@@ -149,6 +149,31 @@ class AttendanceRecapTest extends TestCase
         $this->assertSame(1, $rows[$scheduledSunday->id]['attendance_days']);
     }
 
+    public function test_recap_counts_scheduled_dates_before_semar_registration_without_counting_off_days(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-11-23 07:00:00', 'Asia/Jakarta'));
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $calendar = app(WorkCalendarService::class);
+        $historical = Shift::create(['name' => 'Pola lama', 'start_time' => '07:45', 'end_time' => '16:00', 'grace_minutes' => 0, 'weekdays' => [1, 2]]);
+        $calendar->activate($admin, $historical);
+        DB::table('holidays')->insert(['date' => '2026-11-24', 'name' => 'Libur uji']);
+        $this->travelTo(CarbonImmutable::parse('2026-12-16 07:00:00', 'Asia/Jakarta'));
+        $employee = Employee::factory()->create();
+        DB::table('employee_assignments')->insert([
+            'employee_id' => $employee->id, 'office_id' => $employee->office_id, 'valid_from' => '2026-12-16',
+        ]);
+        $current = Shift::create(['name' => 'Pola aktif', 'start_time' => '07:45', 'end_time' => '16:00', 'grace_minutes' => 0, 'weekdays' => [1, 2, 3, 4, 5, 6]]);
+        $calendar->activate($admin, $current);
+
+        $row = app(ReportService::class)->attendanceRecap($admin, [
+            'from' => '2026-11-21', 'to' => '2026-11-25', 'employee_id' => $employee->id,
+        ])->sole();
+
+        $this->assertSame(2, $row['work_days']);
+        $this->assertSame(0, $row['attendance_days']);
+        $this->assertSame([], $calendar->range($employee, '2026-11-21', '2026-11-22'));
+    }
+
     public function test_recap_exports_all_filtered_employees_in_excel_and_pdf(): void
     {
         $this->withoutVite();

@@ -159,7 +159,7 @@ class ReportService
             $addEmployee($employee->id, $employee->name, $employee->nip, $employee->office_name);
         }
         $cases = [
-            'attendance_days' => 'check_in_at IS NOT NULL OR check_out_at IS NOT NULL',
+            'attendance_days' => "check_in_at IS NOT NULL OR check_out_at IS NOT NULL OR LOWER(JSON_EXTRACT(schedule_snapshot, '$.source')) IN ('import_presence', '\"import_presence\"')",
             'absent' => "status = 'alpha'",
             'late_clock_in' => 'late_minutes > 0',
             'early_clock_out' => 'early_minutes > 0',
@@ -213,24 +213,19 @@ class ReportService
     /** @return iterable<int, int> */
     private function scheduledWorkDayCounts(array $employeeIds, array $officeIds, string $from, string $to): iterable
     {
-        $employees = Employee::whereIntegerInRaw('id', $employeeIds)->get(['id', 'office_id', 'position', 'created_at'])->keyBy('id');
+        $employees = Employee::whereIntegerInRaw('id', $employeeIds)->get(['id', 'office_id', 'position'])->keyBy('id');
         $placements = DB::table('employee_assignments')->whereIntegerInRaw('employee_id', $employeeIds)
             ->orderByDesc('valid_from')->orderByDesc('id')->get(['employee_id', 'office_id', 'valid_from', 'valid_until'])->groupBy('employee_id');
         $offices = array_fill_keys($officeIds, true);
-        foreach ($this->calendar->ranges($employees, $from, $to) as $id => $schedule) {
+        foreach ($this->calendar->ranges($employees, $from, $to, useCurrentWeeklyFallback: true) as $id => $schedule) {
             $employee = $employees[$id];
-            $firstDate = $employee->created_at?->setTimezone('Asia/Jakarta')->toDateString();
             $history = $placements[$id] ?? null;
             $count = 0;
             foreach ($schedule as $day) {
                 $date = $day['work_date'];
-                if ($firstDate !== null && $date < $firstDate) {
-                    continue;
-                }
-
-                $office = $history === null ? $employee->office_id : $history->first(
+                $office = $history?->first(
                     fn (object $placement): bool => $placement->valid_from <= $date && ($placement->valid_until === null || $placement->valid_until >= $date)
-                )?->office_id;
+                )?->office_id ?? $employee->office_id;
                 $count += (int) isset($offices[$office]);
             }
             yield $id => $count;

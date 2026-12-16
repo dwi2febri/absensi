@@ -30,8 +30,8 @@ class AttendanceImport
 
     private const EXCEL_BATCH_ROWS = 10_000;
 
-    /** @return array{total: int, filled: int, created: int, current_office: int, skipped: array<string, int>} */
-    public function process(User $actor, UploadedFile $file, bool $apply): array
+    /** @return array{total: int, filled: int, created: int, current_office: int, presence_only: int, presence_only_rows: int, skipped: array<string, int>} */
+    public function process(User $actor, UploadedFile $file, bool $apply, bool $recordWithoutTimes = false): array
     {
         $employees = [];
         foreach (Employee::query()->select('id', 'nip', 'simpeg_id')->cursor() as $employee) {
@@ -44,7 +44,7 @@ class AttendanceImport
             }
         }
 
-        $totals = ['total' => 0, 'filled' => 0, 'created' => 0, 'current_office' => 0, 'skipped' => []];
+        $totals = ['total' => 0, 'filled' => 0, 'created' => 0, 'current_office' => 0, 'presence_only' => 0, 'presence_only_rows' => 0, 'skipped' => []];
         $proposals = [];
         $matchedEmployees = [];
         $wib = new DateTimeZone('Asia/Jakarta');
@@ -84,7 +84,7 @@ class AttendanceImport
         }
 
         ksort($proposals);
-        $process = function () use ($actor, $proposals, $apply, $totals, $matchedEmployees): array {
+        $process = function () use ($actor, $proposals, $apply, $totals, $matchedEmployees, $recordWithoutTimes): array {
             $result = $totals;
             if ($apply) {
                 $ids = array_keys($matchedEmployees);
@@ -96,10 +96,10 @@ class AttendanceImport
             $offices = Office::withTrashed()->whereIntegerInRaw('id', app(ReportService::class)->offices($actor, []))->pluck('name', 'id')->all();
             foreach ($proposals as $date => $byEmployee) {
                 foreach (array_chunk($byEmployee, 500, preserve_keys: true) as $batch) {
-                    $this->fillSessions($date, $batch, $offices, $apply, $result);
+                    $this->fillSessions($date, $batch, $offices, $apply, $recordWithoutTimes, $result);
                 }
             }
-            if ($apply && $result['filled'] > 0) {
+            if ($apply && ($result['filled'] > 0 || $result['presence_only'] > 0)) {
                 Access::audit($actor, 'attendance.import', 'attendance_sessions', $result);
             }
 
@@ -109,7 +109,7 @@ class AttendanceImport
         return $apply ? DB::transaction($process, 3) : $process();
     }
 
-    private function fillSessions(string $date, array $batch, array $offices, bool $apply, array &$result): void
+    private function fillSessions(string $date, array $batch, array $offices, bool $apply, bool $recordWithoutTimes, array &$result): void
     {
         $query = AttendanceSession::where('work_date', $date)->whereIntegerInRaw('employee_id', array_keys($batch))->orderBy('id');
         $sessions = ($apply ? $query->lockForUpdate() : $query)
@@ -129,6 +129,11 @@ class AttendanceImport
             }
             if (! isset($offices[$session->employee_snapshot['office_id'] ?? 0])) {
                 $this->skip($result, 'scope', count($proposed));
+
+                continue;
+            }
+            if ($recordWithoutTimes) {
+                $this->skip($result, 'existing_session', count($proposed));
 
                 continue;
             }
@@ -164,11 +169,11 @@ class AttendanceImport
             $result['filled'] += count($changes);
         }
         if ($missing !== []) {
-            $this->createSessions($date, $missing, $offices, $apply, $result);
+            $this->createSessions($date, $missing, $offices, $apply, $recordWithoutTimes, $result);
         }
     }
 
-    private function createSessions(string $date, array $missing, array $offices, bool $apply, array &$result): void
+    private function createSessions(string $date, array $missing, array $offices, bool $apply, bool $recordWithoutTimes, array &$result): void
     {
         $placement = DB::table('employee_assignments')->select('office_id')
             ->whereColumn('employee_id', 'employees.id')->where('valid_from', '<=', $date)
@@ -198,10 +203,17 @@ class AttendanceImport
             }
             $entry = $changes['check_in_at'] ?? null;
             $exit = $changes['check_out_at'] ?? null;
-            if ($entry && $exit && $exit <= $entry) {
-                $this->skip($result, 'order', count($changes));
+            $presenceOnly = $entry && $exit && $exit <= $entry;
+            if ($presenceOnly) {
+                if (! $recordWithoutTimes) {
+                    $this->skip($result, 'order', count($changes));
 
-                continue;
+                    continue;
+                }
+                $result['presence_only']++;
+                $result['presence_only_rows'] += count($changes);
+                $changes = [];
+                $entry = $exit = null;
             }
             if ($apply) {
                 $schedule = isset($schedules[$id][0]) ? $calendar->snapshot($schedules[$id][0]) : [];
@@ -213,7 +225,7 @@ class AttendanceImport
                 AttendanceSession::create([
                     'employee_id' => $id, 'work_date' => $date, ...$changes,
                     'status' => $late > 0 ? 'terlambat' : 'hadir', 'late_minutes' => $late, 'early_minutes' => $early,
-                    'schedule_snapshot' => [...$schedule, 'source' => 'import'],
+                    'schedule_snapshot' => [...$schedule, 'source' => $presenceOnly ? 'import_presence' : 'import'],
                     'employee_snapshot' => [
                         'office_id' => (int) $officeId, 'office_name' => $offices[$officeId], 'name' => $employee->name, 'nip' => $employee->nip,
                         'office_source' => $employee->historical_office_id === null ? 'current' : 'history',

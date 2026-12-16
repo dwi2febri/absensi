@@ -60,7 +60,7 @@ class WorkCalendarService
     }
 
     /** @param Collection<int, Employee> $employees */
-    public function ranges(Collection $employees, string $from, string $to, bool $includeFlexible = true): \Generator
+    public function ranges(Collection $employees, string $from, string $to, bool $includeFlexible = true, bool $useCurrentWeeklyFallback = false): \Generator
     {
         if ($employees->isEmpty()) {
             return;
@@ -71,7 +71,7 @@ class WorkCalendarService
             ->whereIntegerInRaw('employee_id', $ids)->whereBetween('work_date', [$from, $to])
             ->get(['employee_id', 'work_schedules.id', 'work_date', 'shift_id', 'shifts.name', 'start_time', 'end_time', 'grace_minutes', 'daily_times'])
             ->groupBy('employee_id');
-        $weeklyDates = iterator_to_array($this->workingDates($from, $to));
+        $weeklyDates = iterator_to_array($this->workingDates($from, $to, $useCurrentWeeklyFallback));
         $custom = $this->customSchedulesBetween($from, $to)->whereIntegerInRaw('employee_custom_schedules.employee_id', $ids)
             ->orderByDesc('employee_custom_schedules.id')
             ->get(['employee_custom_schedules.employee_id', 'shift_id', 'starts_on', 'ends_on', 'stopped_on', 'shifts.name', 'start_time', 'end_time', 'grace_minutes', 'daily_times'])
@@ -320,9 +320,13 @@ class WorkCalendarService
     }
 
     /** @return iterable<string, array|null> */
-    public function workingDates(string $from, string $to): iterable
+    public function workingDates(string $from, string $to, bool $useCurrentWeeklyFallback = false): iterable
     {
         $prior = DB::table('weekly_schedule_activations')->where('effective_from', '<=', $from)->orderByDesc('effective_from')->first();
+        if ($prior === null && $useCurrentWeeklyFallback) {
+            $prior = DB::table('weekly_schedule_activations')->where('effective_from', '<=', today('Asia/Jakarta')->toDateString())
+                ->orderByDesc('effective_from')->first();
+        }
         $rules = DB::table('weekly_schedule_activations')->whereBetween('effective_from', [$from, $to])->orderBy('effective_from')->get()->keyBy('effective_from');
         $holidays = DB::table('holidays')->whereBetween('date', [$from, $to])->pluck('date')->flip();
         foreach (CarbonPeriod::create($from, $to) as $day) {
