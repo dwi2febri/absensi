@@ -4,7 +4,10 @@ namespace App\Services;
 
 use App\Models\AttendanceSession;
 use App\Models\Employee;
+use App\Models\EmployeeRequest;
+use App\Models\Office;
 use App\Models\User;
+use Carbon\CarbonImmutable;
 use DateTimeImmutable;
 use DateTimeZone;
 use Generator;
@@ -27,7 +30,7 @@ class AttendanceImport
 
     private const EXCEL_BATCH_ROWS = 10_000;
 
-    /** @return array{total: int, filled: int, skipped: array<string, int>} */
+    /** @return array{total: int, filled: int, created: int, skipped: array<string, int>} */
     public function process(User $actor, UploadedFile $file, bool $apply): array
     {
         $employees = [];
@@ -41,8 +44,9 @@ class AttendanceImport
             }
         }
 
-        $totals = ['total' => 0, 'filled' => 0, 'skipped' => []];
+        $totals = ['total' => 0, 'filled' => 0, 'created' => 0, 'skipped' => []];
         $proposals = [];
+        $matchedEmployees = [];
         $wib = new DateTimeZone('Asia/Jakarta');
         $storageTimezone = new DateTimeZone(config('app.timezone'));
         $now = now()->getTimestamp();
@@ -64,6 +68,7 @@ class AttendanceImport
             }
 
             $value = $timestamp->setTimezone($storageTimezone)->format('Y-m-d H:i:s');
+            $matchedEmployees[$employeeId] = true;
             if (array_key_exists($column, $proposals[$date][$employeeId] ?? [])) {
                 $previous = $proposals[$date][$employeeId][$column];
                 if ($previous === $value) {
@@ -79,11 +84,19 @@ class AttendanceImport
         }
 
         ksort($proposals);
-        $process = function () use ($actor, $proposals, $apply, $totals): array {
+        $process = function () use ($actor, $proposals, $apply, $totals, $matchedEmployees): array {
             $result = $totals;
+            if ($apply) {
+                $ids = array_keys($matchedEmployees);
+                sort($ids);
+                foreach (array_chunk($ids, 500) as $chunk) {
+                    Employee::whereIntegerInRaw('id', $chunk)->orderBy('id')->lockForUpdate()->get(['id']);
+                }
+            }
+            $offices = Office::withTrashed()->whereIntegerInRaw('id', app(ReportService::class)->offices($actor, []))->pluck('name', 'id')->all();
             foreach ($proposals as $date => $byEmployee) {
                 foreach (array_chunk($byEmployee, 500, preserve_keys: true) as $batch) {
-                    $this->fillSessions($actor, $date, $batch, $apply, $result);
+                    $this->fillSessions($date, $batch, $offices, $apply, $result);
                 }
             }
             if ($apply && $result['filled'] > 0) {
@@ -96,19 +109,32 @@ class AttendanceImport
         return $apply ? DB::transaction($process, 3) : $process();
     }
 
-    private function fillSessions(User $actor, string $date, array $batch, bool $apply, array &$result): void
+    private function fillSessions(string $date, array $batch, array $offices, bool $apply, array &$result): void
     {
-        $query = Access::scope(AttendanceSession::query(), $actor, 'employee_snapshot->office_id')
-            ->where('work_date', $date)->whereIntegerInRaw('employee_id', array_keys($batch))->orderBy('id')->toBase();
-        $sessions = ($apply ? $query->lockForUpdate() : $query)->get(['id', 'employee_id', ...array_values(self::COLUMNS)])->keyBy('employee_id');
+        $query = AttendanceSession::where('work_date', $date)->whereIntegerInRaw('employee_id', array_keys($batch))->orderBy('id');
+        $sessions = ($apply ? $query->lockForUpdate() : $query)
+            ->get(['id', 'employee_id', 'employee_snapshot', ...array_values(self::COLUMNS)])->keyBy('employee_id');
 
+        $missing = [];
         foreach ($batch as $employeeId => $proposed) {
+            $proposed = array_filter($proposed);
+            if ($proposed === []) {
+                continue;
+            }
             $session = $sessions->get($employeeId);
+            if (! $session) {
+                $missing[$employeeId] = $proposed;
+
+                continue;
+            }
+            if (! isset($offices[$session->employee_snapshot['office_id'] ?? 0])) {
+                $this->skip($result, 'scope', count($proposed));
+
+                continue;
+            }
             $changes = [];
-            foreach (array_filter($proposed) as $column => $value) {
-                if (! $session) {
-                    $this->skip($result, 'session');
-                } elseif ($session->{$column} !== null) {
+            foreach ($proposed as $column => $value) {
+                if ($session->{$column} !== null) {
                     $this->skip($result, 'filled');
                 } else {
                     $changes[$column] = $value;
@@ -117,8 +143,8 @@ class AttendanceImport
             if ($changes === []) {
                 continue;
             }
-            $entry = $changes['check_in_at'] ?? $session->check_in_at;
-            $exit = $changes['check_out_at'] ?? $session->check_out_at;
+            $entry = $changes['check_in_at'] ?? $session->getRawOriginal('check_in_at');
+            $exit = $changes['check_out_at'] ?? $session->getRawOriginal('check_out_at');
             if ($entry && $exit && $exit <= $entry) {
                 $this->skip($result, 'order', count($changes));
 
@@ -135,6 +161,63 @@ class AttendanceImport
                     continue;
                 }
             }
+            $result['filled'] += count($changes);
+        }
+        if ($missing !== []) {
+            $this->createSessions($date, $missing, $offices, $apply, $result);
+        }
+    }
+
+    private function createSessions(string $date, array $missing, array $offices, bool $apply, array &$result): void
+    {
+        $history = DB::table('employee_assignments')->whereColumn('employee_id', 'employees.id');
+        $placement = (clone $history)->select('office_id')->where('valid_from', '<=', $date)
+            ->where(fn ($query) => $query->whereNull('valid_until')->orWhere('valid_until', '>=', $date))
+            ->orderByDesc('valid_from')->orderByDesc('id')->limit(1);
+        $employees = Employee::whereIntegerInRaw('id', array_keys($missing))
+            ->select('id', 'name', 'nip', 'office_id', 'position')->selectSub($placement, 'historical_office_id')
+            ->selectSub($history->select('id')->limit(1), 'assignment_id')->get()->keyBy('id');
+        $onLeave = EmployeeRequest::whereIntegerInRaw('employee_id', array_keys($missing))
+            ->whereIn('type', ['cuti', 'sakit', 'izin'])->where('status', 'approved')
+            ->where('start_date', '<=', $date)->where('end_date', '>=', $date)->pluck('employee_id')->flip();
+        $calendar = app(WorkCalendarService::class);
+        $schedules = $apply ? iterator_to_array($calendar->ranges($employees, $date, $date)) : [];
+
+        foreach ($missing as $id => $changes) {
+            $employee = $employees->get($id);
+            $officeId = $employee?->historical_office_id ?? ($employee?->assignment_id === null ? $employee?->office_id : null);
+            if (! isset($offices[$officeId])) {
+                $this->skip($result, 'scope', count($changes));
+
+                continue;
+            }
+            if ($onLeave->has($id)) {
+                $this->skip($result, 'leave', count($changes));
+
+                continue;
+            }
+            $entry = $changes['check_in_at'] ?? null;
+            $exit = $changes['check_out_at'] ?? null;
+            if ($entry && $exit && $exit <= $entry) {
+                $this->skip($result, 'order', count($changes));
+
+                continue;
+            }
+            if ($apply) {
+                $schedule = isset($schedules[$id][0]) ? $calendar->snapshot($schedules[$id][0]) : [];
+                [$late, $early] = $schedule === [] ? [0, 0] : AttendanceService::timingMinutes(
+                    $schedule,
+                    $entry ? CarbonImmutable::parse($entry, config('app.timezone')) : null,
+                    $exit ? CarbonImmutable::parse($exit, config('app.timezone')) : null,
+                );
+                AttendanceSession::create([
+                    'employee_id' => $id, 'work_date' => $date, ...$changes,
+                    'status' => $late > 0 ? 'terlambat' : 'hadir', 'late_minutes' => $late, 'early_minutes' => $early,
+                    'schedule_snapshot' => [...$schedule, 'source' => 'import'],
+                    'employee_snapshot' => ['office_id' => (int) $officeId, 'office_name' => $offices[$officeId], 'name' => $employee->name, 'nip' => $employee->nip],
+                ]);
+            }
+            $result['created']++;
             $result['filled'] += count($changes);
         }
     }

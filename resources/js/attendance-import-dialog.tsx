@@ -5,6 +5,7 @@ import {useEffect, useId, useRef, useState} from 'react';
 type ImportResult = {
     total: number;
     filled: number;
+    created: number;
     skipped: Record<string, number>;
     preview_token: string | null;
     applied: boolean;
@@ -13,7 +14,8 @@ type ImportResult = {
 const skipLabels: Record<string, string> = {
     invalid: 'Tanggal, aksi, atau jam tidak valid',
     employee: 'ID pegawai tidak ditemukan atau ambigu',
-    session: 'Catatan kehadiran tidak tersedia dalam cakupan akses',
+    scope: 'Penempatan tidak ditemukan atau di luar cakupan akses',
+    leave: 'Sudah ada cuti, sakit, atau izin yang disetujui',
     filled: 'Jam sudah terisi',
     duplicate: 'Baris duplikat',
     conflict: 'Jam berbeda untuk aksi yang sama',
@@ -68,7 +70,7 @@ export default function AttendanceImportDialog({onClose}: {onClose: () => void})
         if (!form.processing) onClose();
     }}>
         <header>
-            <div><h2 id={titleId}>Impor kehadiran</h2><p className="muted">Isi jam kosong pada catatan kehadiran yang sudah ada.</p></div>
+            <div><h2 id={titleId}>Impor kehadiran</h2><p className="muted">Buat catatan kehadiran baru atau isi jam yang masih kosong.</p></div>
             <button type="button" className="icon-button" aria-label="Tutup" disabled={form.processing} onClick={onClose}><X size={20}/></button>
         </header>
         <form onSubmit={event => {event.preventDefault(); submit();}}>
@@ -85,6 +87,7 @@ export default function AttendanceImportDialog({onClose}: {onClose: () => void})
                 {result && <div className="space-y-2" role="status">
                     <strong>{result.applied ? 'Hasil impor' : 'Pratinjau impor'}</strong>
                     <p>{result.filled.toLocaleString('id-ID')} dari {result.total.toLocaleString('id-ID')} jam {result.applied ? 'berhasil diisi' : 'siap diisi'}.</p>
+                    {result.created > 0 && <p>{result.created.toLocaleString('id-ID')} catatan kehadiran baru {result.applied ? 'dibuat' : 'akan dibuat'}.</p>}
                     {Object.keys(result.skipped).length > 0 && <ul className="list-disc pl-5">
                         {Object.entries(result.skipped).map(([reason, count]) =>
                             <li key={reason}>{count.toLocaleString('id-ID')} {skipLabels[reason]}</li>)}
@@ -95,7 +98,7 @@ export default function AttendanceImportDialog({onClose}: {onClose: () => void})
             <footer>
                 <button type="button" className="secondary" disabled={form.processing} onClick={onClose}>Tutup</button>
                 {!result?.applied && <button className="primary" disabled={!form.data.file || form.processing || result?.filled === 0}>
-                    {form.processing ? 'Memproses…' : result ? 'Isi jam kosong' : 'Lihat pratinjau'}
+                    {form.processing ? 'Memproses…' : result ? 'Jalankan impor' : 'Lihat pratinjau'}
                 </button>}
             </footer>
         </form>

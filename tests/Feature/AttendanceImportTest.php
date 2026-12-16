@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\AttendanceSession;
 use App\Models\Employee;
+use App\Models\EmployeeRequest;
 use App\Models\User;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -18,7 +19,7 @@ class AttendanceImportTest extends TestCase
 {
     use LazilyRefreshDatabase;
 
-    public function test_csv_preview_and_import_only_fill_empty_columns_in_existing_sessions(): void
+    public function test_csv_import_creates_missing_sessions_and_preserves_filled_columns(): void
     {
         $admin = User::factory()->create(['role' => 'admin_sdm', 'all_offices' => false]);
         $employee = Employee::factory()->create(['nip' => '100-001', 'simpeg_id' => 'api:00123']);
@@ -26,6 +27,11 @@ class AttendanceImportTest extends TestCase
         DB::table('user_offices')->insert(['user_id' => $admin->id, 'office_id' => $employee->office_id]);
         $session = $this->attendanceSession($employee, ['check_out_at' => '2026-12-15 10:00:00']);
         $outsideSession = $this->attendanceSession($outside);
+        $approvedLeave = EmployeeRequest::create([
+            'employee_id' => $employee->id, 'office_id' => $employee->office_id, 'approver_id' => $admin->id,
+            'type' => 'cuti', 'status' => 'approved', 'start_date' => '2026-12-13', 'end_date' => '2026-12-13',
+            'duration' => 1, 'reason' => 'Cuti uji',
+        ]);
         $before = $session->getRawOriginal();
         $this->travelTo(now()->setDate(2026, 12, 16));
 
@@ -34,14 +40,17 @@ class AttendanceImportTest extends TestCase
             '2026-12-15;2026-12-15 07:30:00;00123;Pegawai Uji;CHECK_IN',
             '2026-12-15;17:30;100-001;Pegawai Uji;CHECK_OUT',
             '2026-12-14;07:30;100-001;Pegawai Uji;CHECK_IN',
+            '2026-12-13;07:30;100-001;Pegawai Uji;CHECK_IN',
             '2026-12-15;07:30;100-002;Kantor Lain;CHECK_IN',
             '2026-12-15;07:30;tidak-dikenal;;CHECK_IN',
         ]);
         $upload = fn () => UploadedFile::fake()->createWithContent('kehadiran.csv', $csv);
         $preview = $this->actingAs($admin)->postJson(route('attendance.import.store'), ['file' => $upload()])
-            ->assertOk()->assertJsonPath('applied', false)->assertJsonPath('filled', 1)
-            ->assertJsonPath('skipped.filled', 1)->assertJsonPath('skipped.session', 2)->assertJsonPath('skipped.employee', 1);
+            ->assertOk()->assertJsonPath('applied', false)->assertJsonPath('filled', 2)->assertJsonPath('created', 1)
+            ->assertJsonPath('skipped.filled', 1)->assertJsonPath('skipped.scope', 1)->assertJsonPath('skipped.employee', 1)
+            ->assertJsonPath('skipped.leave', 1);
         $this->assertNull($session->fresh()->check_in_at);
+        $this->assertDatabaseCount('attendance_sessions', 2);
 
         $token = $preview->json('preview_token');
         $this->postJson(route('attendance.import.store'), [
@@ -49,10 +58,14 @@ class AttendanceImportTest extends TestCase
             'preview_token' => $token,
         ])->assertUnprocessable();
         $this->postJson(route('attendance.import.store'), ['file' => $upload(), 'preview_token' => $token])
-            ->assertOk()->assertJsonPath('applied', true)->assertJsonPath('filled', 1);
+            ->assertOk()->assertJsonPath('applied', true)->assertJsonPath('filled', 2)->assertJsonPath('created', 1);
         $this->assertSame([...$before, 'check_in_at' => '2026-12-15 00:30:00'], $session->fresh()->getRawOriginal());
         $this->assertNull($outsideSession->fresh()->check_in_at);
-        $this->assertDatabaseCount('attendance_sessions', 2);
+        $this->assertDatabaseCount('attendance_sessions', 3);
+        $this->assertDatabaseHas('attendance_sessions', [
+            'employee_id' => $employee->id, 'work_date' => '2026-12-14', 'check_in_at' => '2026-12-14 00:30:00', 'check_out_at' => null,
+        ]);
+        $this->assertDatabaseHas('employee_requests', ['id' => $approvedLeave->id, 'status' => 'approved']);
         $this->assertDatabaseCount('attendance_events', 0);
         $this->postJson(route('attendance.import.store'), ['file' => $upload(), 'preview_token' => $token])
             ->assertOk()->assertJsonPath('filled', 0);
