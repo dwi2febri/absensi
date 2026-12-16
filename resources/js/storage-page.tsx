@@ -173,12 +173,31 @@ export default function StoragePage({ data, filters, offices, branches }: { data
         : <div className="grid min-h-16 place-items-center bg-slate-100 p-3 text-sm text-slate-500">Foto tidak tersedia</div>;
     return <div className="space-y-5">
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-5">
-            <section className="panel p-5"><div className="flex items-center gap-2 text-slate-500"><Image size={18}/>Foto absensi</div><p className="mt-3 text-2xl font-semibold">{data.summary.photos.toLocaleString('id-ID')}</p><small>{size(data.summary.photo_bytes)} tersimpan</small><p className="mt-2 text-sm text-slate-500">Rata-rata {size(averagePhotoBytes)} / foto tersimpan</p></section>
-            <section className="panel p-5"><div className="flex items-center gap-2 text-slate-500"><FileText size={18}/>Dokumen pengajuan</div><p className="mt-3 text-2xl font-semibold">{data.summary.request_files.toLocaleString('id-ID')}</p><small>{size(data.summary.request_file_bytes)} tersimpan</small><p className="mt-2 text-sm text-slate-500">Rata-rata {size(averageRequestFileBytes)} / file tersimpan</p></section>
-            <section className="panel p-5"><div className="flex items-center gap-2 text-slate-500"><ScanFace size={18}/>Dokumen registrasi</div><p className="mt-3 text-2xl font-semibold">{data.summary.registration_photos.toLocaleString('id-ID')}</p><small>{size(data.summary.registration_photo_bytes)} tersimpan</small><p className="mt-2 text-sm text-slate-500">Rata-rata {size(averageRegistrationBytes)} / foto tersimpan</p></section>
+            <section className="panel p-5">
+                <div className="flex items-center gap-2 text-slate-500"><Image size={18}/>Foto absensi</div>
+                <p className="mt-3 text-2xl font-semibold">{data.summary.photos.toLocaleString('id-ID')}</p>
+                <small>{size(data.summary.photo_bytes)} tersimpan</small>
+                <p className="mt-2 text-sm text-slate-500">Rata-rata {size(averagePhotoBytes)} / foto tersimpan</p>
+                <p className="mt-1 text-sm text-slate-500">Rata-rata {size(data.summary.photo_daily_bytes)} / hari</p>
+            </section>
+            <section className="panel p-5">
+                <div className="flex items-center gap-2 text-slate-500"><FileText size={18}/>Dokumen pengajuan</div>
+                <p className="mt-3 text-2xl font-semibold">{data.summary.request_files.toLocaleString('id-ID')}</p>
+                <small>{size(data.summary.request_file_bytes)} tersimpan</small>
+                <p className="mt-2 text-sm text-slate-500">Rata-rata {size(averageRequestFileBytes)} / file tersimpan</p>
+                <p className="mt-1 text-sm text-slate-500">Rata-rata {size(data.summary.request_file_daily_bytes)} / hari</p>
+            </section>
+            <section className="panel p-5">
+                <div className="flex items-center gap-2 text-slate-500"><ScanFace size={18}/>Dokumen registrasi</div>
+                <p className="mt-3 text-2xl font-semibold">{data.summary.registration_photos.toLocaleString('id-ID')}</p>
+                <small>{size(data.summary.registration_photo_bytes)} tersimpan</small>
+                <p className="mt-2 text-sm text-slate-500">Rata-rata {size(averageRegistrationBytes)} / foto tersimpan</p>
+                <p className="mt-1 text-sm text-slate-500">Rata-rata {size(data.summary.registration_photo_daily_bytes)} / hari</p>
+            </section>
             <section className="panel p-5"><div className="flex items-center gap-2 text-slate-500"><Trash2 size={18}/>Recycle bin</div><p className="mt-3 text-2xl font-semibold">{data.summary.recycled.toLocaleString('id-ID')}</p><small>{size(data.summary.recycled_bytes)} masih tersimpan</small></section>
             <section className="panel p-5"><div className="flex items-center gap-2 font-semibold"><Folder size={18}/>Kelola penyimpanan</div><p className="mt-3 text-sm text-slate-500">Foto absensi dan lampiran pengajuan yang dihapus masuk ke Recycle bin. Hapus permanen untuk mengosongkan penyimpanan.</p></section>
         </div>
+        <p className="text-sm text-slate-500">Rata-rata harian memakai data {data.summary.daily_average_days} hari kalender terakhir (WIB) dari file yang masih tersimpan.</p>
         <nav aria-label="Tab penyimpanan" className="flex flex-wrap gap-2 border-b border-slate-200 pb-3">
             {tabs.map(tab => <Link key={tab.id} href={tab.href} className={data.tab === tab.id ? 'primary' : 'secondary'}
                 aria-current={data.tab === tab.id ? 'page' : undefined}>{tab.label}</Link>)}

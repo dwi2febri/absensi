@@ -52,13 +52,22 @@ class StorageManager
         $isBin = $tab === 'recycle';
         $live = $this->photoQuery($user)->whereNull('p.deleted_at');
         $bin = $this->recycleQuery($user);
+        $days = 30;
+        $today = CarbonImmutable::now('Asia/Jakarta')->startOfDay();
+        $periodStart = $today->subDays($days - 1)->setTimezone(config('app.timezone'))->toDateTimeString();
+        $periodEnd = $today->addDay()->setTimezone(config('app.timezone'))->toDateTimeString();
+        $photoTotals = (clone $live)->selectRaw('COUNT(*) as photos, SUM(LENGTH(p.encrypted_photo)) as bytes')
+            ->selectRaw('SUM(CASE WHEN e.server_time >= ? AND e.server_time < ? THEN LENGTH(p.encrypted_photo) ELSE 0 END) as period_bytes', [$periodStart, $periodEnd])
+            ->first();
         $summary = [
-            'photos' => (clone $live)->count(),
-            'photo_bytes' => (int) (clone $live)->sum(DB::raw('LENGTH(p.encrypted_photo)')),
+            'photos' => (int) $photoTotals->photos,
+            'photo_bytes' => (int) $photoTotals->bytes,
+            'photo_daily_bytes' => (int) round((int) $photoTotals->period_bytes / $days),
             'recycled' => (clone $bin)->count(),
             'recycled_bytes' => (int) (clone $bin)->sum('bytes'),
-            ...$this->requestDocumentSummary($user),
-            ...$this->registrationDocumentSummary($user),
+            'daily_average_days' => $days,
+            ...$this->requestDocumentSummary($user, $periodStart, $periodEnd, $days),
+            ...$this->registrationDocumentSummary($user, $periodStart, $periodEnd, $days),
         ];
         if ($tab === 'requests') {
             return ['rows' => $this->requestDocuments($user, $filters), 'summary' => $summary, 'tab' => $tab];
@@ -108,21 +117,29 @@ class StorageManager
             ->whereIn('employee.office_id', app(ReportService::class)->offices($user, $filters));
     }
 
-    /** @return array{registration_photos: int, registration_photo_bytes: int} */
-    private function registrationDocumentSummary(User $user): array
+    /** @return array{registration_photos: int, registration_photo_bytes: int, registration_photo_daily_bytes: int} */
+    private function registrationDocumentSummary(User $user, string $periodStart, string $periodEnd, int $days): array
     {
         $disk = Storage::disk('local');
         $count = 0;
         $totalBytes = 0;
-        foreach ($this->registrationDocumentQuery($user, [])->select('photo.encrypted_path')->cursor() as $photo) {
+        $periodBytes = 0;
+        foreach ($this->registrationDocumentQuery($user, [])->select('photo.encrypted_path', 'photo.consent_accepted_at')->cursor() as $photo) {
             $bytes = @filesize($disk->path($photo->encrypted_path));
             if ($bytes !== false) {
                 $count++;
                 $totalBytes += $bytes;
+                if ($photo->consent_accepted_at >= $periodStart && $photo->consent_accepted_at < $periodEnd) {
+                    $periodBytes += $bytes;
+                }
             }
         }
 
-        return ['registration_photos' => $count, 'registration_photo_bytes' => $totalBytes];
+        return [
+            'registration_photos' => $count,
+            'registration_photo_bytes' => $totalBytes,
+            'registration_photo_daily_bytes' => (int) round($periodBytes / $days),
+        ];
     }
 
     private function registrationDocuments(User $user, array $filters): LengthAwarePaginator
@@ -166,23 +183,34 @@ class StorageManager
                 ->orWhereJsonLength('employee_requests.attachments', '>', 0));
     }
 
-    /** @return array{request_files: int, request_file_bytes: int} */
-    private function requestDocumentSummary(User $user): array
+    /** @return array{request_files: int, request_file_bytes: int, request_file_daily_bytes: int} */
+    private function requestDocumentSummary(User $user, string $periodStart, string $periodEnd, int $days): array
     {
         $count = 0;
         $bytes = 0;
+        $periodBytes = 0;
         $requests = $this->requestDocumentQuery($user, [])
-            ->select(['id', 'attachment_path', 'attachment_name', 'attachment_size', 'attachment_mime', 'attachments'])
+            ->select(['id', 'attachment_path', 'attachment_name', 'attachment_size', 'attachment_mime', 'attachments', 'created_at'])
             ->lazyById();
 
         foreach ($requests as $request) {
+            $createdAt = $request->getRawOriginal('created_at');
+            $inPeriod = $createdAt >= $periodStart && $createdAt < $periodEnd;
             foreach ($this->requestFiles($request) as $file) {
                 $count++;
-                $bytes += $this->requestFileSize($file);
+                $fileBytes = $this->requestFileSize($file);
+                $bytes += $fileBytes;
+                if ($inPeriod) {
+                    $periodBytes += $fileBytes;
+                }
             }
         }
 
-        return ['request_files' => $count, 'request_file_bytes' => $bytes];
+        return [
+            'request_files' => $count,
+            'request_file_bytes' => $bytes,
+            'request_file_daily_bytes' => (int) round($periodBytes / $days),
+        ];
     }
 
     private function requestDocuments(User $user, array $filters): LengthAwarePaginator

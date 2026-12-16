@@ -56,6 +56,7 @@ class StorageManagementTest extends TestCase
     public function test_registration_documents_are_scoped_and_can_be_reset_from_storage(): void
     {
         $this->withoutVite();
+        $this->travelTo(CarbonImmutable::parse('2026-12-16 00:00:00', 'UTC'));
         $disk = Storage::fake('local');
         $admin = User::factory()->create(['role' => 'admin_sdm', 'all_offices' => false]);
         $branch = Branch::create(['code' => '901', 'name' => 'Cabang Uji']);
@@ -78,9 +79,13 @@ class StorageManagementTest extends TestCase
         $photo = route('employees.face-photo', $employee, absolute: false);
         $reset = route('employees.face.reset', $employee, absolute: false);
         $registeredBytes = $disk->size('face-registrations/'.$employee->id.'.enc');
+        $attendanceBytes = strlen(DB::table('attendance_event_photos')->where('attendance_event_id', $attendance->id)->value('encrypted_photo'));
         $this->actingAs($admin)->get('/admin/storage')->assertOk()
             ->assertInertia(fn (Assert $page) => $page->where('data.summary.registration_photos', 1)
-                ->where('data.summary.registration_photo_bytes', $registeredBytes));
+                ->where('data.summary.registration_photo_bytes', $registeredBytes)
+                ->where('data.summary.registration_photo_daily_bytes', (int) round($registeredBytes / 30))
+                ->where('data.summary.photo_daily_bytes', (int) round($attendanceBytes / 30))
+                ->where('data.summary.daily_average_days', 30));
         $this->actingAs($admin)->get($url.'&branch_id='.$branch->id.'&q='.urlencode($employee->nip))->assertOk()
             ->assertInertia(fn (Assert $page) => $page->where('data.tab', 'registrations')->where('data.rows.total', 1)
                 ->where('data.rows.data.0.title', $employee->name)->where('data.rows.data.0.office_name', $office->name)
@@ -94,7 +99,8 @@ class StorageManagementTest extends TestCase
         $this->from($url)->delete($reset)->assertSessionHasErrors('confirmed');
         $this->from($url)->delete($reset, ['confirmed' => true])->assertSessionHasNoErrors()->assertRedirect($url);
         $this->get($url)->assertInertia(fn (Assert $page) => $page->where('data.rows.total', 0)
-            ->where('data.summary.registration_photos', 0)->where('data.summary.registration_photo_bytes', 0));
+            ->where('data.summary.registration_photos', 0)->where('data.summary.registration_photo_bytes', 0)
+            ->where('data.summary.registration_photo_daily_bytes', 0));
         $disk->assertMissing('face-registrations/'.$employee->id.'.enc');
         $this->assertDatabaseHas('face_registration_photos', ['employee_id' => $otherEmployee->id]);
         $this->assertDatabaseHas('attendance_event_photos', ['attendance_event_id' => $attendance->id]);
@@ -125,6 +131,7 @@ class StorageManagementTest extends TestCase
     public function test_request_documents_lists_legacy_and_indexed_files_in_the_filtered_office_scope(): void
     {
         $this->withoutVite();
+        $this->travelTo(CarbonImmutable::parse('2026-12-16 00:00:00', 'UTC'));
         Storage::fake('local')->put('private-upload/surat.pdf', str_repeat('a', 100));
         $branch = Branch::create(['code' => '901', 'name' => 'Cabang Uji']);
         $office = Office::factory()->create(['branch_id' => $branch->id, 'type' => 'KK']);
@@ -144,7 +151,9 @@ class StorageManagementTest extends TestCase
             'attachments' => [['path' => 'private-upload/bukti.jpg', 'name' => 'bukti.jpg', 'size' => 200]],
         ]);
         EmployeeRequest::create([...$base, 'attachments' => []]);
-        EmployeeRequest::create([...$base, 'office_id' => $otherCashOffice->id, 'attachment_name' => 'lain.pdf', 'attachment_path' => 'private-upload/lain.pdf', 'attachment_size' => 300]);
+        $olderRequest = EmployeeRequest::create([...$base, 'office_id' => $otherCashOffice->id, 'attachment_name' => 'lain.pdf', 'attachment_path' => 'private-upload/lain.pdf', 'attachment_size' => 300]);
+        $olderRequest->forceFill(['created_at' => '2026-11-16 16:59:59'])->save();
+        $request->forceFill(['created_at' => '2026-11-16 17:00:00'])->save();
         $outside = Office::factory()->create(['branch_id' => $branch->id, 'type' => 'KK']);
         EmployeeRequest::create([...$base, 'office_id' => $outside->id, 'attachment_name' => 'luar.pdf', 'attachment_path' => 'private-upload/luar.pdf', 'attachment_size' => 400]);
 
@@ -154,6 +163,7 @@ class StorageManagementTest extends TestCase
         $this->get($filter.'&office_id='.$office->id.'&q=ignored&storage_action=check-out')->assertOk()
             ->assertInertia(fn (Assert $page) => $page->where('data.tab', 'requests')->where('data.rows.total', 1)
                 ->where('data.summary.request_files', 3)->where('data.summary.request_file_bytes', 600)
+                ->where('data.summary.request_file_daily_bytes', 10)
                 ->where('data.rows.data.0.office_name', $office->name)
                 ->has('data.rows.data.0.files', 2)
                 ->where('data.rows.data.0.files.0.name', 'surat.pdf')->where('data.rows.data.0.files.1.name', 'bukti.jpg')
