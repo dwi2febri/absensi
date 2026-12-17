@@ -11,7 +11,8 @@ type ImportResult = {
     by_type: Record<string, number>;
     by_status: Record<string, number>;
     skipped: Record<string, number>;
-    issues: {row: number; message: string}[];
+    warnings: Record<string, number>;
+    issues: {row: number; message: string; skipped: boolean}[];
     applied: boolean;
     preview_token: string | null;
 };
@@ -83,17 +84,20 @@ export default function AttendanceRequestImportDialog({onClose}: {onClose: () =>
                 <p className="muted">Gunakan ekspor Ruang Hadir atau template SEMAR. Pengajuan yang disetujui dapat mengganti jam atau status kehadiran yang sudah tercatat.</p>
                 {result && <div className="space-y-2" role="status">
                     <strong>{result.applied ? 'Hasil impor' : 'Pratinjau impor'}</strong>
-                    <p>{result.ready.toLocaleString('id-ID')} dari {result.total.toLocaleString('id-ID')} pengajuan {result.applied ? 'diimpor' : 'siap diimpor'}.</p>
+                    <p>{result.ready.toLocaleString('id-ID')} pengajuan {result.applied ? 'diimpor' : 'siap diimpor'} dari {result.total.toLocaleString('id-ID')} baris Excel.</p>
                     <p>{result.attendance_changed.toLocaleString('id-ID')} perubahan pada catatan kehadiran.</p>
                     {result.attendance_overwritten > 0 && <p>{result.attendance_overwritten.toLocaleString('id-ID')} perubahan menyentuh catatan kehadiran yang sudah ada.</p>}
                     {result.ready > 0 && <><p>{counts(result.by_type)}</p><p>{counts(result.by_status)}</p></>}
                     {Object.keys(result.skipped).length > 0 && <ul className="list-disc pl-5">
                         {Object.entries(result.skipped).map(([reason, count]) => <li key={reason}>{count.toLocaleString('id-ID')} dilewati. {reason}</li>)}
                     </ul>}
+                    {Object.keys(result.warnings ?? {}).length > 0 && <ul className="list-disc pl-5">
+                        {Object.entries(result.warnings).map(([reason, count]) => <li key={reason}>{count.toLocaleString('id-ID')} pengajuan dengan catatan. {reason}</li>)}
+                    </ul>}
                     {result.issues.length > 0 && <details>
-                        <summary className="cursor-pointer">Lihat baris yang dilewati</summary>
+                        <summary className="cursor-pointer">Lihat catatan per baris</summary>
                         <ul className="max-h-48 list-disc overflow-auto pl-5">
-                            {result.issues.map(issue => <li key={issue.row}>Baris {issue.row}. {issue.message}</li>)}
+                            {result.issues.map((issue, index) => <li key={index}>Baris {issue.row}. {issue.skipped ? 'Dilewati. ' : ''}{issue.message}</li>)}
                         </ul>
                     </details>}
                 </div>}

@@ -23,15 +23,16 @@ class AttendanceRequestImport
 
     private const EMPLOYEE_BATCH_SIZE = 150;
 
+    private const OUTSIDE_OFFICE = 'Ada tanggal dengan penempatan di luar cakupan akses.';
+
     public function __construct(private AttendanceImport $reader, private WorkCalendarService $calendar, private AnnualLeaveService $leave) {}
 
     public function process(User $actor, UploadedFile $file, ?string $confirmedPlan): array
     {
-        $summary = ['total' => 0, 'ready' => 0, 'attendance_changed' => 0, 'attendance_overwritten' => 0, 'by_type' => [], 'by_status' => [], 'skipped' => [], 'issues' => []];
+        $summary = ['total' => 0, 'ready' => 0, 'attendance_changed' => 0, 'attendance_overwritten' => 0, 'by_type' => [], 'by_status' => [], 'skipped' => [], 'warnings' => [], 'issues' => []];
         $rows = $this->read($file, $summary);
         $process = function () use ($actor, $rows, $summary, $confirmedPlan): array {
-            [$result, $plan] = $this->plan($actor, $rows, $summary, $confirmedPlan !== null);
-            $fingerprint = hash('sha256', serialize($plan));
+            [$result, $plan, $fingerprint] = $this->plan($actor, $rows, $summary, $confirmedPlan !== null);
             if ($confirmedPlan !== null) {
                 if (! hash_equals($confirmedPlan, $fingerprint)) {
                     throw ValidationException::withMessages(['file' => 'Data SEMAR berubah setelah pengecekan. Buat pratinjau baru.']);
@@ -88,13 +89,13 @@ class AttendanceRequestImport
             $start = $this->date($startValue);
             $end = $this->date($cells['tanggal selesai'] ?: $startValue);
             if (! $start || ! $end || $end->lt($start) || $end->gt($start->addDays(365))
-                || (in_array($type, ['cuti', 'koreksi'], true) && $start->year !== $end->year)
                 || ($type === 'koreksi' && ! $start->eq($end))) {
                 $this->skip($summary, $number, 'Tanggal atau periode pengajuan tidak valid.');
 
                 continue;
             }
             $entry = $exit = null;
+            $clockIssue = null;
             if ($type === 'koreksi') {
                 $part = strtoupper(str_replace([' ', '-'], '_', trim((string) $cells['bagian koreksi'])));
                 $allowEntry = in_array($part, ['', 'BOTH', 'CHECK_IN', 'CLOCK_IN'], true);
@@ -104,19 +105,11 @@ class AttendanceRequestImport
                 if ((! $allowEntry && ! $allowExit)
                     || ($allowEntry && $cells['jam clock in'] !== null && trim((string) $cells['jam clock in']) !== '' && ! $entry)
                     || ($allowExit && $cells['jam clock out'] !== null && trim((string) $cells['jam clock out']) !== '' && ! $exit)) {
-                    $this->skip($summary, $number, 'Bagian koreksi atau format jam tidak valid.');
-
-                    continue;
-                }
-                if ($status !== 'rejected' && ! $entry && ! $exit) {
-                    $this->skip($summary, $number, 'Jam untuk bagian koreksi yang dipilih kosong.');
-
-                    continue;
-                }
-                if ($entry && $exit && $exit->lte($entry)) {
-                    $this->skip($summary, $number, 'Clock Out di Excel tidak setelah Clock In.');
-
-                    continue;
+                    $clockIssue = 'Bagian koreksi atau format jam tidak valid.';
+                } elseif ($status !== 'rejected' && ! $entry && ! $exit) {
+                    $clockIssue = 'Jam untuk bagian koreksi yang dipilih kosong.';
+                } elseif ($entry && $exit && $exit->lte($entry)) {
+                    $clockIssue = 'Clock Out di Excel tidak setelah Clock In.';
                 }
             }
             $sourceId = trim((string) $cells['id pengajuan']);
@@ -128,15 +121,25 @@ class AttendanceRequestImport
             if ($sourceId !== '') {
                 $seen[$sourceId] = true;
             }
-            $rows[] = [
+            $row = [
                 'row' => $number, 'identifier' => $id, 'source_id' => $sourceId, 'source_type' => $typeCode,
                 'type' => $type, 'status' => $status, 'start' => $start->toDateString(), 'end' => $end->toDateString(),
                 'entry' => $entry?->toIso8601String(), 'exit' => $exit?->toIso8601String(),
+                'clock_issue' => $clockIssue,
                 'reason' => trim((string) $cells['alasan']) ?: 'Impor pengajuan '.$typeCode,
                 'note' => trim((string) $cells['catatan admin']),
                 'submitted_at' => $this->historyTime($cells['diajukan pada']),
                 'reviewed_at' => $this->historyTime($cells['ditinjau pada']),
             ];
+            if ($type === 'cuti' && $start->year < $end->year) {
+                $this->warn($summary, $number, 'Cuti lintas tahun dibagi menurut tahun saldo cuti.');
+                $rows[] = [...$row, 'end' => $start->endOfYear()->toDateString()];
+                $row['start'] = $end->startOfYear()->toDateString();
+                if ($sourceId !== '') {
+                    $row['source_id'] = $sourceId.':'.$end->year;
+                }
+            }
+            $rows[] = $row;
         }
 
         usort($rows, fn (array $left, array $right): int => [
@@ -151,7 +154,7 @@ class AttendanceRequestImport
     private function plan(User $actor, array $rows, array $result, bool $lock): array
     {
         if ($rows === []) {
-            return [$result, []];
+            return [$result, [], hash('sha256', '')];
         }
         $employeeIndex = [];
         foreach (Employee::query()->select('id', 'nip', 'simpeg_id')->cursor() as $employee) {
@@ -176,14 +179,18 @@ class AttendanceRequestImport
         $offices = DB::table('offices')->when(! Access::global($actor), fn ($query) => $query->whereIntegerInRaw('id', Access::officeIds($actor)))->pluck('name', 'id');
         $annualType = DB::table('leave_types')->find(AnnualLeaveService::ANNUAL_TYPE_ID);
         $plan = [];
+        $hash = hash_init('sha256');
         foreach (array_chunk($byEmployee, self::EMPLOYEE_BATCH_SIZE, preserve_keys: true) as $batch) {
             foreach ($this->planBatch($actor, $batch, $offices, $annualType, $result, $lock) as $item) {
-                $plan[] = $item;
+                hash_update($hash, serialize($item));
+                if ($lock) {
+                    $plan[] = $item;
+                }
             }
         }
         usort($result['issues'], fn (array $left, array $right): int => $left['row'] <=> $right['row']);
 
-        return [$result, $plan];
+        return [$result, $plan, hash_final($hash)];
     }
 
     /** @param array<int, list<array>> $byEmployee */
@@ -244,8 +251,9 @@ class AttendanceRequestImport
 
                     continue;
                 }
-                if ($existing->contains(fn (EmployeeRequest $request) => $this->duplicates($request, $row))) {
-                    $this->skip($result, $row['row'], 'Pengajuan sudah tercatat atau bertumpang tindih dengan pengajuan aktif.');
+                $identity = hash('sha256', serialize(array_diff_key($row, ['row' => true])));
+                if ($existing->contains(fn (EmployeeRequest $request) => $this->duplicates($request, $row, $identity))) {
+                    $this->skip($result, $row['row'], 'Pengajuan yang sama sudah tercatat.');
 
                     continue;
                 }
@@ -255,19 +263,23 @@ class AttendanceRequestImport
                     continue;
                 }
                 $days = $schedules[$employeeId] ?? [];
-                $attendance = $this->attendancePlan($row, $employee, $offices, $placements[$employeeId] ?? collect(), $sessionsByDay[$employeeId] ?? [], $days);
-                if (is_string($attendance)) {
-                    $this->skip($result, $row['row'], $attendance);
+                $attendance = $row['clock_issue'] ?? $this->attendancePlan($row, $employee, $offices, $placements[$employeeId] ?? collect(), $sessionsByDay[$employeeId] ?? [], $days);
+                if ($attendance === self::OUTSIDE_OFFICE) {
+                    $this->skip($result, $row['row'], self::OUTSIDE_OFFICE);
 
                     continue;
                 }
+                $attendanceIssue = null;
+                if (is_string($attendance)) {
+                    $attendanceIssue = $attendance;
+                    $this->warn($result, $row['row'], $attendanceIssue);
+                    $attendance = [];
+                }
                 $duration = $row['type'] === 'cuti'
-                    ? count(array_filter(array_keys($days), fn (string $date) => $date >= $row['start'] && $date <= $row['end']))
+                    ? $this->leaveDuration($row, $days, $existing)
                     : (int) CarbonImmutable::parse($row['start'])->diffInDays(CarbonImmutable::parse($row['end'])) + 1;
                 if ($duration === 0) {
-                    $this->skip($result, $row['row'], 'Jadwal hari kerja untuk menghitung durasi cuti tidak tersedia.');
-
-                    continue;
+                    $this->warn($result, $row['row'], 'Cuti tercatat tanpa tambahan potongan saldo karena jadwal kosong atau hari kerjanya sudah tercakup.');
                 }
                 $attributes = [
                     'employee_id' => $employeeId, 'office_id' => $officeId, 'approver_id' => $actor->id, 'type' => $row['type'],
@@ -276,6 +288,8 @@ class AttendanceRequestImport
                     ...($row['submitted_at'] ? ['created_at' => $row['submitted_at']] : []),
                     'details' => [
                         'import_source' => 'ruang_hadir', 'ruang_hadir_id' => $row['source_id'], 'ruang_hadir_type' => $row['source_type'],
+                        'import_fingerprint' => $identity,
+                        ...($attendanceIssue !== null ? ['import_attendance_issue' => $attendanceIssue] : []),
                         ...($row['type'] === 'cuti' ? ['leave_type_id' => $annualType->id, 'leave_type_name' => $annualType->name] : []),
                         ...($row['type'] === 'koreksi' ? ['proposed_check_in' => $row['entry'], 'proposed_check_out' => $row['exit']] : []),
                     ],
@@ -300,23 +314,22 @@ class AttendanceRequestImport
         return (int) ($placements->first(fn (object $placement) => $placement->valid_from <= $date && ($placement->valid_until === null || $placement->valid_until >= $date))?->office_id ?? $employee->office_id);
     }
 
-    private function duplicates(EmployeeRequest $request, array $row): bool
+    private function duplicates(EmployeeRequest $request, array $row, string $identity): bool
     {
-        if ($row['source_id'] !== '' && ($request->details['ruang_hadir_id'] ?? null) === $row['source_id']) {
-            return true;
-        }
-        if ($row['type'] === 'koreksi') {
-            return $request->type === 'koreksi' && $request->start_date === $row['start'] && $request->status === $row['status']
-                && ($row['status'] === 'submitted' || (
-                    ($request->details['proposed_check_in'] ?? null) === $row['entry']
-                    && ($request->details['proposed_check_out'] ?? null) === $row['exit']
-                ));
+        if ($row['source_id'] !== '') {
+            return (string) ($request->details['ruang_hadir_id'] ?? '') === $row['source_id'];
         }
 
-        return $request->type !== 'koreksi' && in_array($request->type, ['cuti', 'sakit', 'izin'], true)
-            && (($request->type === $row['type'] && $request->status === $row['status'] && $request->start_date === $row['start'] && $request->end_date === $row['end'])
-                || (in_array($request->status, ['approved', 'submitted'], true) && in_array($row['status'], ['approved', 'submitted'], true)
-                    && $request->start_date <= $row['end'] && $request->end_date >= $row['start']));
+        return ($request->details['import_fingerprint'] ?? null) === $identity;
+    }
+
+    private function leaveDuration(array $row, array $days, Collection $existing): int
+    {
+        $approved = $existing->filter(fn (EmployeeRequest $request): bool => $request->type === 'cuti' && $request->status === 'approved'
+            && (int) ($request->details['leave_type_id'] ?? AnnualLeaveService::ANNUAL_TYPE_ID) === AnnualLeaveService::ANNUAL_TYPE_ID);
+
+        return count(array_filter(array_keys($days), fn (string $date): bool => $date >= $row['start'] && $date <= $row['end']
+            && ! $approved->contains(fn (EmployeeRequest $request): bool => $request->start_date <= $date && $request->end_date >= $date)));
     }
 
     private function attendancePlan(array $row, Employee $employee, Collection $offices, Collection $placements, array $sessions, array $schedules): array|string
@@ -332,7 +345,7 @@ class AttendanceRequestImport
             $schedule = $session?->schedule_snapshot ?: (isset($schedules[$date]) ? $this->calendar->snapshot($schedules[$date]) : ['work_date' => $date]);
             $dayOffice = (int) ($session?->employee_snapshot['office_id'] ?? $this->officeOn($employee, $placements, $date));
             if (! $offices->has($dayOffice)) {
-                return 'Ada tanggal dengan penempatan di luar cakupan akses.';
+                return self::OUTSIDE_OFFICE;
             }
             if ($row['type'] === 'koreksi') {
                 $entry = $row['entry'] ? CarbonImmutable::parse($row['entry']) : $session?->check_in_at;
@@ -376,7 +389,7 @@ class AttendanceRequestImport
     {
         foreach ($plan as $item) {
             $data = $item['request'];
-            $balance = $data['type'] === 'cuti' && $data['status'] === 'approved'
+            $balance = $data['type'] === 'cuti' && $data['status'] === 'approved' && $data['duration'] > 0
                 ? $this->leave->lockedBalance($data['employee_id'], (int) substr($data['start_date'], 0, 4))
                 : null;
             $request = EmployeeRequest::create($data);
@@ -393,7 +406,7 @@ class AttendanceRequestImport
             }
         }
         if ($plan !== []) {
-            Access::audit($actor, 'request.import', 'employee_requests', array_intersect_key($summary, array_flip(['total', 'ready', 'attendance_changed', 'attendance_overwritten', 'by_type', 'by_status', 'skipped'])));
+            Access::audit($actor, 'request.import', 'employee_requests', array_intersect_key($summary, array_flip(['total', 'ready', 'attendance_changed', 'attendance_overwritten', 'by_type', 'by_status', 'skipped', 'warnings'])));
         }
     }
 
@@ -441,7 +454,15 @@ class AttendanceRequestImport
     {
         $result['skipped'][$message] = ($result['skipped'][$message] ?? 0) + 1;
         if (count($result['issues']) < 50) {
-            $result['issues'][] = ['row' => $row, 'message' => $message];
+            $result['issues'][] = ['row' => $row, 'message' => $message, 'skipped' => true];
+        }
+    }
+
+    private function warn(array &$result, int $row, string $message): void
+    {
+        $result['warnings'][$message] = ($result['warnings'][$message] ?? 0) + 1;
+        if (count($result['issues']) < 50) {
+            $result['issues'][] = ['row' => $row, 'message' => $message, 'skipped' => false];
         }
     }
 }

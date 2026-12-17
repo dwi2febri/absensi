@@ -39,19 +39,24 @@ class AttendanceRequestImportTest extends TestCase
         $upload = $this->workbook($rows);
 
         $preview = $this->actingAs($admin)->postJson(route('attendance.requests-import.store'), ['file' => $upload()])
-            ->assertOk()->assertJsonPath('total', 6)->assertJsonPath('ready', 4)
+            ->assertOk()->assertJsonPath('total', 6)->assertJsonPath('ready', 5)
             ->assertJsonPath('attendance_changed', 2)->assertJsonPath('applied', false)
-            ->assertJsonPath('issues.0.row', 6)->assertJsonPath('issues.1.row', 7);
+            ->assertJsonPath('issues.0.row', 6)->assertJsonPath('issues.0.skipped', false)
+            ->assertJsonPath('issues.1.row', 7)->assertJsonPath('issues.1.skipped', true);
         $this->assertDatabaseCount('employee_requests', 0);
         $this->assertSame('hadir', $leaveDay->fresh()->status);
 
         $this->postJson(route('attendance.requests-import.store'), ['file' => $upload(), 'preview_token' => $preview->json('preview_token')])
-            ->assertOk()->assertJsonPath('applied', true)->assertJsonPath('ready', 4);
+            ->assertOk()->assertJsonPath('applied', true)->assertJsonPath('ready', 5);
         $this->assertDatabaseHas('attendance_sessions', ['id' => $session->id, 'check_in_at' => '2026-12-15 00:45:00', 'check_out_at' => '2026-12-15 10:00:00']);
         $this->assertDatabaseHas('attendance_sessions', ['id' => $leaveDay->id, 'status' => 'sakit', 'check_in_at' => '2026-12-14 00:45:00']);
         $this->assertSame('hadir', $rejectedDay->fresh()->status);
         $this->assertDatabaseHas('employee_requests', ['employee_id' => $employee->id, 'type' => 'izin', 'status' => 'submitted']);
-        $this->assertDatabaseCount('approval_actions', 3);
+        $this->assertDatabaseHas('employee_requests', [
+            'employee_id' => $employee->id, 'status' => 'approved', 'details->ruang_hadir_id' => 'RH-5',
+            'details->import_attendance_issue' => 'Jam koreksi bentrok dengan catatan SEMAR atau belum terjadi.',
+        ]);
+        $this->assertDatabaseCount('approval_actions', 4);
         $this->assertDatabaseCount('notifications', 0);
 
         $recap = app(ReportService::class)->attendanceRecap($admin, ['from' => '2026-12-14', 'to' => '2026-12-15', 'employee_id' => $employee->id])->first();
@@ -59,7 +64,7 @@ class AttendanceRequestImportTest extends TestCase
 
         $this->postJson(route('attendance.requests-import.store'), ['file' => $upload()])
             ->assertOk()->assertJsonPath('ready', 0)->assertJsonPath('preview_token', null);
-        $this->assertDatabaseCount('employee_requests', 4);
+        $this->assertDatabaseCount('employee_requests', 5);
     }
 
     public function test_confirmation_rejects_stale_attendance_and_preview_respects_office_scope(): void
@@ -108,6 +113,31 @@ class AttendanceRequestImportTest extends TestCase
         $recap = app(ReportService::class)->attendanceRecap($admin, ['from' => '2026-12-14', 'to' => '2026-12-14', 'employee_id' => $employee->id])->first();
         $this->assertSame(1, $recap['cuti']);
         $this->assertSame(0, $recap['attendance_days']);
+    }
+
+    public function test_distinct_overlapping_requests_and_cross_year_leave_are_imported_without_double_charging(): void
+    {
+        $this->travelTo(now()->setDate(2026, 12, 17));
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $employee = Employee::factory()->create(['nip' => 'EMP-001']);
+        $shift = Shift::create(['name' => 'Pagi', 'start_time' => '07:45', 'end_time' => '16:00', 'grace_minutes' => 0, 'weekdays' => [1, 2, 3, 4, 5]]);
+        app(WorkCalendarService::class)->activate($admin, $shift);
+        $upload = $this->workbook([
+            ['RH-1', 'EMP-001', 'CUTI', 'APPROVED', null, '2026-12-14', '2026-12-14'],
+            ['RH-2', 'EMP-001', 'CUTI', 'APPROVED', null, '2026-12-14', '2026-12-14'],
+            ['RH-3', 'EMP-001', 'CUTI', 'PENDING', null, '2026-12-31', '2027-01-05'],
+        ]);
+        $url = route('attendance.requests-import.store');
+        $preview = $this->actingAs($admin)->postJson($url, ['file' => $upload()])
+            ->assertOk()->assertJsonPath('total', 3)->assertJsonPath('ready', 4);
+        $this->postJson($url, ['file' => $upload(), 'preview_token' => $preview->json('preview_token')])
+            ->assertOk()->assertJsonPath('ready', 4);
+
+        $this->assertDatabaseCount('leave_ledger', 1);
+        $this->assertDatabaseHas('employee_requests', ['details->ruang_hadir_id' => 'RH-2', 'duration' => 0]);
+        $this->assertDatabaseHas('employee_requests', ['details->ruang_hadir_id' => 'RH-3', 'start_date' => '2026-12-31', 'end_date' => '2026-12-31']);
+        $this->assertDatabaseHas('employee_requests', ['details->ruang_hadir_id' => 'RH-3:2027', 'start_date' => '2027-01-01', 'end_date' => '2027-01-05']);
+        $this->postJson($url, ['file' => $upload()])->assertOk()->assertJsonPath('ready', 0);
     }
 
     private function attendanceSession(Employee $employee, string $date): AttendanceSession
