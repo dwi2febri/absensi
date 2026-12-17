@@ -259,7 +259,12 @@ class StorageManager
     {
         $legacy = $request->fileForDownload(null);
 
-        return ($legacy ? ['legacy' => [...$legacy, 'size' => $request->attachment_size, 'mime' => $request->attachment_mime]] : []) + ($request->attachments ?? []);
+        $files = $legacy ? ['legacy' => [...$legacy, 'size' => $request->attachment_size, 'mime' => $request->attachment_mime]] : [];
+        foreach (array_keys($request->attachments ?? []) as $index) {
+            $files[$index] = $request->fileForDownload($index);
+        }
+
+        return $files;
     }
 
     public function findRequestFile(EmployeeRequest $request, string $fingerprint): ?array

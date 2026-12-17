@@ -27,7 +27,7 @@ class RequestAttachmentPreviewTest extends TestCase
             'employee_id' => $employee->id, 'office_id' => $employee->office_id,
             'approver_id' => $admin->id, 'type' => 'sakit', 'status' => 'submitted',
             'start_date' => '2026-12-01', 'end_date' => '2026-12-01', 'duration' => 1, 'reason' => 'Istirahat',
-            'attachment_path' => 'requests/surat.pdf', 'attachment_name' => 'surat.pdf',
+            'attachment_path' => 'requests/surat.pdf', 'attachment_name' => 'ruang-hadir-upload-d9810ab411f4206f64b3d8fe3786169e.tmp',
             'attachments' => [['path' => 'requests/bukti.jpg', 'name' => 'bukti.jpg', 'size' => strlen($image)]],
         ]);
         $url = '/admin/requests/'.$request->id.'/attachment';
@@ -39,7 +39,10 @@ class RequestAttachmentPreviewTest extends TestCase
             $this->assertStringContainsString('private', $response->headers->get('Cache-Control'));
             $this->assertStringContainsString('no-store', $response->headers->get('Cache-Control'));
         }
-        $this->get($url)->assertDownload('surat.pdf');
+        $name = 'semar-upload-d9810ab411f4206f64b3d8fe3786169e.pdf';
+        $this->withoutVite()->get('/admin/requests?selected_request='.$request->id)
+            ->assertOk()->assertInertia(fn ($page) => $page->where('data.rows.data.0.attachment_name', $name));
+        $this->get($url)->assertDownload($name);
         $this->get($url.'/0')->assertDownload('bukti.jpg');
         $this->get($url.'/9?preview=1')->assertNotFound();
         $thumbnailUrl = $url.'/0?thumbnail=1';
