@@ -164,10 +164,10 @@ class ReportService
                     ->orWhereIn('id', (clone $sessions)->select('employee_id'))
                     ->orWhereIn('id', (clone $approved)->select('employee_id'));
             });
-        $today = today('Asia/Jakarta')->toDateString();
-        $overnightCutoff = now()->subHours(24);
+        $now = CarbonImmutable::now('Asia/Jakarta');
+        $today = $now->toDateString();
         $rows = collect();
-        $staff->chunkById(150, function (Collection $employees) use ($rows, $offices, $placements, $sessions, $approved, $leaveTypes, $today, $overnightCutoff, $from, $to): void {
+        $staff->chunkById(150, function (Collection $employees) use ($rows, $offices, $placements, $sessions, $approved, $today, $now, $from, $to): void {
             $employees = $employees->keyBy('id');
             $ids = $employees->keys()->all();
             $history = (clone $placements)->whereIntegerInRaw('employee_id', $ids)
@@ -183,7 +183,6 @@ class ReportService
                 $employeeHistory = $history[$id] ?? collect();
                 $employeeSessions = $dailySessions[$id] ?? collect();
                 $employeeLeave = $leaveByEmployee[$id] ?? collect();
-                $registered = $employee->created_at?->setTimezone('Asia/Jakarta')->toDateString();
                 $counts = array_fill_keys(['work_days', 'attendance_days', 'absent', 'sakit', 'cuti', 'izin', 'unrecorded', 'late_clock_in', 'early_clock_out', 'no_clock_in', 'no_clock_out'], 0);
                 foreach ($schedule as $day) {
                     $date = $day['work_date'];
@@ -196,24 +195,8 @@ class ReportService
                     $officeName = $offices[$officeId];
                     $counts['work_days']++;
                     $leave = $date <= $today ? $employeeLeave->first(fn (EmployeeRequest $item): bool => $item->start_date <= $date && $item->end_date >= $date) : null;
-                    if ($date <= $today && in_array($session?->status, $leaveTypes, true)) {
-                        $counts[$session->status]++;
-                    } elseif ($leave) {
-                        $counts[$leave->type]++;
-                    } elseif ($date <= $today && $session && $session->status !== 'alpha' && ($session->check_in_at || $session->check_out_at
-                        || ($session->schedule_snapshot['source'] ?? null) === 'import_presence')) {
-                        $counts['attendance_days']++;
-                        $counts['late_clock_in'] += (int) ($session->late_minutes > 0);
-                        $counts['early_clock_out'] += (int) ($session->early_minutes > 0);
-                        $counts['no_clock_in'] += (int) ($session->check_in_at === null && $session->check_out_at !== null);
-                        $overnight = $session->schedule_snapshot['overnight_checkout'] ?? $day['overnight_checkout'] ?? false;
-                        $counts['no_clock_out'] += (int) ($session->check_in_at && $session->check_out_at === null
-                            && (! $overnight || $session->check_in_at->lt($overnightCutoff)));
-                    } elseif ($date < $today && ($session?->status === 'alpha' || ($employee->active && ($registered === null || $registered <= $date) && empty($day['flexible'])))) {
-                        $counts['absent']++;
-                        $counts['no_clock_in']++;
-                    } else {
-                        $counts['unrecorded']++;
+                    foreach (AttendanceService::workdayMetrics($employee, $day, $session, $leave?->type, $now) as $metric) {
+                        $counts[$metric]++;
                     }
                 }
                 if ($officeName === null && $employeeSessions->isEmpty() && $employeeLeave->isEmpty()) {

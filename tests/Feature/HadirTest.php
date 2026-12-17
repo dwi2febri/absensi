@@ -116,16 +116,19 @@ class HadirTest extends TestCase
         [$employee, , $approver, $token] = $this->staff();
         $shift = Shift::sole();
         $this->travelTo(CarbonImmutable::parse('2026-11-30 12:00:00', 'Asia/Jakarta'));
-        foreach (['24', '25', '27'] as $day) {
+        $employee->update(['created_at' => '2026-11-01 00:00:00']);
+        foreach (['24', '25', '26', '27'] as $day) {
             WorkSchedule::create(['employee_id' => $employee->id, 'shift_id' => $shift->id, 'work_date' => '2026-11-'.$day]);
         }
         EmployeeRequest::create(['employee_id' => $employee->id, 'office_id' => $employee->office_id, 'approver_id' => $approver->id, 'type' => 'izin', 'status' => 'approved',
             'start_date' => '2026-11-25', 'end_date' => '2026-11-25', 'duration' => 1, 'reason' => 'Izin disetujui']);
         foreach ([
+            ['work_date' => '2026-11-25', 'check_in_at' => '2026-11-25 01:00:00'],
+            ['work_date' => '2026-11-26', 'check_in_at' => '2026-11-26 01:01:00', 'check_out_at' => '2026-11-26 09:00:00', 'late_minutes' => 1, 'early_minutes' => 60],
             ['work_date' => '2026-11-27', 'check_in_at' => '2026-11-27 01:00:00'],
             ['work_date' => '2026-11-28', 'check_in_at' => '2026-11-28 01:01:00', 'check_out_at' => '2026-11-28 09:00:00', 'late_minutes' => 1, 'early_minutes' => 60],
         ] as $record) {
-            AttendanceSession::create(['employee_id' => $employee->id, 'status' => 'hadir', 'employee_snapshot' => [], 'schedule_snapshot' => [], ...$record]);
+            AttendanceSession::create(['employee_id' => $employee->id, 'status' => 'hadir', 'employee_snapshot' => ['office_id' => $employee->office_id], 'schedule_snapshot' => [], ...$record]);
         }
 
         $this->withToken($token)->getJson('/api/v1/attendance/summary?from=2026-11-01&to=2026-11-30')->assertOk()->assertExactJson([
@@ -133,10 +136,15 @@ class HadirTest extends TestCase
         ]);
         $this->getJson('/api/v1/attendance/summary?from=2026-11-01&to=2026-11-30&include_dates=1')->assertOk()
             ->assertJsonPath('dates.absent', ['2026-11-24'])
-            ->assertJsonPath('dates.late_clock_in', ['2026-11-28'])
-            ->assertJsonPath('dates.early_clock_out', ['2026-11-28'])
-            ->assertJsonPath('dates.no_clock_in', ['2026-11-30'])
+            ->assertJsonPath('dates.late_clock_in', ['2026-11-26'])
+            ->assertJsonPath('dates.early_clock_out', ['2026-11-26'])
+            ->assertJsonPath('dates.no_clock_in', ['2026-11-24'])
             ->assertJsonPath('dates.no_clock_out', ['2026-11-27']);
+        $recap = app(ReportService::class)->attendanceRecap($approver, ['from' => '2026-11-01', 'to' => '2026-11-30', 'employee_id' => $employee->id])->sole();
+        $this->assertSame(
+            ['absent' => 1, 'late_clock_in' => 1, 'early_clock_out' => 1, 'no_clock_in' => 1, 'no_clock_out' => 1],
+            array_intersect_key($recap, array_flip(['absent', 'late_clock_in', 'early_clock_out', 'no_clock_in', 'no_clock_out'])),
+        );
         $this->getJson('/api/v1/attendance/summary?from=2026-12-01&to=2026-12-31')->assertOk()->assertJsonPath('data.absent', 0);
     }
 

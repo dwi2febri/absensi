@@ -161,47 +161,78 @@ class AttendanceService
 
         $to = min($to, $today);
         $calendar = app(WorkCalendarService::class);
-        $schedules = collect($calendar->range($employee, $from, $to))->keyBy('work_date');
+        $schedules = $calendar->ranges(collect([$employee]), $from, $to, useCurrentWeeklyFallback: true)->current();
         $sessions = AttendanceSession::where('employee_id', $employee->id)->whereBetween('work_date', [$from, $to])->get()->keyBy('work_date');
         $excused = EmployeeRequest::where('employee_id', $employee->id)->where('status', 'approved')
             ->whereIn('type', ['cuti', 'sakit', 'izin'])->where('start_date', '<=', $to)->where('end_date', '>=', $from)
-            ->get(['start_date', 'end_date']);
-
-        foreach ($sessions as $date => $session) {
-            if ($session->status === 'terlambat' || $session->late_minutes > 0) {
-                $dates['late_clock_in'][] = $date;
+            ->orderByDesc('id')->get(['type', 'start_date', 'end_date']);
+        foreach ($schedules as $schedule) {
+            $date = $schedule['work_date'];
+            $leave = $excused->first(fn (EmployeeRequest $request): bool => $request->start_date <= $date && $request->end_date >= $date);
+            foreach (self::workdayMetrics($employee, $schedule, $sessions->get($date), $leave?->type, $now) as $metric) {
+                if (isset($dates[$metric])) {
+                    $dates[$metric][] = $date;
+                }
             }
-            if ($session->check_out_at !== null && $session->early_minutes > 0) {
-                $dates['early_clock_out'][] = $date;
-            }
-            $end = $session->schedule_snapshot['end'] ?? ($schedules->has($date) ? $calendar->snapshot($schedules[$date])['end'] : null);
-            if (($session->schedule_snapshot['overnight_checkout'] ?? ! empty($session->schedule_snapshot['flexible'])) && $session->check_in_at) {
-                $end = Carbon::instance($session->check_in_at)->addHours(24);
-            }
-            $finished = $end === null ? $date < $today : $now->gte(Carbon::parse($end));
-            if ($finished && $session->check_in_at !== null && $session->check_out_at === null) {
-                $dates['no_clock_out'][] = $date;
-            }
-        }
-
-        foreach ($schedules as $date => $schedule) {
-            $session = $sessions->get($date);
-            if (! empty($schedule['flexible']) || $session?->check_in_at !== null || $excused->contains(fn (EmployeeRequest $request) => $request->getRawOriginal('start_date') <= $date && $request->getRawOriginal('end_date') >= $date)) {
-                continue;
-            }
-            $snapshot = $calendar->snapshot($schedule);
-            if ($date < $today && $now->gte(Carbon::parse($snapshot['end']))) {
-                $dates['absent'][] = $date;
-            } elseif ($now->gte(Carbon::parse($snapshot['start']))) {
-                $dates['no_clock_in'][] = $date;
-            }
-        }
-
-        foreach ($dates as &$metricDates) {
-            sort($metricDates);
         }
 
         return ['data' => array_map('count', $dates), 'dates' => $dates];
+    }
+
+    /** @param array{work_date: string, end_time: string, start_time: string, flexible?: bool, overnight_checkout?: bool} $schedule
+     * @return list<string>
+     */
+    public static function workdayMetrics(Employee $employee, array $schedule, ?AttendanceSession $session, ?string $approvedLeave, Carbon $now): array
+    {
+        $date = $schedule['work_date'];
+        $today = $now->toDateString();
+        if ($date > $today) {
+            return ['unrecorded'];
+        }
+
+        if (in_array($session?->status, ['cuti', 'sakit', 'izin'], true)) {
+            return [$session->status];
+        }
+        if ($approvedLeave !== null) {
+            return [$approvedLeave];
+        }
+        if ($session && $session->status !== 'alpha' && ($session->check_in_at || $session->check_out_at
+            || ($session->schedule_snapshot['source'] ?? null) === 'import_presence')) {
+            $metrics = ['attendance_days'];
+            if ($session->late_minutes > 0) {
+                $metrics[] = 'late_clock_in';
+            }
+            if ($session->check_out_at !== null && $session->early_minutes > 0) {
+                $metrics[] = 'early_clock_out';
+            }
+            if ($session->check_in_at === null && $session->check_out_at !== null) {
+                $metrics[] = 'no_clock_in';
+            }
+            if ($session->check_in_at !== null && $session->check_out_at === null) {
+                $overnight = $session->schedule_snapshot['overnight_checkout'] ?? $schedule['overnight_checkout'] ?? false;
+                if ($overnight) {
+                    $deadline = Carbon::instance($session->check_in_at)->addHours(24);
+                } else {
+                    $deadline = Carbon::parse($session->schedule_snapshot['end'] ?? $date.' '.$schedule['end_time'], 'Asia/Jakarta');
+                    if (! isset($session->schedule_snapshot['end']) && $schedule['end_time'] <= $schedule['start_time']) {
+                        $deadline = $deadline->addDay();
+                    }
+                }
+                if ($now->gte($deadline)) {
+                    $metrics[] = 'no_clock_out';
+                }
+            }
+
+            return $metrics;
+        }
+
+        $registered = $employee->created_at?->setTimezone('Asia/Jakarta')->toDateString();
+        if ($date < $today && ($session?->status === 'alpha'
+            || ($employee->active && ($registered === null || $registered <= $date) && empty($schedule['flexible'])))) {
+            return ['absent', 'no_clock_in'];
+        }
+
+        return ['unrecorded'];
     }
 
     public function matchLocation(Employee $employee, array $data, string $action): array
