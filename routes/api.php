@@ -51,6 +51,7 @@ Route::prefix('v1')->group(function () {
         Route::match(['get', 'post'], 'reimbursements', [MobileController::class, 'requests']);
         Route::post('requests/{request}/cancel', [MobileController::class, 'cancel']);
         Route::get('calendar', [MobileController::class, 'calendar']);
+        Route::get('calendar/people', [MobileController::class, 'calendarPeople']);
         Route::get('calendar/agenda', [EmployeeAgendaController::class, 'index']);
         Route::post('calendar/agenda', [EmployeeAgendaController::class, 'store']);
         Route::put('calendar/agenda/{entry}', [EmployeeAgendaController::class, 'update'])->whereNumber('entry');

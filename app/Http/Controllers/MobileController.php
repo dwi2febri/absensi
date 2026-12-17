@@ -426,6 +426,37 @@ class MobileController extends Controller
         return ['data' => DB::table('holidays')->orderBy('date')->get()];
     }
 
+    public function calendarPeople(Request $r): array
+    {
+        $this->employee($r);
+        $data = $r->validate(['month' => ['required', 'date_format:Y-m']]);
+        $month = CarbonImmutable::createFromFormat('!Y-m', $data['month']);
+        $leaves = EmployeeRequest::query()
+            ->join('employees', 'employees.id', '=', 'employee_requests.employee_id')
+            ->where('employees.active', true)
+            ->where('employee_requests.type', 'cuti')
+            ->where('employee_requests.status', 'approved')
+            ->where('employee_requests.start_date', '<=', $month->endOfMonth()->toDateString())
+            ->where('employee_requests.end_date', '>=', $month->toDateString())
+            ->orderBy('employees.name')->orderBy('employee_requests.id')
+            ->toBase()->get(['employees.id', 'employees.name', 'employee_requests.start_date', 'employee_requests.end_date']);
+
+        $staff = Employee::query()->where('active', true);
+        $birthdays = (clone $staff)->whereBetween('birthday_month_day', [(int) $month->format('md'), (int) $month->endOfMonth()->format('md')])
+            ->orderBy('name')->get(['id', 'name', 'birthday_month_day'])
+            ->map(fn (Employee $employee): array => [
+                'id' => $employee->id,
+                'name' => $employee->name,
+                'date' => $month->setDay((int) $employee->birthday_month_day % 100)->toDateString(),
+            ]);
+
+        return ['data' => [
+            'leaves' => $leaves,
+            'birthdays' => $birthdays,
+            'birthdays_available' => $birthdays->isNotEmpty() || $staff->whereNotNull('birthday_month_day')->exists(),
+        ]];
+    }
+
     public function documents(Request $r): LengthAwarePaginator
     {
         $employee = $this->employee($r);

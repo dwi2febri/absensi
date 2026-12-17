@@ -125,6 +125,7 @@ class AutomaticSimpegSyncTest extends TestCase
             'employee_id' => $employee->nip, 'full_name' => 'Profil Terbaru', 'kode_kantor_detail' => '999999',
             'email' => ' user@example.test ', 'telp' => '+62 812-3456-7890',
             'job_position' => 'Analis', 'unit_kerja' => 'Operasional', 'level' => 'Staf', 'group_jabatan' => 'Layanan',
+            'tanggal_lahir' => '17/12/1989',
         ]]])]);
 
         $endpoint = route('settings.simpeg-source.update');
@@ -136,7 +137,7 @@ class AutomaticSimpegSyncTest extends TestCase
 
         Http::assertSent(fn ($request) => $request->url() === $url && $request->hasHeader('App', 'semar-test') && $request->hasHeader('X-App-Token', 'test-token'));
         $this->assertDatabaseHas('employees', ['id' => $employee->id, 'simpeg_id' => 'internal-001', 'user_id' => $employee->user_id, 'office_id' => $employee->office_id, 'name' => 'Profil Terbaru', 'position' => 'Analis']);
-        $this->assertDatabaseHas('employees', ['id' => $employee->id, 'email' => 'user@example.test', 'phone' => '+6281234567890']);
+        $this->assertDatabaseHas('employees', ['id' => $employee->id, 'email' => 'user@example.test', 'phone' => '+6281234567890', 'birthday_month_day' => 1217]);
         $this->assertDatabaseHas('employees', ['id' => $missing->id, 'active' => true]);
         $this->assertDatabaseCount('employees', 2);
         $this->assertDatabaseCount('employee_assignments', 0);

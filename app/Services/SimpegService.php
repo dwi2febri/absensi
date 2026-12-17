@@ -120,11 +120,27 @@ class SimpegService
         } else {
             throw new RuntimeException('Sumber SIMPEG tidak dikenal.');
         }
+        if (is_array($response['data'] ?? null)) {
+            $response['data'] = array_map(function (mixed $row): mixed {
+                if (! is_array($row)) {
+                    return $row;
+                }
+                foreach (['birth_date', 'date_of_birth', 'tanggal_lahir', 'tgl_lahir', 'tgl_lhr', 'dob'] as $key) {
+                    if (array_key_exists($key, $row)) {
+                        $row['birth_date'] = $row[$key];
+
+                        break;
+                    }
+                }
+
+                return $row;
+            }, $response['data']);
+        }
         $data = Validator::make($response ?? [], [
             'data' => 'required|array|min:1', 'data.*.id' => 'required|string|max:100|distinct', 'data.*.nip' => 'required|string|max:100|distinct',
             'data.*.nama' => 'required|string|max:255', 'data.*.email' => 'nullable|email|max:255', 'data.*.phone' => 'nullable|string|max:32', 'data.*.jabatan' => 'nullable|string|max:255',
             'data.*.kode_kantor_detail' => $driver === 'api' ? 'required|string' : 'required|string|exists:offices,code', 'data.*.aktif' => 'required|boolean',
-            'data.*.work_unit' => 'nullable|string|max:255', 'data.*.job_level' => 'nullable|string|max:255', 'data.*.job_group' => 'nullable|string|max:255',
+            'data.*.work_unit' => 'nullable|string|max:255', 'data.*.job_level' => 'nullable|string|max:255', 'data.*.job_group' => 'nullable|string|max:255', 'data.*.birth_date' => 'nullable',
         ])->validate()['data'];
 
         return DB::transaction(function () use ($data, $driver): int {
@@ -141,7 +157,11 @@ class SimpegService
                     throw ValidationException::withMessages(['data.'.$index.'.kode_kantor_detail' => 'Kode kantor belum terdaftar.']);
                 }
                 $employee ??= new Employee;
-                $employee->fill(['simpeg_id' => $driver === 'api' ? ($employee->simpeg_id ?? $row['id']) : $row['id'], 'nip' => $row['nip'], 'name' => $row['nama'], 'email' => $row['email'] ?? $employee->email, 'phone' => $row['phone'] ?? $employee->phone, 'position' => $row['jabatan'] ?? null, 'work_unit' => $row['work_unit'] ?? null, 'job_level' => $row['job_level'] ?? null, 'job_group' => $row['job_group'] ?? null, 'office_id' => $officeId, 'active' => $row['aktif'], 'synced_at' => now()])->save();
+                $employee->fill(['simpeg_id' => $driver === 'api' ? ($employee->simpeg_id ?? $row['id']) : $row['id'], 'nip' => $row['nip'], 'name' => $row['nama'], 'email' => $row['email'] ?? $employee->email, 'phone' => $row['phone'] ?? $employee->phone, 'position' => $row['jabatan'] ?? null, 'work_unit' => $row['work_unit'] ?? null, 'job_level' => $row['job_level'] ?? null, 'job_group' => $row['job_group'] ?? null, 'office_id' => $officeId, 'active' => $row['aktif'], 'synced_at' => now()]);
+                if (array_key_exists('birth_date', $row)) {
+                    $employee->birthday_month_day = $this->birthdayMonthDay($row['birth_date']);
+                }
+                $employee->save();
                 $employeeIds[] = $employee->id;
                 if ($oldOffice !== $officeId) {
                     DB::table('employee_assignments')->where('employee_id', $employee->id)->whereNull('valid_until')->update(['valid_until' => today('Asia/Jakarta')->toDateString(), 'updated_at' => now()]);
@@ -190,6 +210,8 @@ class SimpegService
             'data.*.unit_kerja' => 'nullable|string|max:255',
             'data.*.level' => 'nullable|string|max:255',
             'data.*.group_jabatan' => 'nullable|string|max:255',
+            'data.*.birth_date' => 'nullable', 'data.*.date_of_birth' => 'nullable', 'data.*.tanggal_lahir' => 'nullable',
+            'data.*.tgl_lahir' => 'nullable', 'data.*.tgl_lhr' => 'nullable', 'data.*.dob' => 'nullable',
         ])->validate()['data'];
 
         return array_map(fn (array $row) => [
@@ -198,7 +220,25 @@ class SimpegService
             'email' => $this->email($row['email'] ?? null), 'phone' => $this->phone($row['telp'] ?? null),
             'jabatan' => $row['job_position'] ?? null, 'work_unit' => $row['unit_kerja'] ?? null,
             'job_level' => $row['level'] ?? null, 'job_group' => $row['group_jabatan'] ?? null,
+            ...array_intersect_key($row, array_flip(['birth_date', 'date_of_birth', 'tanggal_lahir', 'tgl_lahir', 'tgl_lhr', 'dob'])),
         ], $data);
+    }
+
+    private function birthdayMonthDay(mixed $value): ?int
+    {
+        if (! is_string($value)) {
+            return null;
+        }
+        $value = trim($value);
+        if (preg_match('/^(\d{4})-(\d{2})-(\d{2})(?:$|[T ])/D', $value, $matches)) {
+            [, $year, $month, $day] = $matches;
+        } elseif (preg_match('/^(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})$/D', $value, $matches)) {
+            [, $day, $month, $year] = $matches;
+        } else {
+            return null;
+        }
+
+        return checkdate((int) $month, (int) $day, (int) $year) ? (int) $month * 100 + (int) $day : null;
     }
 
     private function email(mixed $value): ?string

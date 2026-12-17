@@ -6,6 +6,8 @@ class Employee extends Record
 {
     protected $table = 'employees';
 
+    protected $hidden = ['birthday_month_day'];
+
     public function ssoEmployeeId(): string
     {
         return str_starts_with($this->simpeg_id, 'api:') ? substr($this->simpeg_id, 4) : $this->simpeg_id;
