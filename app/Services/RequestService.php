@@ -155,6 +155,28 @@ class RequestService
         return $ids;
     }
 
+    public function changeLeaveType(User $actor, EmployeeRequest $request, int $leaveTypeId): void
+    {
+        DB::transaction(function () use ($actor, $request, $leaveTypeId): void {
+            $request = EmployeeRequest::lockForUpdate()->findOrFail($request->id);
+            Gate::forUser($actor)->authorize('changeLeaveType', $request);
+            if ($request->type !== 'cuti' || $request->status !== 'submitted') {
+                throw ValidationException::withMessages(['leave_type_id' => 'Jenis cuti hanya bisa diubah selama pengajuan cuti masih menunggu.']);
+            }
+            $leaveType = DB::table('leave_types')->where('id', $leaveTypeId)->where('active', true)->sharedLock()->first();
+            if ($leaveType === null) {
+                throw ValidationException::withMessages(['leave_type_id' => 'Pilih jenis cuti yang aktif.']);
+            }
+            $details = $request->details ?? [];
+            $before = (int) ($details['leave_type_id'] ?? AnnualLeaveService::ANNUAL_TYPE_ID);
+            if ($before === $leaveTypeId) {
+                return;
+            }
+            $request->update(['details' => [...$details, 'leave_type_id' => $leaveTypeId, 'leave_type_name' => $leaveType->name]]);
+            Access::audit($actor, 'request.leave_type_changed', (string) $request->id, ['from_leave_type_id' => $before, 'to_leave_type_id' => $leaveTypeId]);
+        }, 3);
+    }
+
     public function decide(User $actor, EmployeeRequest $request, string $decision, ?string $note): EmployeeRequest
     {
         return DB::transaction(function () use ($actor, $request, $decision, $note) {

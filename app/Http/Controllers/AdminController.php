@@ -284,6 +284,7 @@ class AdminController extends Controller
             ->orderByDesc('id')->paginate(15)->withQueryString();
         $rows->getCollection()->each(function (EmployeeRequest $item) use ($actor): void {
             $item->setAttribute('can_decide', $item->status === 'submitted' && $actor->can('decide', $item));
+            $item->setAttribute('can_change_leave_type', $item->type === 'cuti' && $item->status === 'submitted' && $actor->can('changeLeaveType', $item));
         });
         $photos = app(EmployeePhotos::class);
         $employees = Employee::whereIn('office_id', $officeIds)->whereIn('id', $rows->getCollection()->pluck('employee_id'))->get(['id', 'name', 'nip']);
@@ -309,6 +310,9 @@ class AdminController extends Controller
             'actions' => DB::table('approval_actions')->whereIn('employee_request_id', EmployeeRequest::whereIn('office_id', $officeIds)->select('id'))->get(),
             'bulkApprovalIds' => $onlyBlocked ? [] : $bulkApprovalIds,
             'bulkApprovalBlockedCount' => count($blockedIds),
+            'editableLeaveTypes' => $page === 'requests' && Access::admin($actor)
+                ? DB::table('leave_types')->where('active', true)->orderBy('name')->get(['id', 'name', 'default_days'])
+                : [],
         ];
     }
 
@@ -693,6 +697,14 @@ class AdminController extends Controller
         Access::audit($r->user(), 'location.revoke', (string) $assignment->id);
 
         return back()->with('success', 'Akses lokasi dicabut.');
+    }
+
+    public function changeRequestLeaveType(Request $r, EmployeeRequest $request, RequestService $service): RedirectResponse
+    {
+        $data = $r->validate(['leave_type_id' => ['required', 'integer', 'min:1']]);
+        $service->changeLeaveType($r->user(), $request, (int) $data['leave_type_id']);
+
+        return back()->with('success', 'Jenis cuti pengajuan diperbarui.');
     }
 
     public function decide(Request $r, EmployeeRequest $request, RequestService $service): RedirectResponse

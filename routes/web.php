@@ -77,6 +77,7 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::delete('/admin/location-assignments/{assignment}', [AdminController::class, 'revokeAssignment']);
     Route::post('/admin/requests/approve-all', [AdminController::class, 'approveAllRequests'])->name('requests.approve-all');
     Route::post('/admin/requests/{request}/decision', [AdminController::class, 'decide']);
+    Route::patch('/admin/requests/{request}/leave-type', [AdminController::class, 'changeRequestLeaveType'])->name('requests.leave-type.update');
     Route::get('/admin/requests/{request}/attachment/{index?}', [AdminController::class, 'requestAttachment'])->whereNumber('index')->name('requests.attachment');
     Route::post('/admin/shifts', [AdminController::class, 'shift']);
     Route::put('/admin/shifts/{shift}', [AdminController::class, 'shift']);

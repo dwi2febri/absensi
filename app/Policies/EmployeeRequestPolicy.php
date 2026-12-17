@@ -8,6 +8,13 @@ use App\Services\Access;
 
 class EmployeeRequestPolicy
 {
+    public function changeLeaveType(User $user, EmployeeRequest $request): bool
+    {
+        return $user->active && Access::admin($user)
+            && (Access::global($user) || in_array($request->office_id, Access::officeIds($user), true))
+            && $request->employee !== null && $request->employee->user_id !== $user->id;
+    }
+
     public function decide(User $user, EmployeeRequest $request): bool
     {
         if (! $user->active || (! Access::global($user) && ! in_array($request->office_id, Access::officeIds($user), true))) {

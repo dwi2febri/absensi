@@ -25,6 +25,53 @@ class AdminRequestPagesTest extends TestCase
         ]);
     }
 
+    public function test_admin_can_move_pending_requests_to_maternity_leave_without_approving_them(): void
+    {
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $employee = Employee::factory()->create();
+        $leaveType = DB::table('leave_types')->insertGetId(['name' => 'Cuti Melahirkan', 'default_days' => 90, 'active' => true]);
+        $first = $this->requestFor($admin, $employee, 'cuti', '2026-12-07', '2026-12-31');
+        $second = $this->requestFor($admin, $employee, 'cuti', '2027-01-01', '2027-03-06');
+        $first->update(['duration' => 21, 'details' => ['leave_type_id' => 1, 'leave_type_name' => 'Cuti tahunan', 'ruang_hadir_id' => 'RH-1']]);
+        $second->update(['duration' => 53]);
+        $this->withoutVite()->actingAs($admin);
+
+        foreach ([$first, $second] as $item) {
+            $this->patch(route('requests.leave-type.update', $item), ['leave_type_id' => $leaveType])->assertRedirect();
+            $this->assertDatabaseHas('employee_requests', [
+                'id' => $item->id, 'status' => 'submitted', 'duration' => $item->duration,
+                'start_date' => $item->start_date, 'end_date' => $item->end_date,
+                'details->leave_type_id' => $leaveType, 'details->leave_type_name' => 'Cuti Melahirkan',
+            ]);
+        }
+
+        $this->assertSame('RH-1', $first->fresh()->details['ruang_hadir_id']);
+        $this->assertDatabaseCount('leave_ledger', 0);
+        $this->assertDatabaseCount('approval_actions', 0);
+        $this->get('/admin/requests?selected_request='.$second->id)->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->where('data.rows.data.0.can_change_leave_type', true)
+            ->where('data.rows.data.0.leave_balance.granted_days', 90)
+            ->where('data.rows.data.0.leave_balance.remaining_days', 90));
+        $this->get('/admin/requests?approval_blocked=1')->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->where('data.bulkApprovalBlockedCount', 0));
+    }
+
+    public function test_leave_type_changes_reject_requests_outside_scope_and_decided_requests(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin_sdm', 'all_offices' => false]);
+        $employee = Employee::factory()->create();
+        $request = $this->requestFor($admin, $employee, 'cuti', '2026-12-07', '2026-12-07');
+        $leaveType = DB::table('leave_types')->insertGetId(['name' => 'Cuti Melahirkan', 'default_days' => 90, 'active' => true]);
+        $url = route('requests.leave-type.update', $request);
+
+        $this->actingAs($admin)->patch($url, ['leave_type_id' => $leaveType])->assertForbidden();
+        DB::table('user_offices')->insert(['office_id' => $employee->office_id, 'user_id' => $admin->id]);
+        $request->update(['status' => 'approved']);
+        $this->patchJson($url, ['leave_type_id' => $leaveType])->assertUnprocessable()->assertJsonValidationErrors('leave_type_id');
+
+        $this->assertNull($request->fresh()->details);
+    }
+
     public function test_request_pages_separate_types_and_default_to_all_dates(): void
     {
         $admin = User::factory()->create(['role' => 'super_admin']);
