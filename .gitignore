@@ -14,6 +14,9 @@
 /.zed
 /auth.json
 /node_modules
+/outputs/clock-out-1600/*.xlsx
+/outputs/clock-out-lintas-hari/*.xlsx
+/outputs/jam-default-0745-1600/*.xlsx
 /public/build
 /public/absen/.last_build_id
 /public/absen/flutter_service_worker.js
