@@ -33,7 +33,7 @@ addEventListener("message", eventListener);
 if (!window._flutter) {
   window._flutter = {};
 }
-_flutter.buildConfig = {"engineRevision":"e4b8dca3f1b4ede4c30371002441c88c12187ed6","builds":[{"compileTarget":"dart2js","renderer":"canvaskit","mainJsPath":"main.dart.js"}],"useLocalCanvasKit":true};
+_flutter.buildConfig = {"engineRevision":"e4b8dca3f1b4ede4c30371002441c88c12187ed6","builds":[{"compileTarget":"dart2js","renderer":"canvaskit","mainJsPath":"main.dart.js"},{}]};
 
 
 const version = window.ruangHadirBuild;
@@ -44,4 +44,17 @@ if (version) {
     }
   }
 }
-_flutter.loader.load();
+const config = {
+  canvasKitBaseUrl: new URL('canvaskit/', document.baseURI).href,
+};
+_flutter.loader.load({
+  config,
+  onEntrypointLoaded: async (engineInitializer) => {
+    try {
+      const appRunner = await engineInitializer.initializeEngine(config);
+      await appRunner.runApp();
+    } catch (error) {
+      window.semarStartupFailed(error);
+    }
+  },
+}).catch(window.semarStartupFailed);
