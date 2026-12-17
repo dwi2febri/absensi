@@ -84,6 +84,33 @@ class AttendanceCorrectionRequestTest extends TestCase
         $this->assertEquals(15, $session->fresh()->early_minutes);
     }
 
+    public function test_recorded_late_clock_in_correction_requires_individual_approval(): void
+    {
+        [$admin, $employee] = $this->workday();
+        $calendar = app(WorkCalendarService::class);
+        $session = AttendanceSession::create([
+            'employee_id' => $employee->id, 'work_date' => '2026-12-01', 'status' => 'terlambat', 'late_minutes' => 15,
+            'check_in_at' => '2026-12-01 01:15:00', 'check_out_at' => '2026-12-01 10:00:00', 'employee_snapshot' => [],
+            'schedule_snapshot' => $calendar->snapshot($calendar->range($employee, '2026-12-01', '2026-12-01')[0]),
+        ]);
+        $id = $this->withHeader('Idempotency-Key', 'late-entry-adjustment')->postJson('/api/v1/requests', [
+            'type' => 'koreksi', 'start_date' => '2026-12-01', 'end_date' => '2026-12-01', 'reason' => 'Jam masuk perlu diperiksa.',
+            'details' => ['adjust_recorded_clock' => 'in', 'proposed_check_in' => '2026-12-01T08:00:00+07:00'],
+        ])->assertOk()->assertJsonPath('data.details.adjust_recorded_clock', 'in')->json('data.id');
+
+        $this->assertDatabaseHas('attendance_sessions', ['id' => $session->id, 'check_in_at' => '2026-12-01 01:15:00']);
+        auth()->forgetGuards();
+        $this->actingAs($admin)->post('/admin/requests/approve-all', ['confirmed' => true, 'request_ids' => [$id]])
+            ->assertSessionHas('warning');
+        $this->assertDatabaseHas('employee_requests', ['id' => $id, 'status' => 'submitted']);
+        $this->post('/admin/requests/'.$id.'/decision', ['decision' => 'approved'])->assertSessionHasNoErrors();
+
+        $this->assertDatabaseHas('attendance_sessions', [
+            'id' => $session->id, 'check_in_at' => '2026-12-01 01:00:00', 'check_out_at' => '2026-12-01 10:00:00',
+            'status' => 'hadir', 'late_minutes' => 0,
+        ]);
+    }
+
     public function test_clock_out_correction_keeps_a_clock_in_during_the_start_minute_on_time(): void
     {
         [$admin, $employee] = $this->workday();

@@ -19,9 +19,26 @@ class AttendanceCorrection
         if (isset($details['session_id'])) {
             return $details;
         }
+        $adjustment = $details['adjust_recorded_clock'] ?? null;
+        $details = [
+            'proposed_check_in' => $details['proposed_check_in'] ?? null,
+            'proposed_check_out' => $details['proposed_check_out'] ?? null,
+        ];
+        if ($adjustment !== null) {
+            $recorded = $adjustment === 'in' ? $session?->check_in_at : $session?->check_out_at;
+            $marked = $adjustment === 'in'
+                ? ($session?->status === 'terlambat' || $session?->late_minutes > 0)
+                : $session?->early_minutes > 0;
+            if (! $recorded || ! $marked) {
+                ApiError::fail('CLOCK_ADJUSTMENT_UNAVAILABLE', 'Jam tersebut sudah tidak ditandai terlambat atau pulang awal.', 409);
+            }
+            $details['adjust_recorded_clock'] = $adjustment;
+            $details['original_clock'] = $recorded->toIso8601String();
+        }
         $this->changes($employee, $date, $details, $session);
 
         return [
+            ...$details,
             'proposed_check_in' => $this->time($details['proposed_check_in'] ?? null)?->toIso8601String(),
             'proposed_check_out' => $this->time($details['proposed_check_out'] ?? null)?->toIso8601String(),
         ];
@@ -80,7 +97,15 @@ class AttendanceCorrection
         if (! $proposedEntry && ! $proposedExit) {
             ApiError::fail('CLOCK_TIME_REQUIRED', 'Masukkan waktu Clock In atau Clock Out.');
         }
-        if (! $legacy && (($proposedEntry && $session?->check_in_at) || ($proposedExit && $session?->check_out_at))) {
+        $adjustment = $details['adjust_recorded_clock'] ?? null;
+        if ($adjustment !== null) {
+            $recorded = $adjustment === 'in' ? $session?->check_in_at : $session?->check_out_at;
+            $original = $this->time($details['original_clock'] ?? null);
+            $validFields = $adjustment === 'in' ? $proposedEntry && ! $proposedExit : $proposedExit && ! $proposedEntry;
+            if (! $validFields || ! $recorded || ! $original || ! $recorded->equalTo($original)) {
+                ApiError::fail('CLOCK_ADJUSTMENT_UNAVAILABLE', 'Jam yang akan dikoreksi sudah berubah atau jenis koreksi tidak sesuai.', 409);
+            }
+        } elseif (! $legacy && (($proposedEntry && $session?->check_in_at) || ($proposedExit && $session?->check_out_at))) {
             if ($fillMissingOnly) {
                 $proposedEntry = $session->check_in_at ? null : $proposedEntry;
                 $proposedExit = $session->check_out_at ? null : $proposedExit;

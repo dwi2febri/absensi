@@ -35,7 +35,8 @@ class EmployeeRequestSubmission extends FormRequest
             'attachments' => 'sometimes|array|list|max:5|prohibited_unless:type,koreksi|prohibits:attachment',
             'attachments.*' => ['required', 'file', 'max:10240', 'mimes:'.$fileTypes, 'extensions:'.$fileTypes],
             ...($type === 'koreksi' ? [
-                'details.session_id' => 'nullable|integer',
+                'details.session_id' => 'nullable|integer|prohibits:details.adjust_recorded_clock',
+                'details.adjust_recorded_clock' => 'sometimes|required|in:in,out',
                 'details.proposed_check_in' => 'nullable|required_with:details.session_id|'.$clockFormat,
                 'details.proposed_check_out' => 'nullable|'.$clockFormat,
             ] : []),

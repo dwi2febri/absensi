@@ -311,7 +311,9 @@ class MobileController extends Controller
             ApiError::fail('INVALID_PERIOD', 'Pilih periode paling lama 31 hari.');
         }
 
-        return ['data' => $attendance->summary($this->employee($r), $period['from'], $period['to'])];
+        $summary = $attendance->summary($this->employee($r), $period['from'], $period['to']);
+
+        return $r->boolean('include_dates') ? $summary : ['data' => $summary['data']];
     }
 
     public function transaction(Request $r, AttendanceEvent $event): array

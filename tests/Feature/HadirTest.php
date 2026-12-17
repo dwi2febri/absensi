@@ -131,6 +131,12 @@ class HadirTest extends TestCase
         $this->withToken($token)->getJson('/api/v1/attendance/summary?from=2026-11-01&to=2026-11-30')->assertOk()->assertExactJson([
             'data' => ['absent' => 1, 'late_clock_in' => 1, 'early_clock_out' => 1, 'no_clock_in' => 1, 'no_clock_out' => 1],
         ]);
+        $this->getJson('/api/v1/attendance/summary?from=2026-11-01&to=2026-11-30&include_dates=1')->assertOk()
+            ->assertJsonPath('dates.absent', ['2026-11-24'])
+            ->assertJsonPath('dates.late_clock_in', ['2026-11-28'])
+            ->assertJsonPath('dates.early_clock_out', ['2026-11-28'])
+            ->assertJsonPath('dates.no_clock_in', ['2026-11-30'])
+            ->assertJsonPath('dates.no_clock_out', ['2026-11-27']);
         $this->getJson('/api/v1/attendance/summary?from=2026-12-01&to=2026-12-31')->assertOk()->assertJsonPath('data.absent', 0);
     }
 

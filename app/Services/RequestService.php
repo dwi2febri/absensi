@@ -129,6 +129,9 @@ class RequestService
         $corrections = app(AttendanceCorrection::class);
         foreach ($allowed as $item) {
             if ($item->type === 'koreksi') {
+                if (isset($item->details['adjust_recorded_clock'])) {
+                    continue;
+                }
                 try {
                     $corrections->checkApproval($item);
                 } catch (ValidationException|HttpResponseException|ModelNotFoundException) {

@@ -723,6 +723,12 @@ class AdminController extends Controller
             ->lazyById(100);
 
         foreach ($items as $item) {
+            if ($item->type === 'koreksi' && isset($item->details['adjust_recorded_clock'])) {
+                $issues[] = 'Koreksi jam yang sudah tercatat perlu ditinjau satu per satu.';
+                $skipped--;
+
+                continue;
+            }
             try {
                 $service->decide($actor, $item, 'approved', null);
                 $approved++;

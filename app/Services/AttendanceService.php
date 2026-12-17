@@ -152,11 +152,11 @@ class AttendanceService
 
     public function summary(Employee $employee, string $from, string $to): array
     {
-        $counts = ['absent' => 0, 'late_clock_in' => 0, 'early_clock_out' => 0, 'no_clock_in' => 0, 'no_clock_out' => 0];
+        $dates = ['absent' => [], 'late_clock_in' => [], 'early_clock_out' => [], 'no_clock_in' => [], 'no_clock_out' => []];
         $now = Carbon::now('Asia/Jakarta');
         $today = $now->toDateString();
         if ($from > $today) {
-            return $counts;
+            return ['data' => array_map('count', $dates), 'dates' => $dates];
         }
 
         $to = min($to, $today);
@@ -168,14 +168,20 @@ class AttendanceService
             ->get(['start_date', 'end_date']);
 
         foreach ($sessions as $date => $session) {
-            $counts['late_clock_in'] += (int) ($session->status === 'terlambat' || $session->late_minutes > 0);
-            $counts['early_clock_out'] += (int) ($session->check_out_at !== null && $session->early_minutes > 0);
+            if ($session->status === 'terlambat' || $session->late_minutes > 0) {
+                $dates['late_clock_in'][] = $date;
+            }
+            if ($session->check_out_at !== null && $session->early_minutes > 0) {
+                $dates['early_clock_out'][] = $date;
+            }
             $end = $session->schedule_snapshot['end'] ?? ($schedules->has($date) ? $calendar->snapshot($schedules[$date])['end'] : null);
             if (($session->schedule_snapshot['overnight_checkout'] ?? ! empty($session->schedule_snapshot['flexible'])) && $session->check_in_at) {
                 $end = Carbon::instance($session->check_in_at)->addHours(24);
             }
             $finished = $end === null ? $date < $today : $now->gte(Carbon::parse($end));
-            $counts['no_clock_out'] += (int) ($finished && $session->check_in_at !== null && $session->check_out_at === null);
+            if ($finished && $session->check_in_at !== null && $session->check_out_at === null) {
+                $dates['no_clock_out'][] = $date;
+            }
         }
 
         foreach ($schedules as $date => $schedule) {
@@ -185,13 +191,17 @@ class AttendanceService
             }
             $snapshot = $calendar->snapshot($schedule);
             if ($date < $today && $now->gte(Carbon::parse($snapshot['end']))) {
-                $counts['absent']++;
+                $dates['absent'][] = $date;
             } elseif ($now->gte(Carbon::parse($snapshot['start']))) {
-                $counts['no_clock_in']++;
+                $dates['no_clock_in'][] = $date;
             }
         }
 
-        return $counts;
+        foreach ($dates as &$metricDates) {
+            sort($metricDates);
+        }
+
+        return ['data' => array_map('count', $dates), 'dates' => $dates];
     }
 
     public function matchLocation(Employee $employee, array $data, string $action): array
