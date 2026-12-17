@@ -29,6 +29,8 @@ Route::prefix('v1')->group(function () {
         Route::get('me', [MobileController::class, 'me']);
         Route::get('directory/employees', [MobileController::class, 'employeeDirectory']);
         Route::get('directory/filters', [MobileController::class, 'employeeDirectoryFilters']);
+        Route::get('directory/absent-today', [MobileController::class, 'employeeDirectoryAbsences']);
+        Route::get('directory/employees/{employee}', [MobileController::class, 'employeeDirectoryDetail'])->whereNumber('employee');
         Route::get('directory/employees/{employee}/photo', [MobileController::class, 'employeeDirectoryPhoto']);
         Route::put('me/password', [MobileController::class, 'password'])->middleware('throttle:5,1,password:');
         Route::get('requests/options', [MobileController::class, 'requestOptions']);

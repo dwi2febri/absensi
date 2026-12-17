@@ -287,6 +287,47 @@ class MobileController extends Controller
             });
     }
 
+    public function employeeDirectoryAbsences(Request $r, WorkCalendarService $calendar): array
+    {
+        $this->employee($r);
+        $now = CarbonImmutable::now('Asia/Jakarta');
+        $today = $now->toDateString();
+        $present = AttendanceSession::query()->where('work_date', $today)
+            ->where(fn ($query) => $query->whereNotNull('check_in_at')->orWhereNotNull('check_out_at')->orWhereIn('status', ['hadir', 'terlambat']))
+            ->pluck('employee_id')->flip();
+        $approved = EmployeeRequest::query()->where('status', 'approved')->whereIn('type', ['cuti', 'sakit', 'izin'])
+            ->where('start_date', '<=', $today)->where('end_date', '>=', $today)
+            ->pluck('employee_id')->flip();
+        $staff = Employee::query()->where('active', true)->orderBy('name')->orderBy('id')
+            ->get(['id', 'name', 'position'])->reject(fn (Employee $employee) => $present->has($employee->id));
+        $absent = $staff->filter(fn (Employee $employee) => $approved->has($employee->id))->keyBy('id');
+        $remaining = $staff->reject(fn (Employee $employee) => $absent->has($employee->id))->keyBy('id');
+
+        foreach ($calendar->ranges($remaining, $today, $today) as $employeeId => $schedules) {
+            $schedule = $schedules[0] ?? null;
+            if ($schedule && empty($schedule['flexible']) && $now->gte(CarbonImmutable::parse($calendar->snapshot($schedule)['end']))) {
+                $absent->put($employeeId, $remaining[$employeeId]);
+            }
+        }
+
+        return ['data' => $staff->filter(fn (Employee $employee) => $absent->has($employee->id))->map(
+            fn (Employee $employee): array => ['id' => $employee->id, 'name' => $employee->name],
+        )->values()];
+    }
+
+    public function employeeDirectoryDetail(Request $r, Employee $employee, EmployeePhotos $photos): array
+    {
+        $this->employee($r);
+        abort_unless($employee->active, 404);
+        $version = $photos->version($employee);
+
+        return ['data' => [
+            ...$employee->only(['id', 'name', 'nip', 'position', 'work_unit', 'job_level', 'email', 'phone']),
+            'office_name' => DB::table('offices')->where('id', $employee->office_id)->value('name'),
+            'photo_path' => $version === null ? null : "directory/employees/{$employee->id}/photo?v={$version}",
+        ]];
+    }
+
     public function employeeDirectoryFilters(Request $r): array
     {
         $this->employee($r);
