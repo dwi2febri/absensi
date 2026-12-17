@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\AttendanceSession;
 use App\Models\Employee;
+use App\Models\EmployeeRequest;
 use App\Models\Shift;
 use App\Models\User;
 use App\Services\AttendanceRequestImport;
@@ -138,6 +139,62 @@ class AttendanceRequestImportTest extends TestCase
         $this->assertDatabaseHas('employee_requests', ['details->ruang_hadir_id' => 'RH-3', 'start_date' => '2026-12-31', 'end_date' => '2026-12-31']);
         $this->assertDatabaseHas('employee_requests', ['details->ruang_hadir_id' => 'RH-3:2027', 'start_date' => '2027-01-01', 'end_date' => '2027-01-05']);
         $this->postJson($url, ['file' => $upload()])->assertOk()->assertJsonPath('ready', 0);
+    }
+
+    public function test_optional_reimport_updates_the_same_request_without_resetting_decisions_or_debiting_leave_again(): void
+    {
+        $this->travelTo(now()->setDate(2026, 12, 17));
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $employee = Employee::factory()->create(['nip' => 'EMP-001']);
+        $leaveType = DB::table('leave_types')->insertGetId(['name' => 'Cuti Melahirkan', 'default_days' => 90, 'active' => true]);
+        $request = EmployeeRequest::create([
+            'employee_id' => $employee->id, 'office_id' => $employee->office_id, 'approver_id' => $admin->id,
+            'type' => 'cuti', 'status' => 'approved', 'start_date' => '2026-12-14', 'end_date' => '2026-12-14',
+            'duration' => 1, 'reason' => 'Alasan lama',
+            'details' => ['ruang_hadir_id' => 'RH-1', 'leave_type_id' => $leaveType, 'leave_type_name' => 'Cuti Melahirkan'],
+        ]);
+        $upload = $this->workbook([['RH-1', 'EMP-001', 'CUTI', 'PENDING', '2026-12-14', null, null, null, null, null, 'Alasan dari Excel']]);
+        $url = route('attendance.requests-import.store');
+        $this->actingAs($admin)->postJson($url, ['file' => $upload()])->assertOk()->assertJsonPath('ready', 0);
+        $preview = $this->postJson($url, ['file' => $upload(), 'reimport_existing' => true])
+            ->assertOk()->assertJsonPath('reimported', 1)->assertJsonPath('ready', 1);
+        $token = $preview->json('preview_token');
+
+        $this->postJson($url, ['file' => $upload(), 'preview_token' => $token])->assertUnprocessable();
+        $this->postJson($url, ['file' => $upload(), 'preview_token' => $token, 'reimport_existing' => true])
+            ->assertOk()->assertJsonPath('reimported', 1)->assertJsonPath('applied', true);
+
+        $this->assertDatabaseCount('employee_requests', 1);
+        $this->assertDatabaseHas('employee_requests', [
+            'id' => $request->id, 'status' => 'approved', 'reason' => 'Alasan dari Excel', 'duration' => 1,
+            'details->leave_type_id' => $leaveType, 'details->leave_type_name' => 'Cuti Melahirkan',
+        ]);
+        $this->assertDatabaseCount('leave_ledger', 0);
+        $this->assertDatabaseCount('approval_actions', 0);
+    }
+
+    public function test_optional_reimport_reapplies_a_changed_approved_clock_without_creating_another_request(): void
+    {
+        $this->travelTo(now()->setDate(2026, 12, 17));
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $employee = Employee::factory()->create(['nip' => 'EMP-001']);
+        $session = $this->attendanceSession($employee, '2026-12-15');
+        $request = EmployeeRequest::create([
+            'employee_id' => $employee->id, 'office_id' => $employee->office_id, 'approver_id' => $admin->id,
+            'type' => 'koreksi', 'status' => 'approved', 'start_date' => '2026-12-15', 'end_date' => '2026-12-15',
+            'duration' => 1, 'reason' => 'Koreksi pulang',
+            'details' => ['ruang_hadir_id' => 'RH-1', 'proposed_check_out' => '2026-12-15T16:00:00+07:00'],
+        ]);
+        $upload = $this->workbook([['RH-1', 'EMP-001', 'ATTENDANCE_ERROR', 'APPROVED', '2026-12-15', null, null, 'CHECK_OUT', null, '17:30']]);
+        $url = route('attendance.requests-import.store');
+        $preview = $this->actingAs($admin)->postJson($url, ['file' => $upload(), 'reimport_existing' => true])
+            ->assertOk()->assertJsonPath('reimported', 1)->assertJsonPath('attendance_overwritten', 1);
+        $this->postJson($url, ['file' => $upload(), 'preview_token' => $preview->json('preview_token'), 'reimport_existing' => true])
+            ->assertOk()->assertJsonPath('attendance_overwritten', 1);
+
+        $this->assertDatabaseCount('employee_requests', 1);
+        $this->assertSame('2026-12-15T17:30:00+07:00', $request->fresh()->details['proposed_check_out']);
+        $this->assertDatabaseHas('attendance_sessions', ['id' => $session->id, 'check_in_at' => '2026-12-15 00:45:00', 'check_out_at' => '2026-12-15 10:30:00']);
     }
 
     private function attendanceSession(Employee $employee, string $date): AttendanceSession

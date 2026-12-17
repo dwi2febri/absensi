@@ -6,6 +6,7 @@ import {labels} from './components';
 type ImportResult = {
     total: number;
     ready: number;
+    reimported: number;
     attendance_changed: number;
     attendance_overwritten: number;
     by_type: Record<string, number>;
@@ -22,7 +23,9 @@ const endpoint = '/admin/attendance/import-requests';
 export default function AttendanceRequestImportDialog({onClose}: {onClose: () => void}) {
     const dialog = useRef<HTMLDialogElement>(null);
     const titleId = useId();
-    const form = useHttp<{file: File | null; preview_token: string | null}, ImportResult>({file: null, preview_token: null});
+    const form = useHttp<{file: File | null; preview_token: string | null; reimport_existing: boolean}, ImportResult>({
+        file: null, preview_token: null, reimport_existing: false,
+    });
     const [result, setResult] = useState<ImportResult | null>(null);
     const [error, setError] = useState('');
 
@@ -76,15 +79,24 @@ export default function AttendanceRequestImportDialog({onClose}: {onClose: () =>
                 <a className="secondary" href={endpoint + '/template'} download><Download size={17}/>Unduh template Excel</a>
                 <label>File pengajuan (.xlsx)
                     <input type="file" accept=".xlsx" disabled={form.processing} onChange={event => {
-                        form.setData({file: event.target.files?.[0] ?? null, preview_token: null});
+                        form.setData({...form.data, file: event.target.files?.[0] ?? null, preview_token: null});
                         setResult(null);
                         setError('');
                     }}/>
                 </label>
                 <p className="muted">Gunakan ekspor Ruang Hadir atau template SEMAR. Pengajuan yang disetujui dapat mengganti jam atau status kehadiran yang sudah tercatat.</p>
+                <label className="checkbox-field">
+                    <input type="checkbox" checked={form.data.reimport_existing} disabled={form.processing} onChange={event => {
+                        form.setData({...form.data, reimport_existing: event.target.checked, preview_token: null});
+                        setResult(null);
+                        setError('');
+                    }}/>
+                    <span>Impor ulang pengajuan yang sudah tercatat. Status, tanggal, dan jenis cuti di SEMAR tetap dipakai.</span>
+                </label>
                 {result && <div className="space-y-2" role="status">
                     <strong>{result.applied ? 'Hasil impor' : 'Pratinjau impor'}</strong>
                     <p>{result.ready.toLocaleString('id-ID')} pengajuan {result.applied ? 'diimpor' : 'siap diimpor'} dari {result.total.toLocaleString('id-ID')} baris Excel.</p>
+                    {result.reimported > 0 && <p>{result.reimported.toLocaleString('id-ID')} pengajuan lama {result.applied ? 'diproses ulang' : 'akan diproses ulang'}.</p>}
                     <p>{result.attendance_changed.toLocaleString('id-ID')} perubahan pada catatan kehadiran.</p>
                     {result.attendance_overwritten > 0 && <p>{result.attendance_overwritten.toLocaleString('id-ID')} perubahan menyentuh catatan kehadiran yang sudah ada.</p>}
                     {result.ready > 0 && <><p>{counts(result.by_type)}</p><p>{counts(result.by_status)}</p></>}

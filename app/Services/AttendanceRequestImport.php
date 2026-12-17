@@ -27,12 +27,12 @@ class AttendanceRequestImport
 
     public function __construct(private AttendanceImport $reader, private WorkCalendarService $calendar, private AnnualLeaveService $leave) {}
 
-    public function process(User $actor, UploadedFile $file, ?string $confirmedPlan): array
+    public function process(User $actor, UploadedFile $file, ?string $confirmedPlan, bool $reimportExisting = false): array
     {
-        $summary = ['total' => 0, 'ready' => 0, 'attendance_changed' => 0, 'attendance_overwritten' => 0, 'by_type' => [], 'by_status' => [], 'skipped' => [], 'warnings' => [], 'issues' => []];
+        $summary = ['total' => 0, 'ready' => 0, 'reimported' => 0, 'attendance_changed' => 0, 'attendance_overwritten' => 0, 'by_type' => [], 'by_status' => [], 'skipped' => [], 'warnings' => [], 'issues' => []];
         $rows = $this->read($file, $summary);
-        $process = function () use ($actor, $rows, $summary, $confirmedPlan): array {
-            [$result, $plan, $fingerprint] = $this->plan($actor, $rows, $summary, $confirmedPlan !== null);
+        $process = function () use ($actor, $rows, $summary, $confirmedPlan, $reimportExisting): array {
+            [$result, $plan, $fingerprint] = $this->plan($actor, $rows, $summary, $confirmedPlan !== null, $reimportExisting);
             if ($confirmedPlan !== null) {
                 if (! hash_equals($confirmedPlan, $fingerprint)) {
                     throw ValidationException::withMessages(['file' => 'Data SEMAR berubah setelah pengecekan. Buat pratinjau baru.']);
@@ -151,7 +151,7 @@ class AttendanceRequestImport
         return $rows;
     }
 
-    private function plan(User $actor, array $rows, array $result, bool $lock): array
+    private function plan(User $actor, array $rows, array $result, bool $lock, bool $reimportExisting): array
     {
         if ($rows === []) {
             return [$result, [], hash('sha256', '')];
@@ -181,7 +181,7 @@ class AttendanceRequestImport
         $plan = [];
         $hash = hash_init('sha256');
         foreach (array_chunk($byEmployee, self::EMPLOYEE_BATCH_SIZE, preserve_keys: true) as $batch) {
-            foreach ($this->planBatch($actor, $batch, $offices, $annualType, $result, $lock) as $item) {
+            foreach ($this->planBatch($actor, $batch, $offices, $annualType, $result, $lock, $reimportExisting) as $item) {
                 hash_update($hash, serialize($item));
                 if ($lock) {
                     $plan[] = $item;
@@ -194,7 +194,7 @@ class AttendanceRequestImport
     }
 
     /** @param array<int, list<array>> $byEmployee */
-    private function planBatch(User $actor, array $byEmployee, Collection $offices, ?object $annualType, array &$result, bool $lock): iterable
+    private function planBatch(User $actor, array $byEmployee, Collection $offices, ?object $annualType, array &$result, bool $lock, bool $reimportExisting): iterable
     {
         $ids = array_keys($byEmployee);
         $staffQuery = Employee::whereIntegerInRaw('id', $ids)->orderBy('id');
@@ -209,7 +209,7 @@ class AttendanceRequestImport
             ->where(fn ($query) => $query->where(fn ($period) => $period->where('start_date', '<=', $to)->where('end_date', '>=', $from))
                 ->orWhereNotNull('details->ruang_hadir_id'));
         $requests = ($lock ? $requestQuery->lockForUpdate() : $requestQuery)
-            ->get(['id', 'employee_id', 'type', 'status', 'start_date', 'end_date', 'details'])->groupBy('employee_id');
+            ->get(['id', 'employee_id', 'office_id', 'type', 'status', 'start_date', 'end_date', 'reason', 'details'])->groupBy('employee_id');
         $sessionsQuery = AttendanceSession::whereIntegerInRaw('employee_id', $ids)->whereBetween('work_date', [$from, $to]);
         $sessions = ($lock ? $sessionsQuery->lockForUpdate() : $sessionsQuery)->get([
             'employee_id', 'work_date', 'status', 'check_in_at', 'check_out_at', 'late_minutes', 'early_minutes', 'employee_snapshot', 'schedule_snapshot',
@@ -252,18 +252,36 @@ class AttendanceRequestImport
                     continue;
                 }
                 $identity = hash('sha256', serialize(array_diff_key($row, ['row' => true])));
-                if ($existing->contains(fn (EmployeeRequest $request) => $this->duplicates($request, $row, $identity))) {
+                $duplicate = $existing->first(fn (EmployeeRequest $request) => $this->duplicates($request, $row, $identity));
+                if ($duplicate && (! $reimportExisting || ! $duplicate->exists)) {
                     $this->skip($result, $row['row'], 'Pengajuan yang sama sudah tercatat.');
 
                     continue;
                 }
-                if ($row['type'] === 'cuti' && ! $annualType) {
+                if ($duplicate && ! $offices->has($duplicate->office_id)) {
+                    $this->skip($result, $row['row'], self::OUTSIDE_OFFICE);
+
+                    continue;
+                }
+                if (! $duplicate && $row['type'] === 'cuti' && ! $annualType) {
                     $this->skip($result, $row['row'], 'Master cuti tahunan belum tersedia.');
 
                     continue;
                 }
                 $days = $schedules[$employeeId] ?? [];
-                $attendance = $row['clock_issue'] ?? $this->attendancePlan($row, $employee, $offices, $placements[$employeeId] ?? collect(), $sessionsByDay[$employeeId] ?? [], $days);
+                $details = $duplicate?->details ?? [];
+                $refreshCorrection = $duplicate && $duplicate->type === 'koreksi' && $row['type'] === 'koreksi'
+                    && $duplicate->start_date === $row['start'] && $duplicate->end_date === $row['end']
+                    && ($duplicate->status === 'submitted' || ($duplicate->status === 'approved' && $row['status'] === 'approved'));
+                $clockChanged = $refreshCorrection && (
+                    ($row['entry'] !== null && ($details['proposed_check_in'] ?? null) !== $row['entry'])
+                    || ($row['exit'] !== null && ($details['proposed_check_out'] ?? null) !== $row['exit'])
+                );
+                $reapply = ! $duplicate || ($refreshCorrection && $duplicate->status === 'approved'
+                    && ($clockChanged || isset($details['import_attendance_issue'])));
+                $attendance = $row['clock_issue'] ?? ($reapply
+                    ? $this->attendancePlan($row, $employee, $offices, $placements[$employeeId] ?? collect(), $sessionsByDay[$employeeId] ?? [], $days)
+                    : []);
                 if ($attendance === self::OUTSIDE_OFFICE) {
                     $this->skip($result, $row['row'], self::OUTSIDE_OFFICE);
 
@@ -278,7 +296,7 @@ class AttendanceRequestImport
                 $duration = $row['type'] === 'cuti'
                     ? $this->leaveDuration($row, $days, $existing)
                     : (int) CarbonImmutable::parse($row['start'])->diffInDays(CarbonImmutable::parse($row['end'])) + 1;
-                if ($duration === 0) {
+                if (! $duplicate && $duration === 0) {
                     $this->warn($result, $row['row'], 'Cuti tercatat tanpa tambahan potongan saldo karena jadwal kosong atau hari kerjanya sudah tercakup.');
                 }
                 $attributes = [
@@ -290,21 +308,50 @@ class AttendanceRequestImport
                         'import_source' => 'ruang_hadir', 'ruang_hadir_id' => $row['source_id'], 'ruang_hadir_type' => $row['source_type'],
                         'import_fingerprint' => $identity,
                         ...($attendanceIssue !== null ? ['import_attendance_issue' => $attendanceIssue] : []),
-                        ...($row['type'] === 'cuti' ? ['leave_type_id' => $annualType->id, 'leave_type_name' => $annualType->name] : []),
+                        ...($row['type'] === 'cuti' && $annualType ? ['leave_type_id' => $annualType->id, 'leave_type_name' => $annualType->name] : []),
                         ...($row['type'] === 'koreksi' ? ['proposed_check_in' => $row['entry'], 'proposed_check_out' => $row['exit']] : []),
                     ],
                 ];
-                $existing->push(new EmployeeRequest($attributes));
+                $before = null;
+                $requestChanged = true;
+                if ($duplicate) {
+                    $before = hash('sha256', serialize($duplicate->only(['status', 'type', 'start_date', 'end_date', 'reason', 'details'])));
+                    if ($refreshCorrection && $row['clock_issue'] === null) {
+                        foreach (['entry' => 'proposed_check_in', 'exit' => 'proposed_check_out'] as $field => $key) {
+                            if ($row[$field] !== null) {
+                                $details[$key] = $row[$field];
+                            }
+                        }
+                    }
+                    if ($refreshCorrection && ($attendanceIssue !== null || ($reapply && $row['status'] === 'approved'))) {
+                        if ($attendanceIssue !== null) {
+                            $details['import_attendance_issue'] = $attendanceIssue;
+                        } else {
+                            unset($details['import_attendance_issue']);
+                        }
+                    }
+                    $attributes = [
+                        'reason' => $row['reason'] === 'Impor pengajuan '.$row['source_type'] ? $duplicate->reason : $row['reason'],
+                        'details' => $details,
+                    ];
+                    $requestChanged = $attributes !== $duplicate->only(['reason', 'details']);
+                    $result['reimported']++;
+                } else {
+                    $existing->push(new EmployeeRequest($attributes));
+                }
                 foreach ($attendance as $date => $change) {
                     $current = $sessionsByDay[$employeeId][$date] ?? null;
                     $sessionsByDay[$employeeId][$date] = ($current ? clone $current : new AttendanceSession)->fill($change['after']);
                 }
-                yield ['request' => $attributes, 'note' => $row['note'], 'reviewed_at' => $row['reviewed_at'], 'attendance' => $attendance];
+                yield ['request' => $attributes, 'note' => $row['note'], 'reviewed_at' => $row['reviewed_at'], 'attendance' => $attendance,
+                    'existing_id' => $duplicate?->id, 'before' => $before, 'request_changed' => $requestChanged];
                 $result['ready']++;
                 $result['attendance_changed'] += count($attendance);
                 $result['attendance_overwritten'] += count(array_filter($attendance, fn (array $change): bool => $change['before'] !== null));
-                $result['by_type'][$row['type']] = ($result['by_type'][$row['type']] ?? 0) + 1;
-                $result['by_status'][$row['status']] = ($result['by_status'][$row['status']] ?? 0) + 1;
+                $type = $duplicate?->type ?? $row['type'];
+                $status = $duplicate?->status ?? $row['status'];
+                $result['by_type'][$type] = ($result['by_type'][$type] ?? 0) + 1;
+                $result['by_status'][$status] = ($result['by_status'][$status] ?? 0) + 1;
             }
         }
     }
@@ -388,17 +435,16 @@ class AttendanceRequestImport
     private function apply(User $actor, array $plan, array $summary): void
     {
         foreach ($plan as $item) {
-            $data = $item['request'];
-            $balance = $data['type'] === 'cuti' && $data['status'] === 'approved' && $data['duration'] > 0
-                ? $this->leave->lockedBalance($data['employee_id'], (int) substr($data['start_date'], 0, 4))
-                : null;
-            $request = EmployeeRequest::create($data);
-            if ($balance) {
-                DB::table('leave_balances')->where('id', $balance->id)->update(['days' => max(0, $balance->days - $request->duration), 'updated_at' => now()]);
-                DB::table('leave_ledger')->insert(['leave_balance_id' => $balance->id, 'employee_request_id' => $request->id, 'change' => -$request->duration, 'created_at' => now(), 'updated_at' => now()]);
-            }
-            if ($request->status !== 'submitted') {
-                DB::table('approval_actions')->insert(['employee_request_id' => $request->id, 'user_id' => $actor->id, 'decision' => $request->status, 'note' => $item['note'] ?: 'Diimpor dari Ruang Hadir.', 'created_at' => $item['reviewed_at'] ?? now(), 'updated_at' => now()]);
+            if ($item['existing_id'] !== null) {
+                if (! $item['request_changed'] && $item['attendance'] === []) {
+                    continue;
+                }
+                $request = EmployeeRequest::findOrFail($item['existing_id']);
+                if ($item['request_changed']) {
+                    $request->update($item['request']);
+                }
+            } else {
+                $request = $this->createRequest($actor, $item);
             }
             foreach ($item['attendance'] as $date => $change) {
                 $session = AttendanceSession::updateOrCreate(['employee_id' => $request->employee_id, 'work_date' => $date], $change['after']);
@@ -406,8 +452,26 @@ class AttendanceRequestImport
             }
         }
         if ($plan !== []) {
-            Access::audit($actor, 'request.import', 'employee_requests', array_intersect_key($summary, array_flip(['total', 'ready', 'attendance_changed', 'attendance_overwritten', 'by_type', 'by_status', 'skipped', 'warnings'])));
+            Access::audit($actor, 'request.import', 'employee_requests', array_intersect_key($summary, array_flip(['total', 'ready', 'reimported', 'attendance_changed', 'attendance_overwritten', 'by_type', 'by_status', 'skipped', 'warnings'])));
         }
+    }
+
+    private function createRequest(User $actor, array $item): EmployeeRequest
+    {
+        $data = $item['request'];
+        $balance = $data['type'] === 'cuti' && $data['status'] === 'approved' && $data['duration'] > 0
+            ? $this->leave->lockedBalance($data['employee_id'], (int) substr($data['start_date'], 0, 4))
+            : null;
+        $request = EmployeeRequest::create($data);
+        if ($balance) {
+            DB::table('leave_balances')->where('id', $balance->id)->update(['days' => max(0, $balance->days - $request->duration), 'updated_at' => now()]);
+            DB::table('leave_ledger')->insert(['leave_balance_id' => $balance->id, 'employee_request_id' => $request->id, 'change' => -$request->duration, 'created_at' => now(), 'updated_at' => now()]);
+        }
+        if ($request->status !== 'submitted') {
+            DB::table('approval_actions')->insert(['employee_request_id' => $request->id, 'user_id' => $actor->id, 'decision' => $request->status, 'note' => $item['note'] ?: 'Diimpor dari Ruang Hadir.', 'created_at' => $item['reviewed_at'] ?? now(), 'updated_at' => now()]);
+        }
+
+        return $request;
     }
 
     private function date(mixed $value): ?CarbonImmutable

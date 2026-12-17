@@ -40,9 +40,11 @@ class AttendanceRequestImportController extends Controller
         $data = $request->validate([
             'file' => ['required', 'file', 'extensions:xlsx', 'mimes:xlsx', 'max:20480'],
             'preview_token' => ['nullable', 'string', 'max:1024'],
+            'reimport_existing' => ['sometimes', 'boolean'],
         ]);
         $file = $data['file'];
-        $fingerprint = 'request-import:'.$actor->id.':'.hash_file('sha256', $file->getPathname());
+        $reimportExisting = (bool) ($data['reimport_existing'] ?? false);
+        $fingerprint = 'request-import:'.$actor->id.':'.hash_file('sha256', $file->getPathname()).':'.(int) $reimportExisting;
         $token = $data['preview_token'] ?? null;
         $confirmedPlan = null;
         if ($token !== null) {
@@ -57,7 +59,7 @@ class AttendanceRequestImportController extends Controller
             $confirmedPlan = substr($payload, strlen($fingerprint) + 1);
         }
 
-        $result = $import->process($actor, $file, $confirmedPlan);
+        $result = $import->process($actor, $file, $confirmedPlan, $reimportExisting);
         $plan = $result['fingerprint'];
         unset($result['fingerprint']);
 
