@@ -6,6 +6,7 @@ use App\Models\Employee;
 use App\Models\EmployeeRequest;
 use App\Models\User;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
+use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 class EmployeeCalendarPeopleTest extends TestCase
@@ -14,6 +15,7 @@ class EmployeeCalendarPeopleTest extends TestCase
 
     public function test_active_employee_calendar_shows_approved_leave_and_birthdays_for_the_month(): void
     {
+        Storage::fake('local');
         $viewer = Employee::factory()->create();
         $coworker = Employee::factory()->create(['name' => 'Pegawai A', 'birthday_month_day' => 1217]);
         $inactive = Employee::factory()->create(['active' => false, 'birthday_month_day' => 1217]);
@@ -33,8 +35,8 @@ class EmployeeCalendarPeopleTest extends TestCase
         $this->getJson($endpoint.'?month=2026-12')->assertUnauthorized();
         $token = User::findOrFail($viewer->user_id)->createToken('calendar-test')->plainTextToken;
         $this->withToken($token)->getJson($endpoint.'?month=2026-12')->assertOk()->assertExactJson(['data' => [
-            'leaves' => [['id' => $coworker->id, 'name' => 'Pegawai A', 'start_date' => '2026-11-30', 'end_date' => '2026-12-02']],
-            'birthdays' => [['id' => $coworker->id, 'name' => 'Pegawai A', 'date' => '2026-12-17']],
+            'leaves' => [['id' => $coworker->id, 'name' => 'Pegawai A', 'start_date' => '2026-11-30', 'end_date' => '2026-12-02', 'photo_path' => null]],
+            'birthdays' => [['id' => $coworker->id, 'name' => 'Pegawai A', 'date' => '2026-12-17', 'photo_path' => null]],
             'birthdays_available' => true,
         ]]);
         $this->getJson($endpoint.'?month=2026-13')->assertUnprocessable()->assertJsonValidationErrors('month');

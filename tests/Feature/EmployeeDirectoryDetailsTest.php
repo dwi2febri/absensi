@@ -11,43 +11,43 @@ use App\Models\User;
 use App\Models\WorkSchedule;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 class EmployeeDirectoryDetailsTest extends TestCase
 {
     use LazilyRefreshDatabase;
 
-    public function test_absence_list_uses_wib_and_distinguishes_approved_leave_from_open_shifts(): void
+    public function test_absence_list_includes_only_active_employees_with_approved_leave_today(): void
     {
-        $this->travelTo(CarbonImmutable::parse('2026-12-14 16:30', 'Asia/Jakarta'));
+        $this->travelTo(CarbonImmutable::parse('2026-12-14 00:15', 'Asia/Jakarta'));
         $viewer = Employee::factory()->create();
-        $onLeave = Employee::factory()->create(['name' => 'Cuti']);
-        $absent = Employee::factory()->create(['name' => 'Absen']);
-        $working = Employee::factory()->create();
-        $present = Employee::factory()->create();
+        $staffWithLeave = Employee::factory()->create(['name' => 'Cuti']);
+        $absent = Employee::factory()->create();
+        $sick = Employee::factory()->create();
+        $pending = Employee::factory()->create();
         $inactive = Employee::factory()->create(['active' => false]);
         $approver = User::factory()->create(['role' => 'super_admin']);
-        $shortShift = Shift::create(['name' => 'Pagi', 'start_time' => '08:00', 'end_time' => '16:00', 'grace_minutes' => 0]);
-        $longShift = Shift::create(['name' => 'Sore', 'start_time' => '08:00', 'end_time' => '17:00', 'grace_minutes' => 0]);
-        foreach ([[$absent, $shortShift], [$present, $shortShift], [$working, $longShift]] as [$employee, $shift]) {
-            WorkSchedule::create(['employee_id' => $employee->id, 'shift_id' => $shift->id, 'work_date' => '2026-12-14']);
-        }
+        $shift = Shift::create(['name' => 'Pagi', 'start_time' => '08:00', 'end_time' => '16:00', 'grace_minutes' => 0]);
+        WorkSchedule::create(['employee_id' => $absent->id, 'shift_id' => $shift->id, 'work_date' => '2026-12-14']);
         AttendanceSession::create([
-            'employee_id' => $present->id, 'work_date' => '2026-12-14', 'status' => 'hadir',
+            'employee_id' => $absent->id, 'work_date' => '2026-12-14', 'status' => 'absent',
             'schedule_snapshot' => [], 'employee_snapshot' => [],
         ]);
-        foreach ([[$onLeave, 'approved'], [$inactive, 'approved'], [$working, 'submitted']] as [$employee, $status]) {
+        foreach ([[$staffWithLeave, 'cuti', 'approved'], [$inactive, 'cuti', 'approved'], [$sick, 'sakit', 'approved'], [$pending, 'cuti', 'submitted']] as [$employee, $type, $status]) {
             EmployeeRequest::create([
                 'employee_id' => $employee->id, 'office_id' => $employee->office_id, 'approver_id' => $approver->id,
-                'type' => 'cuti', 'status' => $status, 'start_date' => '2026-12-14', 'end_date' => '2026-12-15',
+                'type' => $type, 'status' => $status, 'start_date' => '2026-12-14', 'end_date' => '2026-12-15',
                 'reason' => 'Alasan pribadi',
             ]);
         }
 
         $url = '/api/v1/directory/absent-today';
+        Storage::fake('local');
         $this->getJson($url)->assertUnauthorized();
         $this->withToken($this->token($viewer))->getJson($url)->assertOk()->assertExactJson([
-            'data' => [['id' => $absent->id, 'name' => 'Absen'], ['id' => $onLeave->id, 'name' => 'Cuti']],
+            'data' => [['id' => $staffWithLeave->id, 'name' => 'Cuti', 'photo_path' => null]],
         ]);
     }
 
@@ -68,6 +68,41 @@ class EmployeeDirectoryDetailsTest extends TestCase
             ->assertJsonPath('data.email', 'pegawai@example.test')->assertJsonPath('data.phone', null)
             ->assertJsonMissingPath('data.birthday_month_day')->assertJsonMissingPath('data.simpeg_id');
         $this->getJson($url.$inactive->id)->assertNotFound();
+    }
+
+    public function test_directory_photo_returns_versioned_small_thumbnail_for_authentication_only(): void
+    {
+        $viewer = Employee::factory()->create();
+        $coworker = Employee::factory()->create();
+        Storage::fake('local')->put('employee-photos/'.$coworker->id.'.jpg', UploadedFile::fake()->image('foto.jpg', 480, 240)->getContent());
+        $url = '/api/v1/directory/employees/'.$coworker->id;
+        $this->getJson($url.'/photo?size=avatar')->assertUnauthorized();
+        $path = $this->withToken($this->token($viewer))->getJson($url)->assertOk()->json('data.photo_path');
+        $response = $this->get('/api/v1/'.$path)->assertOk()
+            ->assertHeader('Content-Type', 'image/jpeg')->assertHeader('Cache-Control', 'no-store, private');
+        parse_str(parse_url($path, PHP_URL_QUERY), $params);
+        $response->assertHeader('X-Semar-Avatar-Version', $params['v']);
+        $size = getimagesizefromstring($response->streamedContent());
+        $this->assertSame([192, 96], array_slice($size, 0, 2));
+    }
+
+    public function test_directory_photo_limit_does_not_block_directory_data(): void
+    {
+        $this->freezeTime();
+        $viewer = Employee::factory()->create();
+        $coworker = Employee::factory()->create();
+        Storage::fake('local')->put('employee-photos/'.$coworker->id.'.jpg', 'Foto uji');
+        $photo = '/api/v1/directory/employees/'.$coworker->id.'/photo';
+
+        $this->getJson($photo)->assertUnauthorized();
+        $this->withToken($this->token($viewer));
+        for ($attempt = 0; $attempt < 120; $attempt++) {
+            $this->get($photo)->assertOk();
+        }
+        $this->getJson($photo)->assertTooManyRequests()->assertHeader('Retry-After');
+        $this->getJson('/api/v1/directory/employees')->assertOk();
+        $this->getJson('/api/v1/directory/absent-today')->assertOk();
+        $this->getJson('/api/v1/directory/employees/'.$coworker->id)->assertOk();
     }
 
     private function token(Employee $employee): string

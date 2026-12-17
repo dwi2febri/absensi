@@ -118,7 +118,7 @@ class MobileController extends Controller
     {
         abort_unless($this->employee($r)->is($employee), 404);
 
-        return $photos->response($employee);
+        return $photos->response($employee, $r->query('size') === 'avatar');
     }
 
     public function supportContacts(ApplicationSettings $settings): array
@@ -279,52 +279,38 @@ class MobileController extends Controller
         return $query->when($filters['office_id'] ?? null, fn ($q, $office) => $q->where('employees.office_id', $office))
             ->when($filters['position'] ?? null, fn ($q, $position) => $q->where('employees.position', $position))
             ->orderBy('employees.name')->orderBy('employees.id')->simplePaginate(25)
-            ->through(function (Employee $employee) use ($photos): array {
-                $version = $photos->version($employee);
-
-                return [...$employee->only(['id', 'name', 'nip', 'position', 'office_name']),
-                    'photo_path' => $version === null ? null : "directory/employees/{$employee->id}/photo?v={$version}"];
-            });
+            ->through(fn (Employee $employee): array => [
+                ...$employee->only(['id', 'name', 'nip', 'position', 'office_name']),
+                'photo_path' => $photos->directoryAvatarPath($employee->id),
+            ]);
     }
 
-    public function employeeDirectoryAbsences(Request $r, WorkCalendarService $calendar): array
+    public function employeeDirectoryAbsences(Request $r, EmployeePhotos $photos): array
     {
         $this->employee($r);
-        $now = CarbonImmutable::now('Asia/Jakarta');
-        $today = $now->toDateString();
-        $present = AttendanceSession::query()->where('work_date', $today)
-            ->where(fn ($query) => $query->whereNotNull('check_in_at')->orWhereNotNull('check_out_at')->orWhereIn('status', ['hadir', 'terlambat']))
-            ->pluck('employee_id')->flip();
-        $approved = EmployeeRequest::query()->where('status', 'approved')->whereIn('type', ['cuti', 'sakit', 'izin'])
+        $today = today('Asia/Jakarta')->toDateString();
+        $onLeave = EmployeeRequest::query()->where('status', 'approved')->where('type', 'cuti')
             ->where('start_date', '<=', $today)->where('end_date', '>=', $today)
-            ->pluck('employee_id')->flip();
-        $staff = Employee::query()->where('active', true)->orderBy('name')->orderBy('id')
-            ->get(['id', 'name', 'position'])->reject(fn (Employee $employee) => $present->has($employee->id));
-        $absent = $staff->filter(fn (Employee $employee) => $approved->has($employee->id))->keyBy('id');
-        $remaining = $staff->reject(fn (Employee $employee) => $absent->has($employee->id))->keyBy('id');
+            ->select('employee_id');
 
-        foreach ($calendar->ranges($remaining, $today, $today) as $employeeId => $schedules) {
-            $schedule = $schedules[0] ?? null;
-            if ($schedule && empty($schedule['flexible']) && $now->gte(CarbonImmutable::parse($calendar->snapshot($schedule)['end']))) {
-                $absent->put($employeeId, $remaining[$employeeId]);
-            }
-        }
-
-        return ['data' => $staff->filter(fn (Employee $employee) => $absent->has($employee->id))->map(
-            fn (Employee $employee): array => ['id' => $employee->id, 'name' => $employee->name],
-        )->values()];
+        return ['data' => Employee::query()->where('active', true)->whereIn('id', $onLeave)
+            ->orderBy('name')->orderBy('id')->get(['id', 'name'])
+            ->map(fn (Employee $employee): array => [
+                'id' => $employee->id,
+                'name' => $employee->name,
+                'photo_path' => $photos->directoryAvatarPath($employee->id),
+            ])];
     }
 
     public function employeeDirectoryDetail(Request $r, Employee $employee, EmployeePhotos $photos): array
     {
         $this->employee($r);
         abort_unless($employee->active, 404);
-        $version = $photos->version($employee);
 
         return ['data' => [
             ...$employee->only(['id', 'name', 'nip', 'position', 'work_unit', 'job_level', 'email', 'phone']),
             'office_name' => DB::table('offices')->where('id', $employee->office_id)->value('name'),
-            'photo_path' => $version === null ? null : "directory/employees/{$employee->id}/photo?v={$version}",
+            'photo_path' => $photos->directoryAvatarPath($employee->id),
         ]];
     }
 
@@ -342,7 +328,7 @@ class MobileController extends Controller
         $this->employee($r);
         abort_unless($employee->active, 404);
 
-        return $photos->response($employee);
+        return $photos->response($employee, $r->query('size') === 'avatar');
     }
 
     public function attendanceSummary(Request $r, AttendanceService $attendance): array
@@ -467,7 +453,7 @@ class MobileController extends Controller
         return ['data' => DB::table('holidays')->orderBy('date')->get()];
     }
 
-    public function calendarPeople(Request $r): array
+    public function calendarPeople(Request $r, EmployeePhotos $photos): array
     {
         $this->employee($r);
         $data = $r->validate(['month' => ['required', 'date_format:Y-m']]);
@@ -491,9 +477,19 @@ class MobileController extends Controller
                 'date' => $month->setDay((int) $employee->birthday_month_day % 100)->toDateString(),
             ]);
 
+        $photoPaths = [];
+        $addPhoto = function (array $person) use ($photos, &$photoPaths): array {
+            $id = (int) $person['id'];
+            if (! array_key_exists($id, $photoPaths)) {
+                $photoPaths[$id] = $photos->directoryAvatarPath($id);
+            }
+
+            return [...$person, 'photo_path' => $photoPaths[$id]];
+        };
+
         return ['data' => [
-            'leaves' => $leaves,
-            'birthdays' => $birthdays,
+            'leaves' => $leaves->map(fn (object $leave): array => $addPhoto((array) $leave)),
+            'birthdays' => $birthdays->map($addPhoto),
             'birthdays_available' => $birthdays->isNotEmpty() || $staff->whereNotNull('birthday_month_day')->exists(),
         ]];
     }

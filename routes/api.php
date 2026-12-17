@@ -31,7 +31,9 @@ Route::prefix('v1')->group(function () {
         Route::get('directory/filters', [MobileController::class, 'employeeDirectoryFilters']);
         Route::get('directory/absent-today', [MobileController::class, 'employeeDirectoryAbsences']);
         Route::get('directory/employees/{employee}', [MobileController::class, 'employeeDirectoryDetail'])->whereNumber('employee');
-        Route::get('directory/employees/{employee}/photo', [MobileController::class, 'employeeDirectoryPhoto']);
+        Route::get('directory/employees/{employee}/photo', [MobileController::class, 'employeeDirectoryPhoto'])
+            ->withoutMiddleware('throttle:120,1')
+            ->middleware('throttle:120,1,directory-photos:');
         Route::put('me/password', [MobileController::class, 'password'])->middleware('throttle:5,1,password:');
         Route::get('requests/options', [MobileController::class, 'requestOptions']);
         Route::get('requests/{request}/attachment/{index?}', [MobileController::class, 'requestAttachment'])->whereNumber('index');
