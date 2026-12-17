@@ -1,0 +1,418 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\AttendanceSession;
+use App\Models\Employee;
+use App\Models\EmployeeRequest;
+use App\Models\User;
+use Carbon\CarbonImmutable;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+use PhpOffice\PhpSpreadsheet\Shared\Date;
+
+class AttendanceRequestImport
+{
+    public const HEADERS = ['ID pengajuan', 'ID pegawai', 'Jenis pengajuan', 'Status', 'Tanggal absensi', 'Tanggal mulai', 'Tanggal selesai', 'Bagian koreksi', 'Jam clock in', 'Jam clock out', 'Alasan', 'Catatan admin', 'Diajukan pada', 'Ditinjau pada'];
+
+    private const TYPES = ['ATTENDANCE_ERROR' => 'koreksi', 'ABSENSI' => 'koreksi', 'KOREKSI' => 'koreksi', 'CUTI' => 'cuti', 'SAKIT' => 'sakit', 'DINAS_LUAR' => 'izin', 'OVERNIGHT' => 'izin', 'IZIN' => 'izin'];
+
+    private const STATUSES = ['APPROVED' => 'approved', 'DISETUJUI' => 'approved', 'REJECTED' => 'rejected', 'DITOLAK' => 'rejected', 'PENDING' => 'submitted', 'MENUNGGU' => 'submitted', 'SUBMITTED' => 'submitted'];
+
+    public function __construct(private AttendanceImport $reader, private WorkCalendarService $calendar, private AnnualLeaveService $leave) {}
+
+    public function process(User $actor, UploadedFile $file, ?string $confirmedPlan): array
+    {
+        $summary = ['total' => 0, 'ready' => 0, 'attendance_changed' => 0, 'attendance_overwritten' => 0, 'by_type' => [], 'by_status' => [], 'skipped' => [], 'issues' => []];
+        $rows = $this->read($file, $summary);
+        $process = function () use ($actor, $rows, $summary, $confirmedPlan): array {
+            [$result, $plan] = $this->plan($actor, $rows, $summary, $confirmedPlan !== null);
+            $fingerprint = hash('sha256', serialize($plan));
+            if ($confirmedPlan !== null) {
+                if (! hash_equals($confirmedPlan, $fingerprint)) {
+                    throw ValidationException::withMessages(['file' => 'Data SEMAR berubah setelah pengecekan. Buat pratinjau baru.']);
+                }
+                $this->apply($actor, $plan, $result);
+            }
+
+            return [...$result, 'fingerprint' => $fingerprint];
+        };
+
+        return $confirmedPlan === null ? $process() : DB::transaction($process, 3);
+    }
+
+    private function read(UploadedFile $file, array &$summary): array
+    {
+        $sheet = $this->reader->excelRows($file->getPathname(), 32);
+        $headers = array_map(fn ($value) => mb_strtolower(trim((string) $value)), $sheet->current() ?? []);
+        $columns = [];
+        foreach (self::HEADERS as $heading) {
+            $key = mb_strtolower($heading);
+            $indexes = array_keys($headers, $key, true);
+            if (count($indexes) > 1 || ($indexes === [] && in_array($heading, ['ID pegawai', 'Jenis pengajuan', 'Status'], true))) {
+                throw ValidationException::withMessages(['file' => 'Periksa kolom '.$heading.' pada file Excel.']);
+            }
+            $columns[$key] = $indexes[0] ?? null;
+        }
+        if ($columns['tanggal absensi'] === null && $columns['tanggal mulai'] === null) {
+            throw ValidationException::withMessages(['file' => 'File harus memiliki kolom Tanggal absensi atau Tanggal mulai.']);
+        }
+        $rows = [];
+        $seen = [];
+        $sourceRow = 1;
+        for ($sheet->next(); $sheet->valid(); $sheet->next()) {
+            $sourceRow++;
+            $raw = $sheet->current();
+            $cells = array_map(fn (?int $index) => $index === null ? null : ($raw[$index] ?? null), $columns);
+            if (! array_filter($cells, fn ($value) => trim((string) $value) !== '')) {
+                continue;
+            }
+            $summary['total']++;
+            $number = $sourceRow;
+            $typeCode = strtoupper(str_replace([' ', '-'], '_', trim((string) $cells['jenis pengajuan'])));
+            $status = self::STATUSES[strtoupper(trim((string) $cells['status']))] ?? null;
+            $type = self::TYPES[$typeCode] ?? null;
+            $id = mb_strtolower(trim((string) $cells['id pegawai']));
+            if ($type === null || $status === null || $id === '') {
+                $this->skip($summary, $number, 'Jenis, status, atau ID pegawai tidak valid.');
+
+                continue;
+            }
+            $startValue = $type === 'koreksi'
+                ? ($cells['tanggal absensi'] ?: $cells['tanggal mulai'])
+                : ($cells['tanggal mulai'] ?: $cells['tanggal absensi']);
+            $start = $this->date($startValue);
+            $end = $this->date($cells['tanggal selesai'] ?: $startValue);
+            if (! $start || ! $end || $end->lt($start) || $end->gt($start->addDays(365))
+                || (in_array($type, ['cuti', 'koreksi'], true) && $start->year !== $end->year)
+                || ($type === 'koreksi' && ! $start->eq($end))) {
+                $this->skip($summary, $number, 'Tanggal atau periode pengajuan tidak valid.');
+
+                continue;
+            }
+            $entry = $exit = null;
+            if ($type === 'koreksi') {
+                $part = strtoupper(str_replace([' ', '-'], '_', trim((string) $cells['bagian koreksi'])));
+                $allowEntry = in_array($part, ['', 'BOTH', 'CHECK_IN', 'CLOCK_IN'], true);
+                $allowExit = in_array($part, ['', 'BOTH', 'CHECK_OUT', 'CLOCK_OUT'], true);
+                $entry = $allowEntry ? $this->clock($start, $cells['jam clock in'], false) : null;
+                $exit = $allowExit ? $this->clock($start, $cells['jam clock out'], true) : null;
+                if ((! $allowEntry && ! $allowExit)
+                    || ($allowEntry && $cells['jam clock in'] !== null && trim((string) $cells['jam clock in']) !== '' && ! $entry)
+                    || ($allowExit && $cells['jam clock out'] !== null && trim((string) $cells['jam clock out']) !== '' && ! $exit)) {
+                    $this->skip($summary, $number, 'Bagian koreksi atau format jam tidak valid.');
+
+                    continue;
+                }
+                if ($status !== 'rejected' && ! $entry && ! $exit) {
+                    $this->skip($summary, $number, 'Jam untuk bagian koreksi yang dipilih kosong.');
+
+                    continue;
+                }
+                if ($entry && $exit && $exit->lte($entry)) {
+                    $this->skip($summary, $number, 'Clock Out di Excel tidak setelah Clock In.');
+
+                    continue;
+                }
+            }
+            $sourceId = trim((string) $cells['id pengajuan']);
+            if ($sourceId !== '' && isset($seen[$sourceId])) {
+                $this->skip($summary, $number, 'ID pengajuan duplikat dalam file.');
+
+                continue;
+            }
+            if ($sourceId !== '') {
+                $seen[$sourceId] = true;
+            }
+            $rows[] = [
+                'row' => $number, 'identifier' => $id, 'source_id' => $sourceId, 'source_type' => $typeCode,
+                'type' => $type, 'status' => $status, 'start' => $start->toDateString(), 'end' => $end->toDateString(),
+                'entry' => $entry?->toIso8601String(), 'exit' => $exit?->toIso8601String(),
+                'reason' => trim((string) $cells['alasan']) ?: 'Impor pengajuan '.$typeCode,
+                'note' => trim((string) $cells['catatan admin']),
+                'submitted_at' => $this->historyTime($cells['diajukan pada']),
+                'reviewed_at' => $this->historyTime($cells['ditinjau pada']),
+            ];
+        }
+
+        usort($rows, fn (array $left, array $right): int => [
+            $left['reviewed_at'] ?? $left['submitted_at'] ?? '', $left['row'],
+        ] <=> [
+            $right['reviewed_at'] ?? $right['submitted_at'] ?? '', $right['row'],
+        ]);
+
+        return $rows;
+    }
+
+    private function plan(User $actor, array $rows, array $result, bool $lock): array
+    {
+        if ($rows === []) {
+            return [$result, []];
+        }
+        $employeeIndex = [];
+        foreach (Employee::query()->select('id', 'nip', 'simpeg_id')->cursor() as $employee) {
+            foreach ([$employee->nip, $employee->simpeg_id, $employee->ssoEmployeeId()] as $value) {
+                $key = mb_strtolower(trim((string) $value));
+                if ($key !== '') {
+                    $employeeIndex[$key] = array_key_exists($key, $employeeIndex) && $employeeIndex[$key] !== $employee->id ? null : $employee->id;
+                }
+            }
+        }
+        $ids = array_values(array_unique(array_filter(array_map(fn (array $row) => $employeeIndex[$row['identifier']] ?? null, $rows))));
+        $staffQuery = Employee::whereIntegerInRaw('id', $ids)->orderBy('id');
+        $staff = ($lock ? $staffQuery->lockForUpdate() : $staffQuery)->get(['id', 'office_id', 'nip', 'name', 'position'])->keyBy('id');
+        $from = min(array_column($rows, 'start'));
+        $to = max(array_column($rows, 'end'));
+        $offices = DB::table('offices')->when(! Access::global($actor), fn ($query) => $query->whereIntegerInRaw('id', Access::officeIds($actor)))->pluck('name', 'id');
+        $placements = DB::table('employee_assignments')->whereIntegerInRaw('employee_id', $ids)
+            ->where('valid_from', '<=', $to)->where(fn ($query) => $query->whereNull('valid_until')->orWhere('valid_until', '>=', $from))
+            ->orderByDesc('valid_from')->orderByDesc('id')->get()->groupBy('employee_id');
+        $requestQuery = EmployeeRequest::whereIntegerInRaw('employee_id', $ids)
+            ->where(fn ($query) => $query->where(fn ($period) => $period->where('start_date', '<=', $to)->where('end_date', '>=', $from))
+                ->orWhereNotNull('details->ruang_hadir_id'));
+        $requests = ($lock ? $requestQuery->lockForUpdate() : $requestQuery)
+            ->get(['id', 'employee_id', 'type', 'status', 'start_date', 'end_date', 'details'])->groupBy('employee_id');
+        $sessionsQuery = AttendanceSession::whereIntegerInRaw('employee_id', $ids)->whereBetween('work_date', [$from, $to]);
+        $sessions = ($lock ? $sessionsQuery->lockForUpdate() : $sessionsQuery)->get();
+        $sessionsByDay = [];
+        foreach ($sessions as $session) {
+            $sessionsByDay[$session->employee_id][$session->work_date] = $session;
+        }
+
+        $daysByEmployee = [];
+        foreach ($rows as $row) {
+            $id = $employeeIndex[$row['identifier']] ?? null;
+            if ($id !== null) {
+                $daysByEmployee[$id][] = $row['start'];
+                $daysByEmployee[$id][] = $row['end'];
+            }
+        }
+        $schedules = [];
+        foreach (collect($daysByEmployee)->groupBy(fn (array $dates) => min($dates).'|'.max($dates), preserveKeys: true) as $period => $employees) {
+            [$first, $last] = explode('|', $period);
+            foreach ($this->calendar->ranges($staff->only($employees->keys()->all()), $first, $last, includeFlexible: false, useCurrentWeeklyFallback: true) as $id => $days) {
+                $schedules[$id] = array_column($days, null, 'work_date');
+            }
+        }
+        $annualType = DB::table('leave_types')->find(AnnualLeaveService::ANNUAL_TYPE_ID);
+        $plan = [];
+        $plannedRequests = [];
+        foreach ($rows as $row) {
+            $employee = $staff->get($employeeIndex[$row['identifier']] ?? 0);
+            if (! $employee) {
+                $this->skip($result, $row['row'], 'ID pegawai tidak ditemukan atau ambigu.');
+
+                continue;
+            }
+            $employeeId = $employee->id;
+            $existing = ($requests[$employeeId] ?? collect())->concat($plannedRequests[$employeeId] ?? []);
+            $officeId = $this->officeOn($employee, $placements[$employeeId] ?? collect(), $row['start']);
+            if (! $offices->has($officeId)) {
+                $this->skip($result, $row['row'], 'Penempatan tidak ditemukan atau di luar cakupan akses.');
+
+                continue;
+            }
+            if ($existing->contains(fn (EmployeeRequest $request) => $this->duplicates($request, $row))) {
+                $this->skip($result, $row['row'], 'Pengajuan sudah tercatat atau bertumpang tindih dengan pengajuan aktif.');
+
+                continue;
+            }
+            if ($row['type'] === 'cuti' && ! $annualType) {
+                $this->skip($result, $row['row'], 'Master cuti tahunan belum tersedia.');
+
+                continue;
+            }
+            $days = $schedules[$employeeId] ?? [];
+            $attendance = $this->attendancePlan($row, $employee, $offices, $placements[$employeeId] ?? collect(), $sessionsByDay[$employeeId] ?? [], $days);
+            if (is_string($attendance)) {
+                $this->skip($result, $row['row'], $attendance);
+
+                continue;
+            }
+            $duration = $row['type'] === 'cuti'
+                ? count(array_filter(array_keys($days), fn (string $date) => $date >= $row['start'] && $date <= $row['end']))
+                : (int) CarbonImmutable::parse($row['start'])->diffInDays(CarbonImmutable::parse($row['end'])) + 1;
+            if ($duration === 0) {
+                $this->skip($result, $row['row'], 'Jadwal hari kerja untuk menghitung durasi cuti tidak tersedia.');
+
+                continue;
+            }
+            $attributes = [
+                'employee_id' => $employeeId, 'office_id' => $officeId, 'approver_id' => $actor->id, 'type' => $row['type'],
+                'status' => $row['status'], 'start_date' => $row['start'], 'end_date' => $row['end'], 'duration' => $duration,
+                'reason' => $row['reason'],
+                ...($row['submitted_at'] ? ['created_at' => $row['submitted_at']] : []),
+                'details' => [
+                    'import_source' => 'ruang_hadir', 'ruang_hadir_id' => $row['source_id'], 'ruang_hadir_type' => $row['source_type'],
+                    ...($row['type'] === 'cuti' ? ['leave_type_id' => $annualType->id, 'leave_type_name' => $annualType->name] : []),
+                    ...($row['type'] === 'koreksi' ? ['proposed_check_in' => $row['entry'], 'proposed_check_out' => $row['exit']] : []),
+                ],
+            ];
+            $plannedRequests[$employeeId][] = new EmployeeRequest($attributes);
+            foreach ($attendance as $date => $change) {
+                $current = $sessionsByDay[$employeeId][$date] ?? null;
+                $sessionsByDay[$employeeId][$date] = ($current ? clone $current : new AttendanceSession)->fill($change['after']);
+            }
+            $plan[] = ['request' => $attributes, 'note' => $row['note'], 'reviewed_at' => $row['reviewed_at'], 'attendance' => $attendance];
+            $result['ready']++;
+            $result['attendance_changed'] += count($attendance);
+            $result['attendance_overwritten'] += count(array_filter($attendance, fn (array $change): bool => $change['before'] !== null));
+            $result['by_type'][$row['type']] = ($result['by_type'][$row['type']] ?? 0) + 1;
+            $result['by_status'][$row['status']] = ($result['by_status'][$row['status']] ?? 0) + 1;
+        }
+
+        return [$result, $plan];
+    }
+
+    private function officeOn(Employee $employee, Collection $placements, string $date): int
+    {
+        return (int) ($placements->first(fn (object $placement) => $placement->valid_from <= $date && ($placement->valid_until === null || $placement->valid_until >= $date))?->office_id ?? $employee->office_id);
+    }
+
+    private function duplicates(EmployeeRequest $request, array $row): bool
+    {
+        if ($row['source_id'] !== '' && ($request->details['ruang_hadir_id'] ?? null) === $row['source_id']) {
+            return true;
+        }
+        if ($row['type'] === 'koreksi') {
+            return $request->type === 'koreksi' && $request->start_date === $row['start'] && $request->status === $row['status']
+                && ($row['status'] === 'submitted' || (
+                    ($request->details['proposed_check_in'] ?? null) === $row['entry']
+                    && ($request->details['proposed_check_out'] ?? null) === $row['exit']
+                ));
+        }
+
+        return $request->type !== 'koreksi' && in_array($request->type, ['cuti', 'sakit', 'izin'], true)
+            && (($request->type === $row['type'] && $request->status === $row['status'] && $request->start_date === $row['start'] && $request->end_date === $row['end'])
+                || (in_array($request->status, ['approved', 'submitted'], true) && in_array($row['status'], ['approved', 'submitted'], true)
+                    && $request->start_date <= $row['end'] && $request->end_date >= $row['start']));
+    }
+
+    private function attendancePlan(array $row, Employee $employee, Collection $offices, Collection $placements, array $sessions, array $schedules): array|string
+    {
+        if ($row['status'] !== 'approved') {
+            return [];
+        }
+        $changes = [];
+        $today = today('Asia/Jakarta')->toDateString();
+        for ($day = CarbonImmutable::parse($row['start']); $day->toDateString() <= $row['end']; $day = $day->addDay()) {
+            $date = $day->toDateString();
+            $session = $sessions[$date] ?? null;
+            $schedule = $session?->schedule_snapshot ?: (isset($schedules[$date]) ? $this->calendar->snapshot($schedules[$date]) : ['work_date' => $date]);
+            $dayOffice = (int) ($session?->employee_snapshot['office_id'] ?? $this->officeOn($employee, $placements, $date));
+            if (! $offices->has($dayOffice)) {
+                return 'Ada tanggal dengan penempatan di luar cakupan akses.';
+            }
+            if ($row['type'] === 'koreksi') {
+                $entry = $row['entry'] ? CarbonImmutable::parse($row['entry']) : $session?->check_in_at;
+                $exit = $row['exit'] ? CarbonImmutable::parse($row['exit']) : $session?->check_out_at;
+                if (($entry && $exit && $exit->lte($entry)) || $entry?->isFuture() || $exit?->isFuture()) {
+                    return 'Jam koreksi bentrok dengan catatan SEMAR atau belum terjadi.';
+                }
+                [$late, $early] = isset($schedule['start'], $schedule['end']) ? AttendanceService::timingMinutes($schedule, $entry, $exit) : [0, 0];
+                $status = in_array($session?->status, ['cuti', 'sakit', 'izin'], true) ? $session->status : ($late > 0 ? 'terlambat' : 'hadir');
+                $values = [
+                    'check_in_at' => $entry?->setTimezone(config('app.timezone'))->toDateTimeString(),
+                    'check_out_at' => $exit?->setTimezone(config('app.timezone'))->toDateTimeString(),
+                    'status' => $status, 'late_minutes' => $status === 'terlambat' ? $late : 0,
+                    'early_minutes' => in_array($status, ['hadir', 'terlambat'], true) ? $early : 0,
+                ];
+            } else {
+                if (! $session && ($date >= $today || ! isset($schedules[$date]))) {
+                    continue;
+                }
+                $values = ['status' => $row['type'], 'late_minutes' => 0, 'early_minutes' => 0];
+            }
+            $fields = array_keys($values);
+            $before = $session ? array_intersect_key($session->getAttributes(), $values) : null;
+            if ($before !== null && collect($fields)->every(fn (string $key) => ($before[$key] ?? null) === $values[$key])) {
+                continue;
+            }
+            $changes[$date] = [
+                'before' => $before,
+                'after' => $session ? $values : [
+                    ...$values, 'employee_id' => $employee->id, 'work_date' => $date,
+                    'schedule_snapshot' => [...$schedule, 'source' => 'request_import'],
+                    'employee_snapshot' => ['name' => $employee->name, 'nip' => $employee->nip, 'office_id' => $dayOffice, 'office_name' => $offices[$dayOffice]],
+                ],
+            ];
+        }
+
+        return $changes;
+    }
+
+    private function apply(User $actor, array $plan, array $summary): void
+    {
+        foreach ($plan as $item) {
+            $data = $item['request'];
+            $balance = $data['type'] === 'cuti' && $data['status'] === 'approved'
+                ? $this->leave->lockedBalance($data['employee_id'], (int) substr($data['start_date'], 0, 4))
+                : null;
+            $request = EmployeeRequest::create($data);
+            if ($balance) {
+                DB::table('leave_balances')->where('id', $balance->id)->update(['days' => max(0, $balance->days - $request->duration), 'updated_at' => now()]);
+                DB::table('leave_ledger')->insert(['leave_balance_id' => $balance->id, 'employee_request_id' => $request->id, 'change' => -$request->duration, 'created_at' => now(), 'updated_at' => now()]);
+            }
+            if ($request->status !== 'submitted') {
+                DB::table('approval_actions')->insert(['employee_request_id' => $request->id, 'user_id' => $actor->id, 'decision' => $request->status, 'note' => $item['note'] ?: 'Diimpor dari Ruang Hadir.', 'created_at' => $item['reviewed_at'] ?? now(), 'updated_at' => now()]);
+            }
+            foreach ($item['attendance'] as $date => $change) {
+                $session = AttendanceSession::updateOrCreate(['employee_id' => $request->employee_id, 'work_date' => $date], $change['after']);
+                Access::audit($actor, 'attendance.correct', (string) $session->id, ['before' => $change['before'], 'after' => $change['after'], 'request_id' => $request->id, 'source' => 'request_import']);
+            }
+        }
+        if ($plan !== []) {
+            Access::audit($actor, 'request.import', 'employee_requests', array_intersect_key($summary, array_flip(['total', 'ready', 'attendance_changed', 'attendance_overwritten', 'by_type', 'by_status', 'skipped'])));
+        }
+    }
+
+    private function date(mixed $value): ?CarbonImmutable
+    {
+        if ((is_int($value) || is_float($value)) && $value >= 1 && $value < 100000) {
+            $value = Date::excelToDateTimeObject($value)->format('Y-m-d');
+        }
+        if (! is_string($value) || ! preg_match('/^(\d{4})-(\d{2})-(\d{2})(?:[T ].*)?$/D', trim($value), $parts)
+            || (int) $parts[1] < 2020 || ! checkdate((int) $parts[2], (int) $parts[3], (int) $parts[1])) {
+            return null;
+        }
+
+        return CarbonImmutable::parse(substr(trim($value), 0, 10), 'Asia/Jakarta');
+    }
+
+    private function clock(CarbonImmutable $day, mixed $value, bool $allowNextDay): ?CarbonImmutable
+    {
+        if (is_int($value) || is_float($value)) {
+            if ($value < 0 || $value >= 100000) {
+                return null;
+            }
+            $value = $value < 1 ? gmdate('H:i:s', (int) round($value * 86400)) : Date::excelToDateTimeObject($value)->format('Y-m-d H:i:s');
+        }
+        if (! is_string($value) || ! preg_match('/^(?:(\d{4}-\d{2}-\d{2})[T ])?([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d)(?:\.\d+)?)?$/D', trim($value), $parts)) {
+            return null;
+        }
+        $date = $parts[1] ?: $day->toDateString();
+        if ($date !== $day->toDateString() && (! $allowNextDay || $date !== $day->addDay()->toDateString())) {
+            return null;
+        }
+
+        return CarbonImmutable::parse($date.' '.$parts[2].':'.$parts[3].':'.($parts[4] ?? '00'), 'Asia/Jakarta');
+    }
+
+    private function historyTime(mixed $value): ?string
+    {
+        $day = $this->date($value);
+        $time = $day ? $this->clock($day, $value, false) : null;
+
+        return $time?->setTimezone(config('app.timezone'))->toDateTimeString();
+    }
+
+    private function skip(array &$result, int $row, string $message): void
+    {
+        $result['skipped'][$message] = ($result['skipped'][$message] ?? 0) + 1;
+        if (count($result['issues']) < 50) {
+            $result['issues'][] = ['row' => $row, 'message' => $message];
+        }
+    }
+}

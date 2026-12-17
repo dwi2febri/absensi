@@ -176,7 +176,7 @@ class ReportService
                 ->groupBy('employee_id', 'work_date');
             foreach ($cases as $key => $condition) {
                 $bindings = $key === 'no_clock_out' ? [AttendanceService::OVERNIGHT_POSITION, now('UTC')->subHours(24)->toDateTimeString()] : [];
-                $daily->selectRaw("MAX(CASE WHEN {$condition} THEN 1 ELSE 0 END) AS {$key}", $bindings);
+                $daily->selectRaw("MAX(CASE WHEN status NOT IN ('cuti', 'sakit', 'izin') AND ({$condition}) THEN 1 ELSE 0 END) AS {$key}", $bindings);
             }
             foreach ($daily->get() as $day) {
                 $snapshot = json_decode($day->employee_snapshot ?? '{}', true) ?? [];
@@ -242,7 +242,10 @@ class ReportService
             ->when($filters['employee_id'] ?? null, fn ($query, $id) => $query->where('employee_requests.employee_id', $id))
             ->when($weekly === null, fn ($query) => $query->where(fn ($scheduled) => $scheduled
                 ->whereExists(DB::table('work_schedules')->whereColumn('employee_id', 'employee_requests.employee_id')->where('work_date', $date))
-                ->orWhereExists($this->calendar->customSchedulesOn($date, 'employee_requests.employee_id'))));
+                ->orWhereExists($this->calendar->customSchedulesOn($date, 'employee_requests.employee_id'))
+                ->orWhere(fn ($imported) => $imported->where('employee_requests.details->import_source', 'ruang_hadir')
+                    ->whereExists(DB::table('attendance_sessions')->whereColumn('employee_id', 'employee_requests.employee_id')
+                        ->whereColumn('status', 'employee_requests.type')->where('work_date', $date)))));
     }
 
     public function attendanceExceeds(User $user, array $filters, int $limit): bool

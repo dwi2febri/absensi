@@ -14,6 +14,7 @@ use Generator;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
+use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 use PhpOffice\PhpSpreadsheet\Reader\Exception as SpreadsheetReadException;
 use PhpOffice\PhpSpreadsheet\Reader\IReadFilter;
 use PhpOffice\PhpSpreadsheet\Reader\Xlsx;
@@ -396,7 +397,7 @@ class AttendanceImport
         }
     }
 
-    private function excelRows(string $path): Generator
+    public function excelRows(string $path, int $maxColumns = 4): Generator
     {
         $archive = new ZipArchive;
         if ($archive->open($path) !== true) {
@@ -417,8 +418,8 @@ class AttendanceImport
         $reader = new Xlsx;
         try {
             $info = $reader->listWorksheetInfo($path)[0] ?? null;
-            if (! $info || $info['totalColumns'] > 4) {
-                throw ValidationException::withMessages(['file' => 'Gunakan empat kolom pada template Excel.']);
+            if (! $info || $info['totalColumns'] > $maxColumns) {
+                throw ValidationException::withMessages(['file' => $maxColumns === 4 ? 'Gunakan empat kolom pada template Excel.' : 'Jumlah kolom melebihi batas template Excel.']);
             }
             if ($info['totalRows'] > self::EXCEL_MAX_ROWS + 1) {
                 throw ValidationException::withMessages([
@@ -426,6 +427,7 @@ class AttendanceImport
                 ]);
             }
             $reader->setLoadSheetsOnly($info['worksheetName'])->setReadDataOnly(true)->setReadEmptyCells(false);
+            $lastColumn = Coordinate::stringFromColumnIndex(max(1, $info['totalColumns']));
             $lastRow = max(1, $info['totalRows']);
             for ($first = 1; $first <= $lastRow; $first = $last + 1) {
                 $last = min($lastRow, $first + self::EXCEL_BATCH_ROWS - 1);
@@ -440,7 +442,7 @@ class AttendanceImport
                 });
                 $book = $reader->load($path);
                 try {
-                    yield from $book->getActiveSheet()->rangeToArrayYieldRows("A{$first}:D{$last}", null, false, false);
+                    yield from $book->getActiveSheet()->rangeToArrayYieldRows("A{$first}:{$lastColumn}{$last}", null, false, false);
                 } finally {
                     $book->disconnectWorksheets();
                 }

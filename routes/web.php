@@ -4,6 +4,7 @@ use App\Http\Controllers\AdminController;
 use App\Http\Controllers\AndroidReleaseController;
 use App\Http\Controllers\ApkCatalogController;
 use App\Http\Controllers\AttendanceImportController;
+use App\Http\Controllers\AttendanceRequestImportController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\ReportController;
 use App\Http\Controllers\StorageController;
@@ -52,6 +53,8 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::get('/admin/attendance/{attendance}/detail', [AdminController::class, 'attendanceDetail'])->name('attendance.detail');
     Route::get('/admin/attendance/import/template', [AttendanceImportController::class, 'template'])->name('attendance.import.template');
     Route::post('/admin/attendance/import', [AttendanceImportController::class, 'store'])->name('attendance.import.store');
+    Route::get('/admin/attendance/import-requests/template', [AttendanceRequestImportController::class, 'template'])->name('attendance.requests-import.template');
+    Route::post('/admin/attendance/import-requests', [AttendanceRequestImportController::class, 'store'])->name('attendance.requests-import.store');
     Route::put('/admin/attendance/{attendance}/times', [AdminController::class, 'updateAttendanceTimes'])->name('attendance.times.update');
     Route::get('/admin/attendance-events/{event}/photo', [AdminController::class, 'attendancePhoto'])->name('attendance.photo');
     Route::get('/admin/location-assignment-options', [AdminController::class, 'locationAssignmentOptions'])->name('locations.options');
