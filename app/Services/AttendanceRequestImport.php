@@ -21,6 +21,8 @@ class AttendanceRequestImport
 
     private const STATUSES = ['APPROVED' => 'approved', 'DISETUJUI' => 'approved', 'REJECTED' => 'rejected', 'DITOLAK' => 'rejected', 'PENDING' => 'submitted', 'MENUNGGU' => 'submitted', 'SUBMITTED' => 'submitted'];
 
+    private const EMPLOYEE_BATCH_SIZE = 150;
+
     public function __construct(private AttendanceImport $reader, private WorkCalendarService $calendar, private AnnualLeaveService $leave) {}
 
     public function process(User $actor, UploadedFile $file, ?string $confirmedPlan): array
@@ -160,12 +162,39 @@ class AttendanceRequestImport
                 }
             }
         }
-        $ids = array_values(array_unique(array_filter(array_map(fn (array $row) => $employeeIndex[$row['identifier']] ?? null, $rows))));
+        $byEmployee = [];
+        foreach ($rows as $row) {
+            $employeeId = $employeeIndex[$row['identifier']] ?? null;
+            if ($employeeId === null) {
+                $this->skip($result, $row['row'], 'ID pegawai tidak ditemukan atau ambigu.');
+
+                continue;
+            }
+            $byEmployee[$employeeId][] = $row;
+        }
+        ksort($byEmployee, SORT_NUMERIC);
+        $offices = DB::table('offices')->when(! Access::global($actor), fn ($query) => $query->whereIntegerInRaw('id', Access::officeIds($actor)))->pluck('name', 'id');
+        $annualType = DB::table('leave_types')->find(AnnualLeaveService::ANNUAL_TYPE_ID);
+        $plan = [];
+        foreach (array_chunk($byEmployee, self::EMPLOYEE_BATCH_SIZE, preserve_keys: true) as $batch) {
+            foreach ($this->planBatch($actor, $batch, $offices, $annualType, $result, $lock) as $item) {
+                $plan[] = $item;
+            }
+        }
+        usort($result['issues'], fn (array $left, array $right): int => $left['row'] <=> $right['row']);
+
+        return [$result, $plan];
+    }
+
+    /** @param array<int, list<array>> $byEmployee */
+    private function planBatch(User $actor, array $byEmployee, Collection $offices, ?object $annualType, array &$result, bool $lock): iterable
+    {
+        $ids = array_keys($byEmployee);
         $staffQuery = Employee::whereIntegerInRaw('id', $ids)->orderBy('id');
         $staff = ($lock ? $staffQuery->lockForUpdate() : $staffQuery)->get(['id', 'office_id', 'nip', 'name', 'position'])->keyBy('id');
+        $rows = array_merge(...array_values($byEmployee));
         $from = min(array_column($rows, 'start'));
         $to = max(array_column($rows, 'end'));
-        $offices = DB::table('offices')->when(! Access::global($actor), fn ($query) => $query->whereIntegerInRaw('id', Access::officeIds($actor)))->pluck('name', 'id');
         $placements = DB::table('employee_assignments')->whereIntegerInRaw('employee_id', $ids)
             ->where('valid_from', '<=', $to)->where(fn ($query) => $query->whereNull('valid_until')->orWhere('valid_until', '>=', $from))
             ->orderByDesc('valid_from')->orderByDesc('id')->get()->groupBy('employee_id');
@@ -175,95 +204,95 @@ class AttendanceRequestImport
         $requests = ($lock ? $requestQuery->lockForUpdate() : $requestQuery)
             ->get(['id', 'employee_id', 'type', 'status', 'start_date', 'end_date', 'details'])->groupBy('employee_id');
         $sessionsQuery = AttendanceSession::whereIntegerInRaw('employee_id', $ids)->whereBetween('work_date', [$from, $to]);
-        $sessions = ($lock ? $sessionsQuery->lockForUpdate() : $sessionsQuery)->get();
+        $sessions = ($lock ? $sessionsQuery->lockForUpdate() : $sessionsQuery)->get([
+            'employee_id', 'work_date', 'status', 'check_in_at', 'check_out_at', 'late_minutes', 'early_minutes', 'employee_snapshot', 'schedule_snapshot',
+        ]);
         $sessionsByDay = [];
         foreach ($sessions as $session) {
             $sessionsByDay[$session->employee_id][$session->work_date] = $session;
         }
 
         $daysByEmployee = [];
-        foreach ($rows as $row) {
-            $id = $employeeIndex[$row['identifier']] ?? null;
-            if ($id !== null) {
-                $daysByEmployee[$id][] = $row['start'];
-                $daysByEmployee[$id][] = $row['end'];
-            }
+        foreach ($byEmployee as $id => $employeeRows) {
+            $first = min(array_column($employeeRows, 'start'));
+            $last = max(array_column($employeeRows, 'end'));
+            $daysByEmployee[$id] = $first.'|'.$last;
         }
+        $shareWindow = CarbonImmutable::parse($from)->addDays(62)->gte(CarbonImmutable::parse($to));
+        $windows = collect($daysByEmployee)->groupBy(fn (string $period): string => $shareWindow ? $from.'|'.$to : $period, preserveKeys: true);
         $schedules = [];
-        foreach (collect($daysByEmployee)->groupBy(fn (array $dates) => min($dates).'|'.max($dates), preserveKeys: true) as $period => $employees) {
+        foreach ($windows as $period => $employees) {
             [$first, $last] = explode('|', $period);
             foreach ($this->calendar->ranges($staff->only($employees->keys()->all()), $first, $last, includeFlexible: false, useCurrentWeeklyFallback: true) as $id => $days) {
                 $schedules[$id] = array_column($days, null, 'work_date');
             }
         }
-        $annualType = DB::table('leave_types')->find(AnnualLeaveService::ANNUAL_TYPE_ID);
-        $plan = [];
-        $plannedRequests = [];
-        foreach ($rows as $row) {
-            $employee = $staff->get($employeeIndex[$row['identifier']] ?? 0);
+        foreach ($byEmployee as $employeeId => $employeeRows) {
+            $employee = $staff->get($employeeId);
             if (! $employee) {
-                $this->skip($result, $row['row'], 'ID pegawai tidak ditemukan atau ambigu.');
+                foreach ($employeeRows as $row) {
+                    $this->skip($result, $row['row'], 'ID pegawai tidak ditemukan atau ambigu.');
+                }
 
                 continue;
             }
-            $employeeId = $employee->id;
-            $existing = ($requests[$employeeId] ?? collect())->concat($plannedRequests[$employeeId] ?? []);
-            $officeId = $this->officeOn($employee, $placements[$employeeId] ?? collect(), $row['start']);
-            if (! $offices->has($officeId)) {
-                $this->skip($result, $row['row'], 'Penempatan tidak ditemukan atau di luar cakupan akses.');
+            $existing = $requests[$employeeId] ?? collect();
+            foreach ($employeeRows as $row) {
+                $officeId = $this->officeOn($employee, $placements[$employeeId] ?? collect(), $row['start']);
+                if (! $offices->has($officeId)) {
+                    $this->skip($result, $row['row'], 'Penempatan tidak ditemukan atau di luar cakupan akses.');
 
-                continue;
-            }
-            if ($existing->contains(fn (EmployeeRequest $request) => $this->duplicates($request, $row))) {
-                $this->skip($result, $row['row'], 'Pengajuan sudah tercatat atau bertumpang tindih dengan pengajuan aktif.');
+                    continue;
+                }
+                if ($existing->contains(fn (EmployeeRequest $request) => $this->duplicates($request, $row))) {
+                    $this->skip($result, $row['row'], 'Pengajuan sudah tercatat atau bertumpang tindih dengan pengajuan aktif.');
 
-                continue;
-            }
-            if ($row['type'] === 'cuti' && ! $annualType) {
-                $this->skip($result, $row['row'], 'Master cuti tahunan belum tersedia.');
+                    continue;
+                }
+                if ($row['type'] === 'cuti' && ! $annualType) {
+                    $this->skip($result, $row['row'], 'Master cuti tahunan belum tersedia.');
 
-                continue;
-            }
-            $days = $schedules[$employeeId] ?? [];
-            $attendance = $this->attendancePlan($row, $employee, $offices, $placements[$employeeId] ?? collect(), $sessionsByDay[$employeeId] ?? [], $days);
-            if (is_string($attendance)) {
-                $this->skip($result, $row['row'], $attendance);
+                    continue;
+                }
+                $days = $schedules[$employeeId] ?? [];
+                $attendance = $this->attendancePlan($row, $employee, $offices, $placements[$employeeId] ?? collect(), $sessionsByDay[$employeeId] ?? [], $days);
+                if (is_string($attendance)) {
+                    $this->skip($result, $row['row'], $attendance);
 
-                continue;
-            }
-            $duration = $row['type'] === 'cuti'
-                ? count(array_filter(array_keys($days), fn (string $date) => $date >= $row['start'] && $date <= $row['end']))
-                : (int) CarbonImmutable::parse($row['start'])->diffInDays(CarbonImmutable::parse($row['end'])) + 1;
-            if ($duration === 0) {
-                $this->skip($result, $row['row'], 'Jadwal hari kerja untuk menghitung durasi cuti tidak tersedia.');
+                    continue;
+                }
+                $duration = $row['type'] === 'cuti'
+                    ? count(array_filter(array_keys($days), fn (string $date) => $date >= $row['start'] && $date <= $row['end']))
+                    : (int) CarbonImmutable::parse($row['start'])->diffInDays(CarbonImmutable::parse($row['end'])) + 1;
+                if ($duration === 0) {
+                    $this->skip($result, $row['row'], 'Jadwal hari kerja untuk menghitung durasi cuti tidak tersedia.');
 
-                continue;
+                    continue;
+                }
+                $attributes = [
+                    'employee_id' => $employeeId, 'office_id' => $officeId, 'approver_id' => $actor->id, 'type' => $row['type'],
+                    'status' => $row['status'], 'start_date' => $row['start'], 'end_date' => $row['end'], 'duration' => $duration,
+                    'reason' => $row['reason'],
+                    ...($row['submitted_at'] ? ['created_at' => $row['submitted_at']] : []),
+                    'details' => [
+                        'import_source' => 'ruang_hadir', 'ruang_hadir_id' => $row['source_id'], 'ruang_hadir_type' => $row['source_type'],
+                        ...($row['type'] === 'cuti' ? ['leave_type_id' => $annualType->id, 'leave_type_name' => $annualType->name] : []),
+                        ...($row['type'] === 'koreksi' ? ['proposed_check_in' => $row['entry'], 'proposed_check_out' => $row['exit']] : []),
+                    ],
+                ];
+                $existing->push(new EmployeeRequest($attributes));
+                foreach ($attendance as $date => $change) {
+                    $current = $sessionsByDay[$employeeId][$date] ?? null;
+                    $sessionsByDay[$employeeId][$date] = ($current ? clone $current : new AttendanceSession)->fill($change['after']);
+                }
+                yield ['request' => $attributes, 'note' => $row['note'], 'reviewed_at' => $row['reviewed_at'], 'attendance' => $attendance];
+                $result['ready']++;
+                $result['attendance_changed'] += count($attendance);
+                $result['attendance_overwritten'] += count(array_filter($attendance, fn (array $change): bool => $change['before'] !== null));
+                $result['by_type'][$row['type']] = ($result['by_type'][$row['type']] ?? 0) + 1;
+                $result['by_status'][$row['status']] = ($result['by_status'][$row['status']] ?? 0) + 1;
             }
-            $attributes = [
-                'employee_id' => $employeeId, 'office_id' => $officeId, 'approver_id' => $actor->id, 'type' => $row['type'],
-                'status' => $row['status'], 'start_date' => $row['start'], 'end_date' => $row['end'], 'duration' => $duration,
-                'reason' => $row['reason'],
-                ...($row['submitted_at'] ? ['created_at' => $row['submitted_at']] : []),
-                'details' => [
-                    'import_source' => 'ruang_hadir', 'ruang_hadir_id' => $row['source_id'], 'ruang_hadir_type' => $row['source_type'],
-                    ...($row['type'] === 'cuti' ? ['leave_type_id' => $annualType->id, 'leave_type_name' => $annualType->name] : []),
-                    ...($row['type'] === 'koreksi' ? ['proposed_check_in' => $row['entry'], 'proposed_check_out' => $row['exit']] : []),
-                ],
-            ];
-            $plannedRequests[$employeeId][] = new EmployeeRequest($attributes);
-            foreach ($attendance as $date => $change) {
-                $current = $sessionsByDay[$employeeId][$date] ?? null;
-                $sessionsByDay[$employeeId][$date] = ($current ? clone $current : new AttendanceSession)->fill($change['after']);
-            }
-            $plan[] = ['request' => $attributes, 'note' => $row['note'], 'reviewed_at' => $row['reviewed_at'], 'attendance' => $attendance];
-            $result['ready']++;
-            $result['attendance_changed'] += count($attendance);
-            $result['attendance_overwritten'] += count(array_filter($attendance, fn (array $change): bool => $change['before'] !== null));
-            $result['by_type'][$row['type']] = ($result['by_type'][$row['type']] ?? 0) + 1;
-            $result['by_status'][$row['status']] = ($result['by_status'][$row['status']] ?? 0) + 1;
         }
-
-        return [$result, $plan];
     }
 
     private function officeOn(Employee $employee, Collection $placements, string $date): int
