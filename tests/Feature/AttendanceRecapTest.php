@@ -33,7 +33,7 @@ class AttendanceRecapTest extends TestCase
             'name' => 'Pegawai Uji Semua Cabang '.$number,
             'office_name' => 'Kantor Cabang Pengujian',
             'work_days' => 1, 'attendance_days' => 1, 'absent' => 0, 'late_clock_in' => 0, 'early_clock_out' => 0,
-            'no_clock_in' => 0, 'no_clock_out' => 1, 'sakit' => 0, 'cuti' => 0,
+            'no_clock_in' => 0, 'no_clock_out' => 1, 'sakit' => 0, 'cuti' => 0, 'izin' => 0, 'unrecorded' => 0,
         ]);
         $path = $disk->path('rekap-semua-cabang.pdf');
         app(ReportWriter::class)->write(new User, ['view' => 'recap', 'from' => '2026-12-14', 'to' => '2026-12-14'], 'pdf', $path, $rows);
@@ -84,6 +84,10 @@ class AttendanceRecapTest extends TestCase
             EmployeeRequest::create(['employee_id' => $employee->id, 'office_id' => $office->id, 'approver_id' => $admin->id,
                 'type' => $type, 'status' => $status, 'start_date' => '2026-11-30', 'end_date' => $end, 'reason' => 'Keperluan pegawai']);
         }
+        EmployeeRequest::create(['employee_id' => $staff[0]->id, 'office_id' => $office->id, 'approver_id' => $admin->id,
+            'type' => 'izin', 'status' => 'approved', 'start_date' => '2026-12-02', 'end_date' => '2026-12-02', 'reason' => 'Dinas luar']);
+        AttendanceSession::create(['employee_id' => $staff[0]->id, 'work_date' => '2026-12-02', 'status' => 'hadir',
+            'check_in_at' => '2026-12-02 00:45:00', 'schedule_snapshot' => [], 'employee_snapshot' => ['office_id' => $office->id]]);
         Employee::factory()->create();
         $this->travelTo(CarbonImmutable::parse('2026-12-02 12:00:00', 'Asia/Jakarta'));
         $this->withoutVite();
@@ -96,11 +100,16 @@ class AttendanceRecapTest extends TestCase
                 $this->assertSame(1, $employees[$staff[1]->id]['attendance_days']);
                 $this->assertSame(1, $employees[$staff[2]->id]['attendance_days']);
                 $this->assertSame(1, $employees[$staff[0]->id]['absent']);
+                $this->assertSame(1, $employees[$staff[0]->id]['izin']);
+                $this->assertSame(1, $employees[$staff[0]->id]['unrecorded']);
                 $this->assertSame(1, $employees[$staff[1]->id]['late_clock_in']);
                 $this->assertSame(1, $employees[$staff[1]->id]['early_clock_out']);
                 $this->assertSame(1, $employees[$staff[2]->id]['no_clock_out']);
                 $this->assertSame(1, $employees[$staff[3]->id]['sakit']);
                 $this->assertSame(2, $employees[$staff[4]->id]['cuti']);
+                foreach ($employees as $row) {
+                    $this->assertSame($row['work_days'], array_sum(array_intersect_key($row, array_flip(['attendance_days', 'absent', 'sakit', 'cuti', 'izin', 'unrecorded']))));
+                }
 
                 return true;
             }));
@@ -171,6 +180,7 @@ class AttendanceRecapTest extends TestCase
 
         $this->assertSame(2, $row['work_days']);
         $this->assertSame(0, $row['attendance_days']);
+        $this->assertSame(2, $row['unrecorded']);
         $this->assertSame([], $calendar->range($employee, '2026-11-21', '2026-11-22'));
     }
 
@@ -199,9 +209,9 @@ class AttendanceRecapTest extends TestCase
             $book = IOFactory::load($path);
             $sheet = $book->getActiveSheet();
             $this->assertSame(52, $sheet->getHighestRow());
-            $this->assertSame(['NIP', 'Pegawai', 'Kantor', 'Hari kerja', 'Kehadiran', 'Absent', 'Late Clock In', 'Early Clock Out', 'No Clock In', 'No Clock Out', 'Sakit', 'Cuti'], $sheet->rangeToArray('A1:L1')[0]);
+            $this->assertSame(['NIP', 'Pegawai', 'Kantor', 'Hari kerja', 'Kehadiran', 'Absent', 'Sakit', 'Cuti', 'Izin', 'Belum tercatat', 'Late Clock In', 'Early Clock Out', 'No Clock In', 'No Clock Out'], $sheet->rangeToArray('A1:N1')[0]);
             $this->assertSame($recorded->nip, $sheet->getCell('A2')->getValue());
-            $this->assertSame([0, 1, 0, 1, 1, 0, 0, 0, 0], $sheet->rangeToArray('D2:L2', null, true, false)[0]);
+            $this->assertSame(array_fill(0, 11, 0), $sheet->rangeToArray('D2:N2', null, true, false)[0]);
             $this->assertNotContains($excluded->nip, array_column($sheet->toArray(), 0));
             $book->disconnectWorksheets();
         } finally {

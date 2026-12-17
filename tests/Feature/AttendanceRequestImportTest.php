@@ -7,6 +7,7 @@ use App\Models\Employee;
 use App\Models\EmployeeRequest;
 use App\Models\Shift;
 use App\Models\User;
+use App\Models\WorkSchedule;
 use App\Services\AttendanceRequestImport;
 use App\Services\ReportService;
 use App\Services\WorkCalendarService;
@@ -26,6 +27,10 @@ class AttendanceRequestImportTest extends TestCase
         $this->travelTo(now()->setDate(2026, 12, 17));
         $admin = User::factory()->create(['role' => 'super_admin']);
         $employee = Employee::factory()->create(['nip' => 'EMP-001']);
+        $shift = Shift::create(['name' => 'Pagi', 'start_time' => '07:45', 'end_time' => '16:00', 'grace_minutes' => 0]);
+        foreach (['2026-12-14', '2026-12-15'] as $date) {
+            WorkSchedule::create(['employee_id' => $employee->id, 'shift_id' => $shift->id, 'work_date' => $date]);
+        }
         $session = $this->attendanceSession($employee, '2026-12-15');
         $leaveDay = $this->attendanceSession($employee, '2026-12-14');
         $rejectedDay = $this->attendanceSession($employee, '2026-12-13');
@@ -62,6 +67,7 @@ class AttendanceRequestImportTest extends TestCase
 
         $recap = app(ReportService::class)->attendanceRecap($admin, ['from' => '2026-12-14', 'to' => '2026-12-15', 'employee_id' => $employee->id])->first();
         $this->assertSame(1, $recap['attendance_days']);
+        $this->assertSame(1, $recap['sakit']);
 
         $this->postJson(route('attendance.requests-import.store'), ['file' => $upload()])
             ->assertOk()->assertJsonPath('ready', 0)->assertJsonPath('preview_token', null);

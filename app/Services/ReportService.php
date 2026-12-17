@@ -145,91 +145,86 @@ class ReportService
     {
         unset($filters['status'], $filters['similarity_range']);
         $officeIds = $this->offices($user, $filters);
-        $counts = array_fill_keys(['work_days', 'attendance_days', 'absent', 'late_clock_in', 'early_clock_out', 'no_clock_in', 'no_clock_out', 'sakit', 'cuti'], 0);
-        $rows = [];
-        $addEmployee = function (int $id, string $name, string $nip, string $office) use (&$rows, $counts): void {
-            $rows[$id] ??= ['employee_id' => $id, 'name' => $name, 'nip' => $nip, 'office_name' => $office, ...$counts];
-        };
-        $staff = Employee::query()->join('offices', 'offices.id', '=', 'employees.office_id')
-            ->whereIn('employees.office_id', $officeIds)->where('employees.active', true)
-            ->when(trim($filters['q'] ?? ''), fn ($query, $search) => $query->where('employees.name', 'like', '%'.$search.'%'))
-            ->when($filters['employee_id'] ?? null, fn ($query, $id) => $query->where('employees.id', $id))
-            ->get(['employees.id', 'employees.name', 'employees.nip', 'offices.name as office_name']);
-        foreach ($staff as $employee) {
-            $addEmployee($employee->id, $employee->name, $employee->nip, $employee->office_name);
-        }
-        $cases = [
-            'attendance_days' => "check_in_at IS NOT NULL OR check_out_at IS NOT NULL OR LOWER(JSON_EXTRACT(schedule_snapshot, '$.source')) IN ('import_presence', '\"import_presence\"')",
-            'absent' => "status = 'alpha'",
-            'late_clock_in' => 'late_minutes > 0',
-            'early_clock_out' => 'early_minutes > 0',
-            'no_clock_in' => 'check_in_at IS NULL',
-            'no_clock_out' => "check_in_at IS NOT NULL AND check_out_at IS NULL AND
-                (COALESCE(LOWER(JSON_EXTRACT(schedule_snapshot, '$.overnight_checkout')),
-                    CASE WHEN LOWER(JSON_EXTRACT(schedule_snapshot, '$.flexible')) IN ('1', 'true')
-                        AND EXISTS (SELECT 1 FROM employees WHERE employees.id = recap_rows.employee_id AND LOWER(TRIM(employees.position)) = ?)
-                        THEN 'true' ELSE 'false' END) NOT IN ('1', 'true') OR check_in_at < ?)",
-        ];
-        foreach ($this->attendanceQueries($user, $filters) as $query) {
-            $daily = DB::query()->fromSub($query->reorder(), 'recap_rows')->select('employee_id', 'work_date')
-                ->selectRaw('MAX(employee_name) AS employee_name, MAX(nip) AS nip, MAX(office_name) AS office_name, MAX(employee_snapshot) AS employee_snapshot')
-                ->groupBy('employee_id', 'work_date');
-            foreach ($cases as $key => $condition) {
-                $bindings = $key === 'no_clock_out' ? [AttendanceService::OVERNIGHT_POSITION, now('UTC')->subHours(24)->toDateTimeString()] : [];
-                $daily->selectRaw("MAX(CASE WHEN status NOT IN ('cuti', 'sakit', 'izin') AND ({$condition}) THEN 1 ELSE 0 END) AS {$key}", $bindings);
-            }
-            foreach ($daily->get() as $day) {
-                $snapshot = json_decode($day->employee_snapshot ?? '{}', true) ?? [];
-                $addEmployee((int) $day->employee_id, $day->employee_name ?? $snapshot['name'] ?? '-', $day->nip ?? $snapshot['nip'] ?? '-', $day->office_name ?? $snapshot['office_name'] ?? '-');
-                foreach (array_keys($cases) as $key) {
-                    $rows[$day->employee_id][$key] += (int) $day->{$key};
+        $offices = Office::withTrashed()->whereIntegerInRaw('id', $officeIds)->pluck('name', 'id');
+        $from = $filters['from'];
+        $to = $filters['to'];
+        $placements = DB::table('employee_assignments')->where('valid_from', '<=', $to)
+            ->where(fn (Query $query) => $query->whereNull('valid_until')->orWhere('valid_until', '>=', $from));
+        $sessions = $this->sessions($user, $filters);
+        $leaveTypes = ['cuti', 'sakit', 'izin'];
+        $approved = EmployeeRequest::whereIntegerInRaw('office_id', $officeIds)->where('status', 'approved')
+            ->whereIn('type', $leaveTypes)->where('start_date', '<=', $to)->where('end_date', '>=', $from);
+        $staff = Employee::query()->select('id', 'office_id', 'active', 'name', 'nip', 'position', 'created_at')
+            ->when(trim($filters['q'] ?? ''), fn (Builder $query, string $search) => $query->whereLike('name', '%'.$search.'%'))
+            ->when($filters['employee_id'] ?? null, fn (Builder $query, int $id) => $query->whereKey($id))
+            ->where(function (Builder $query) use ($officeIds, $placements, $sessions, $approved): void {
+                $query->where(fn (Builder $active) => $active->where('active', true)->where(fn (Builder $placed) => $placed
+                    ->whereIntegerInRaw('office_id', $officeIds)
+                    ->orWhereIn('id', (clone $placements)->whereIntegerInRaw('office_id', $officeIds)->select('employee_id'))))
+                    ->orWhereIn('id', (clone $sessions)->select('employee_id'))
+                    ->orWhereIn('id', (clone $approved)->select('employee_id'));
+            });
+        $today = today('Asia/Jakarta')->toDateString();
+        $overnightCutoff = now()->subHours(24);
+        $rows = collect();
+        $staff->chunkById(150, function (Collection $employees) use ($rows, $offices, $placements, $sessions, $approved, $leaveTypes, $today, $overnightCutoff, $from, $to): void {
+            $employees = $employees->keyBy('id');
+            $ids = $employees->keys()->all();
+            $history = (clone $placements)->whereIntegerInRaw('employee_id', $ids)
+                ->orderByDesc('valid_from')->orderByDesc('id')->get()->groupBy('employee_id');
+            $dailySessions = (clone $sessions)->whereIntegerInRaw('employee_id', $ids)
+                ->get(['employee_id', 'work_date', 'status', 'check_in_at', 'check_out_at', 'late_minutes', 'early_minutes', 'employee_snapshot', 'schedule_snapshot'])
+                ->groupBy('employee_id')->map(fn (Collection $days) => $days->keyBy('work_date'));
+            $leaveByEmployee = (clone $approved)->whereIntegerInRaw('employee_id', $ids)
+                ->orderByDesc('id')->get(['employee_id', 'type', 'start_date', 'end_date'])->groupBy('employee_id');
+            foreach ($this->calendar->ranges($employees, $from, $to, useCurrentWeeklyFallback: true) as $id => $schedule) {
+                $employee = $employees[$id];
+                $officeName = $offices->get($employee->office_id);
+                $employeeHistory = $history[$id] ?? collect();
+                $employeeSessions = $dailySessions[$id] ?? collect();
+                $employeeLeave = $leaveByEmployee[$id] ?? collect();
+                $registered = $employee->created_at?->setTimezone('Asia/Jakarta')->toDateString();
+                $counts = array_fill_keys(['work_days', 'attendance_days', 'absent', 'sakit', 'cuti', 'izin', 'unrecorded', 'late_clock_in', 'early_clock_out', 'no_clock_in', 'no_clock_out'], 0);
+                foreach ($schedule as $day) {
+                    $date = $day['work_date'];
+                    $session = $employeeSessions->get($date);
+                    $placement = $employeeHistory->first(fn (object $item): bool => $item->valid_from <= $date && ($item->valid_until === null || $item->valid_until >= $date));
+                    $officeId = $placement?->office_id ?? $session?->employee_snapshot['office_id'] ?? $employee->office_id;
+                    if (! $offices->has($officeId)) {
+                        continue;
+                    }
+                    $officeName = $offices[$officeId];
+                    $counts['work_days']++;
+                    $leave = $date <= $today ? $employeeLeave->first(fn (EmployeeRequest $item): bool => $item->start_date <= $date && $item->end_date >= $date) : null;
+                    if ($date <= $today && in_array($session?->status, $leaveTypes, true)) {
+                        $counts[$session->status]++;
+                    } elseif ($leave) {
+                        $counts[$leave->type]++;
+                    } elseif ($date <= $today && $session && $session->status !== 'alpha' && ($session->check_in_at || $session->check_out_at
+                        || ($session->schedule_snapshot['source'] ?? null) === 'import_presence')) {
+                        $counts['attendance_days']++;
+                        $counts['late_clock_in'] += (int) ($session->late_minutes > 0);
+                        $counts['early_clock_out'] += (int) ($session->early_minutes > 0);
+                        $counts['no_clock_in'] += (int) ($session->check_in_at === null && $session->check_out_at !== null);
+                        $overnight = $session->schedule_snapshot['overnight_checkout'] ?? $day['overnight_checkout'] ?? false;
+                        $counts['no_clock_out'] += (int) ($session->check_in_at && $session->check_out_at === null
+                            && (! $overnight || $session->check_in_at->lt($overnightCutoff)));
+                    } elseif ($date < $today && ($session?->status === 'alpha' || ($employee->active && ($registered === null || $registered <= $date) && empty($day['flexible'])))) {
+                        $counts['absent']++;
+                        $counts['no_clock_in']++;
+                    } else {
+                        $counts['unrecorded']++;
+                    }
                 }
-            }
-        }
-        $to = min($filters['to'], today('Asia/Jakarta')->toDateString());
-        if ($to >= $filters['from']) {
-            foreach ($this->calendar->workingDates($filters['from'], $to) as $date => $weekly) {
-                $approved = $this->approvedAbsencesOn($date, $weekly, $officeIds, $filters)
-                    ->join('offices', 'offices.id', '=', 'employee_requests.office_id')
-                    ->whereIn('employee_requests.type', ['sakit', 'cuti'])
-                    ->select('employee_requests.employee_id', 'employees.name', 'employees.nip')
-                    ->selectRaw("MAX(offices.name) AS office_name, MAX(CASE WHEN employee_requests.type = 'sakit' THEN 1 ELSE 0 END) AS sakit, MAX(CASE WHEN employee_requests.type = 'cuti' THEN 1 ELSE 0 END) AS cuti")
-                    ->groupBy('employee_requests.employee_id', 'employees.name', 'employees.nip')->get();
-                foreach ($approved as $leave) {
-                    $addEmployee((int) $leave->employee_id, $leave->name, $leave->nip, $leave->office_name);
-                    $rows[$leave->employee_id]['sakit'] += (int) $leave->sakit;
-                    $rows[$leave->employee_id]['cuti'] += (int) $leave->cuti;
+                if ($officeName === null && $employeeSessions->isEmpty() && $employeeLeave->isEmpty()) {
+                    continue;
                 }
+                $rows->push(['employee_id' => $id, 'name' => $employee->name, 'nip' => $employee->nip,
+                    'office_name' => $officeName ?? $employeeSessions->first()?->employee_snapshot['office_name'] ?? '-', ...$counts]);
             }
-        }
+        }, column: 'id');
 
-        foreach ($this->scheduledWorkDayCounts(array_keys($rows), $officeIds, $filters['from'], $filters['to']) as $id => $count) {
-            $rows[$id]['work_days'] = $count;
-        }
-
-        return collect($rows)->sortBy([['name', 'asc'], ['employee_id', 'asc']])->values();
-    }
-
-    /** @return iterable<int, int> */
-    private function scheduledWorkDayCounts(array $employeeIds, array $officeIds, string $from, string $to): iterable
-    {
-        $employees = Employee::whereIntegerInRaw('id', $employeeIds)->get(['id', 'office_id', 'position'])->keyBy('id');
-        $placements = DB::table('employee_assignments')->whereIntegerInRaw('employee_id', $employeeIds)
-            ->orderByDesc('valid_from')->orderByDesc('id')->get(['employee_id', 'office_id', 'valid_from', 'valid_until'])->groupBy('employee_id');
-        $offices = array_fill_keys($officeIds, true);
-        foreach ($this->calendar->ranges($employees, $from, $to, useCurrentWeeklyFallback: true) as $id => $schedule) {
-            $employee = $employees[$id];
-            $history = $placements[$id] ?? null;
-            $count = 0;
-            foreach ($schedule as $day) {
-                $date = $day['work_date'];
-                $office = $history?->first(
-                    fn (object $placement): bool => $placement->valid_from <= $date && ($placement->valid_until === null || $placement->valid_until >= $date)
-                )?->office_id ?? $employee->office_id;
-                $count += (int) isset($offices[$office]);
-            }
-            yield $id => $count;
-        }
+        return $rows->sortBy([['name', 'asc'], ['employee_id', 'asc']])->values();
     }
 
     private function approvedAbsencesOn(string $date, ?array $weekly, array $officeIds, array $filters): Builder

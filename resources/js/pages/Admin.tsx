@@ -120,7 +120,7 @@ function EmployeeSearch({value, onSearch, includeNip = false}: {value: string; o
 }
 
 function AttendanceRecap({rows}: {rows: any}) {
-    const columns = [['Hari kerja','work_days'],['Kehadiran','attendance_days'],['Absent','absent'],['Late Clock In','late_clock_in'],['Early Clock Out','early_clock_out'],['No Clock In','no_clock_in'],['No Clock Out','no_clock_out'],['Sakit','sakit'],['Cuti','cuti']];
+    const columns = [['Hari kerja','work_days'],['Kehadiran','attendance_days'],['Absent','absent'],['Sakit','sakit'],['Cuti','cuti'],['Izin','izin'],['Belum tercatat','unrecorded'],['Late Clock In','late_clock_in'],['Early Clock Out','early_clock_out'],['No Clock In','no_clock_in'],['No Clock Out','no_clock_out']];
     return <>
         <section className="panel">
             <div className="panel-heading"><div><h2>Rekap kehadiran</h2><p>Jumlah hari per pegawai sesuai kantor dan periode yang dipilih.</p></div></div>
@@ -134,7 +134,7 @@ function AttendanceRecap({rows}: {rows: any}) {
             </DataTable>
             <Pagination rows={rows}/>
         </section>
-        <div className="info-line"><Info size={16}/>Dihitung per pegawai per hari. Sakit dan Cuti hanya dari pengajuan disetujui pada hari kerja hingga hari ini. Absent dihitung setelah pergantian hari; No Clock In termasuk Absent.</div>
+        <div className="info-line"><Info size={16}/>Hari kerja = Kehadiran + Absent + Sakit + Cuti + Izin + Belum tercatat. Empat kolom jam di kanan adalah indikator tambahan.</div>
     </>;
 }
 

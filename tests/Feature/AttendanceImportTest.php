@@ -5,7 +5,9 @@ namespace Tests\Feature;
 use App\Models\AttendanceSession;
 use App\Models\Employee;
 use App\Models\EmployeeRequest;
+use App\Models\Shift;
 use App\Models\User;
+use App\Models\WorkSchedule;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
@@ -24,6 +26,7 @@ class AttendanceImportTest extends TestCase
     {
         $admin = User::factory()->create(['role' => 'admin_sdm', 'all_offices' => false]);
         $employee = Employee::factory()->create(['nip' => '100-001', 'simpeg_id' => 'api:00123']);
+        $this->scheduleDays($employee, ['2026-12-14', '2026-12-15']);
         $outside = Employee::factory()->create(['nip' => '100-002']);
         DB::table('user_offices')->insert(['user_id' => $admin->id, 'office_id' => $employee->office_id]);
         $session = $this->attendanceSession($employee, ['check_out_at' => '2026-12-15 10:00:00']);
@@ -177,6 +180,7 @@ class AttendanceImportTest extends TestCase
     {
         $admin = User::factory()->create(['role' => 'super_admin']);
         $employee = Employee::factory()->create(['nip' => '100-001']);
+        $this->scheduleDays($employee, ['2026-12-12', '2026-12-14']);
         $existing = $this->attendanceSession($employee, ['check_in_at' => '2026-12-15 00:30:00']);
         $original = $existing->getRawOriginal();
         $leave = EmployeeRequest::create([
@@ -224,6 +228,14 @@ class AttendanceImportTest extends TestCase
             ->assertOk()->assertJsonPath('presence_only', 0)->assertJsonPath('filled', 0);
         $this->assertDatabaseCount('attendance_sessions', 3);
         $this->assertDatabaseCount('audit_logs', 1);
+    }
+
+    private function scheduleDays(Employee $employee, array $dates): void
+    {
+        $shift = Shift::create(['name' => 'Pagi', 'start_time' => '07:45', 'end_time' => '16:00', 'grace_minutes' => 0]);
+        foreach ($dates as $date) {
+            WorkSchedule::create(['employee_id' => $employee->id, 'shift_id' => $shift->id, 'work_date' => $date]);
+        }
     }
 
     private function attendanceSession(Employee $employee, array $attributes = []): AttendanceSession

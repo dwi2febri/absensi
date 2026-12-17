@@ -24,10 +24,11 @@ class ReportWriter
         $isRecap = ($filters['view'] ?? null) === 'recap';
         if ($isRecap) {
             $rows = ($recap ?? app(ReportService::class)->attendanceRecap($user, $filters))->map(fn (array $employee) => [
-                $employee['nip'], $employee['name'], $employee['office_name'], $employee['work_days'], $employee['attendance_days'], $employee['absent'], $employee['late_clock_in'],
-                $employee['early_clock_out'], $employee['no_clock_in'], $employee['no_clock_out'], $employee['sakit'], $employee['cuti'],
+                $employee['nip'], $employee['name'], $employee['office_name'], $employee['work_days'], $employee['attendance_days'], $employee['absent'],
+                $employee['sakit'], $employee['cuti'], $employee['izin'] ?? 0, $employee['unrecorded'] ?? 0,
+                $employee['late_clock_in'], $employee['early_clock_out'], $employee['no_clock_in'], $employee['no_clock_out'],
             ]);
-            $headers = ['NIP', 'Pegawai', 'Kantor', 'Hari kerja', 'Kehadiran', 'Absent', 'Late Clock In', 'Early Clock Out', 'No Clock In', 'No Clock Out', 'Sakit', 'Cuti'];
+            $headers = ['NIP', 'Pegawai', 'Kantor', 'Hari kerja', 'Kehadiran', 'Absent', 'Sakit', 'Cuti', 'Izin', 'Belum tercatat', 'Late Clock In', 'Early Clock Out', 'No Clock In', 'No Clock Out'];
         }
         if ($format === 'pdf') {
             $this->writePdf($rows, $headers, $filters, $path, $isRecap);
@@ -72,7 +73,7 @@ class ReportWriter
         $bodyWidth = $canvas->get_width() - 2 * $margin;
         $bottom = $canvas->get_height() - 40;
         $columnFractions = $isRecap
-            ? [0.08, 0.19, 0.14, 0.067, 0.073, 0.052, 0.072, 0.075, 0.072, 0.075, 0.052, 0.052]
+            ? [0.07, 0.17, 0.12, 0.059, 0.064, 0.05, 0.048, 0.048, 0.047, 0.077, 0.071, 0.072, 0.05, 0.054]
             : [0.09, 0.085, 0.145, 0.13, 0.1375, 0.1375, 0.065, 0.08, 0.08, 0.05];
         $widths = array_map(fn (float $fraction): float => $fraction * $bodyWidth, $columnFractions);
         $title = 'SEMAR BKK Jateng - '.($isRecap ? 'Rekap kehadiran per pegawai' : 'Laporan kehadiran');
