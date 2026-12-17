@@ -43,10 +43,18 @@ class AttendanceImportController extends Controller
             'file' => ['required', 'file', 'extensions:csv,xlsx', 'mimes:csv,txt,xlsx', 'max:20480'],
             'preview_token' => ['nullable', 'string', 'max:1024'],
             'record_without_times' => ['sometimes', 'boolean'],
+            'include_approved_leave' => ['sometimes', 'boolean'],
+            'corrections' => ['sometimes', 'array', 'max:100'],
+            'corrections.*' => ['required', 'string', 'max:19'],
         ]);
         $file = $data['file'];
         $recordWithoutTimes = (bool) ($data['record_without_times'] ?? false);
-        $fingerprint = $actor->id.':'.hash_file('sha256', $file->getPathname()).':'.(int) $recordWithoutTimes;
+        $includeApprovedLeave = (bool) ($data['include_approved_leave'] ?? false);
+        $corrections = $data['corrections'] ?? [];
+        ksort($corrections);
+        $fingerprint = $actor->id.':'.hash_file('sha256', $file->getPathname()).':'.hash('sha256', serialize([
+            $recordWithoutTimes, $includeApprovedLeave, $corrections,
+        ]));
         $token = $data['preview_token'] ?? null;
         if ($token !== null) {
             try {
@@ -60,7 +68,7 @@ class AttendanceImportController extends Controller
         }
 
         return response()->json([
-            ...$import->process($actor, $file, $token !== null, $recordWithoutTimes),
+            ...$import->process($actor, $file, $token !== null, $recordWithoutTimes, $includeApprovedLeave, $corrections),
             'applied' => $token !== null,
             'preview_token' => $token === null ? Crypt::encryptString($fingerprint) : null,
         ]);

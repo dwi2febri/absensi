@@ -32,11 +32,18 @@ class AttendanceImport
 
     private const EXCEL_BATCH_ROWS = 10_000;
 
-    /** @return array{total: int, filled: int, created: int, current_office: int, presence_only: int, presence_only_rows: int, skipped: array<string, int>} */
-    public function process(User $actor, UploadedFile $file, bool $apply, bool $recordWithoutTimes = false): array
+    /**
+     * @param  array<int, string>  $corrections
+     * @return array{total: int, filled: int, created: int, current_office: int, presence_only: int, presence_only_rows: int, approved_leave_rows: int, skipped: array<string, int>, order_conflicts: list<array>}
+     */
+    public function process(User $actor, UploadedFile $file, bool $apply, bool $recordWithoutTimes = false, bool $includeApprovedLeave = false, array $corrections = []): array
     {
         $employees = [];
-        foreach (Employee::query()->select('id', 'nip', 'simpeg_id')->cursor() as $employee) {
+        $employeeNames = [];
+        foreach (Employee::query()->select('id', 'nip', 'simpeg_id', 'name')->cursor() as $employee) {
+            if (! $apply) {
+                $employeeNames[$employee->id] = ['name' => $employee->name, 'nip' => $employee->nip];
+            }
             foreach ([$employee->nip, $employee->simpeg_id, $employee->ssoEmployeeId()] as $identifier) {
                 $key = mb_strtolower(trim($identifier));
                 if ($key !== '') {
@@ -46,8 +53,9 @@ class AttendanceImport
             }
         }
 
-        $totals = ['total' => 0, 'filled' => 0, 'created' => 0, 'current_office' => 0, 'presence_only' => 0, 'presence_only_rows' => 0, 'skipped' => []];
+        $totals = ['total' => 0, 'filled' => 0, 'created' => 0, 'current_office' => 0, 'presence_only' => 0, 'presence_only_rows' => 0, 'approved_leave_rows' => 0, 'skipped' => [], 'order_conflicts' => []];
         $proposals = [];
+        $sourceRows = [];
         $matchedEmployees = [];
         $wib = new DateTimeZone('Asia/Jakarta');
         $storageTimezone = new DateTimeZone(config('app.timezone'));
@@ -55,9 +63,16 @@ class AttendanceImport
         $today = now($wib)->toDateString();
         foreach ($this->rows($file) as [$identifier, $date, $action, $time]) {
             $totals['total']++;
+            $row = $totals['total'];
             $action = strtoupper(str_replace([' ', '-'], '_', trim($action)));
             $column = preg_match('/^(?:CHECK|CLOCK)_(IN|OUT)$/D', $action, $parts) ? self::COLUMNS[$parts[1]] : null;
-            $timestamp = $column ? $this->timestamp($date, $time, $column, $wib) : null;
+            $timestamp = $column ? $this->timestamp($date, $corrections[$row] ?? $time, $column, $wib) : null;
+            if (isset($corrections[$row])) {
+                if (! $timestamp || $timestamp->getTimestamp() > $now) {
+                    throw ValidationException::withMessages(['corrections' => 'Jam koreksi tidak valid. Gunakan HH:MM atau YYYY-MM-DD HH:MM dalam WIB.']);
+                }
+                unset($corrections[$row]);
+            }
             $employeeId = $employees[mb_strtolower(trim($identifier))] ?? null;
             if (! $timestamp || $timestamp->getTimestamp() > $now) {
                 if ($recordWithoutTimes && $employeeId !== null && $date <= $today && $this->workDay($date, $wib) !== null) {
@@ -90,10 +105,16 @@ class AttendanceImport
                 continue;
             }
             $proposals[$date][$employeeId][$column] = $value;
+            if (! $apply) {
+                $sourceRows[$date][$employeeId][$column] = $row;
+            }
+        }
+        if ($corrections !== []) {
+            throw ValidationException::withMessages(['corrections' => 'Baris koreksi tidak ditemukan dalam file.']);
         }
 
         ksort($proposals);
-        $process = function () use ($actor, $proposals, $apply, $totals, $matchedEmployees, $recordWithoutTimes): array {
+        $process = function () use ($actor, $proposals, $sourceRows, $employeeNames, $apply, $totals, $matchedEmployees, $recordWithoutTimes, $includeApprovedLeave): array {
             $result = $totals;
             if ($apply) {
                 $ids = array_keys($matchedEmployees);
@@ -105,7 +126,7 @@ class AttendanceImport
             $offices = Office::withTrashed()->whereIntegerInRaw('id', app(ReportService::class)->offices($actor, []))->pluck('name', 'id')->all();
             foreach ($proposals as $date => $byEmployee) {
                 foreach (array_chunk($byEmployee, 500, preserve_keys: true) as $batch) {
-                    $this->fillSessions($date, $batch, $offices, $apply, $recordWithoutTimes, $result);
+                    $this->fillSessions($date, $batch, $sourceRows[$date] ?? [], $employeeNames, $offices, $apply, $recordWithoutTimes, $includeApprovedLeave, $result);
                 }
             }
             if ($apply && ($result['filled'] > 0 || $result['presence_only'] > 0)) {
@@ -118,7 +139,7 @@ class AttendanceImport
         return $apply ? DB::transaction($process, 3) : $process();
     }
 
-    private function fillSessions(string $date, array $batch, array $offices, bool $apply, bool $recordWithoutTimes, array &$result): void
+    private function fillSessions(string $date, array $batch, array $sourceRows, array $employeeNames, array $offices, bool $apply, bool $recordWithoutTimes, bool $includeApprovedLeave, array &$result): void
     {
         $query = AttendanceSession::where('work_date', $date)->whereIntegerInRaw('employee_id', array_keys($batch))->orderBy('id');
         $sessions = ($apply ? $query->lockForUpdate() : $query)
@@ -162,6 +183,9 @@ class AttendanceImport
             $exit = $changes['check_out_at'] ?? $session->getRawOriginal('check_out_at');
             if ($entry && $exit && $exit <= $entry) {
                 $this->skip($result, 'order', count($changes));
+                if (! $apply) {
+                    $this->addOrderConflict($result, $date, $employeeNames[$employeeId]['name'], $employeeNames[$employeeId]['nip'], $entry, $exit, array_intersect_key($sourceRows[$employeeId], $changes));
+                }
 
                 continue;
             }
@@ -179,11 +203,11 @@ class AttendanceImport
             $result['filled'] += count($changes);
         }
         if ($missing !== []) {
-            $this->createSessions($date, $missing, $offices, $apply, $recordWithoutTimes, $result);
+            $this->createSessions($date, $missing, $sourceRows, $offices, $apply, $recordWithoutTimes, $includeApprovedLeave, $result);
         }
     }
 
-    private function createSessions(string $date, array $missing, array $offices, bool $apply, bool $recordWithoutTimes, array &$result): void
+    private function createSessions(string $date, array $missing, array $sourceRows, array $offices, bool $apply, bool $recordWithoutTimes, bool $includeApprovedLeave, array &$result): void
     {
         $placement = DB::table('employee_assignments')->select('office_id')
             ->whereColumn('employee_id', 'employees.id')->where('valid_from', '<=', $date)
@@ -209,7 +233,8 @@ class AttendanceImport
 
                 continue;
             }
-            if ($onLeave->has($id)) {
+            $hasApprovedLeave = $onLeave->has($id);
+            if ($hasApprovedLeave && (! $includeApprovedLeave || $changes === [])) {
                 $this->skip($result, 'leave', $rowCount);
 
                 continue;
@@ -220,6 +245,9 @@ class AttendanceImport
             if ($presenceOnly) {
                 if (! $recordWithoutTimes) {
                     $this->skip($result, 'order', count($changes));
+                    if (! $apply && $entry && $exit) {
+                        $this->addOrderConflict($result, $date, $employee->name, $employee->nip, $entry, $exit, array_intersect_key($sourceRows[$id], $changes));
+                    }
 
                     continue;
                 }
@@ -250,7 +278,28 @@ class AttendanceImport
             $result['created']++;
             $result['current_office'] += $employee->historical_office_id === null ? 1 : 0;
             $result['filled'] += count($changes);
+            if ($hasApprovedLeave) {
+                $result['approved_leave_rows'] += count($changes);
+            }
         }
+    }
+
+    /** @param array<string, int> $rows */
+    private function addOrderConflict(array &$result, string $date, string $name, string $nip, string $entry, string $exit, array $rows): void
+    {
+        if (count($result['order_conflicts']) >= 50) {
+            return;
+        }
+
+        $result['order_conflicts'][] = [
+            'date' => $date,
+            'name' => $name,
+            'nip' => $nip,
+            'entry' => CarbonImmutable::parse($entry, config('app.timezone'))->setTimezone('Asia/Jakarta')->format('Y-m-d H:i:s'),
+            'exit' => CarbonImmutable::parse($exit, config('app.timezone'))->setTimezone('Asia/Jakarta')->format('Y-m-d H:i:s'),
+            'entry_row' => $rows['check_in_at'] ?? null,
+            'exit_row' => $rows['check_out_at'] ?? null,
+        ];
     }
 
     private function skip(array &$result, string $reason, int $count = 1): void

@@ -78,6 +78,54 @@ class AttendanceImportTest extends TestCase
         $this->assertDatabaseCount('audit_logs', 1);
     }
 
+    public function test_import_can_fill_approved_leave_dates_and_correct_conflicts_without_overwriting_saved_times(): void
+    {
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $employee = Employee::factory()->create(['nip' => '100-009']);
+        $session = $this->attendanceSession($employee, ['check_in_at' => '2026-12-15 09:05:00']);
+        $leave = EmployeeRequest::create([
+            'employee_id' => $employee->id, 'office_id' => $employee->office_id, 'approver_id' => $admin->id,
+            'type' => 'cuti', 'status' => 'approved', 'start_date' => '2026-12-14', 'end_date' => '2026-12-14',
+            'duration' => 1, 'reason' => 'Cuti uji',
+        ]);
+        $this->travelTo(now()->setDate(2026, 12, 17));
+        $url = route('attendance.import.store');
+        $upload = fn () => UploadedFile::fake()->createWithContent('kehadiran.csv', implode("\n", [
+            'ID pegawai,Tanggal absensi,Aksi absensi,Jam tercatat',
+            '100-009,2026-12-15,Clock In,07:45',
+            '100-009,2026-12-15,Clock Out,16:00',
+            '100-009,2026-12-14,Clock In,07:45',
+            '100-009,2026-12-14,Clock Out,16:00',
+        ]));
+
+        $preview = $this->actingAs($admin)->postJson($url, ['file' => $upload()])
+            ->assertOk()->assertJsonPath('skipped.leave', 2)->assertJsonPath('skipped.order', 1)
+            ->assertJsonPath('order_conflicts.0.nip', '100-009')
+            ->assertJsonPath('order_conflicts.0.entry', '2026-12-15 16:05:00')
+            ->assertJsonPath('order_conflicts.0.exit', '2026-12-15 16:00:00')
+            ->assertJsonPath('order_conflicts.0.entry_row', null)
+            ->assertJsonPath('order_conflicts.0.exit_row', 2);
+        $options = ['include_approved_leave' => true, 'corrections' => [2 => '2026-12-16 07:00']];
+        $this->postJson($url, ['file' => $upload(), ...$options, 'preview_token' => $preview->json('preview_token')])
+            ->assertUnprocessable();
+
+        $corrected = $this->postJson($url, ['file' => $upload(), ...$options])
+            ->assertOk()->assertJsonPath('filled', 3)->assertJsonPath('approved_leave_rows', 2)
+            ->assertJsonPath('order_conflicts', []);
+        $this->assertNull($session->fresh()->check_out_at);
+        $this->postJson($url, ['file' => $upload(), ...$options, 'preview_token' => $corrected->json('preview_token')])
+            ->assertOk()->assertJsonPath('filled', 3);
+
+        $this->assertDatabaseHas('attendance_sessions', [
+            'id' => $session->id, 'check_in_at' => '2026-12-15 09:05:00', 'check_out_at' => '2026-12-16 00:00:00',
+        ]);
+        $this->assertDatabaseHas('attendance_sessions', [
+            'employee_id' => $employee->id, 'work_date' => '2026-12-14',
+            'check_in_at' => '2026-12-14 00:45:00', 'check_out_at' => '2026-12-14 09:00:00',
+        ]);
+        $this->assertDatabaseHas('employee_requests', ['id' => $leave->id, 'status' => 'approved']);
+    }
+
     public function test_template_can_be_filled_with_excel_dates_and_preserves_employee_id_text(): void
     {
         $admin = User::factory()->create(['role' => 'super_admin']);
