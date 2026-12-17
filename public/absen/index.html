@@ -49,11 +49,42 @@
       display: grid;
       place-items: center;
       padding: 24px;
-      background: #fff;
-      color: #182441;
+      background: radial-gradient(ellipse at 50% 38%, #e7f0ff, transparent 48%),
+                  linear-gradient(160deg, #fff, #f5f9ff);
+      color: #142843;
       font: 16px system-ui, sans-serif;
       text-align: center;
     }
+    #semar-startup-icon {
+      display: block;
+      margin: 0 auto 22px;
+      border-radius: 22px;
+      box-shadow: 0 12px 30px rgb(27 69 138 / 20%);
+    }
+    #semar-startup-dots {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      gap: 8px;
+      height: 20px;
+    }
+    #semar-startup-dots span {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #285aaa;
+      animation: semar-startup-bounce 1.2s ease-in-out infinite;
+    }
+    #semar-startup-dots span:nth-child(2) { animation-delay: 140ms; }
+    #semar-startup-dots span:nth-child(3) { animation-delay: 280ms; }
+    #semar-startup:not([data-failed]) #semar-startup-status {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      clip-path: inset(50%);
+      overflow: hidden;
+    }
+    #semar-startup[data-failed] #semar-startup-dots { display: none; }
     #semar-reload {
       padding: 10px 16px;
       color: white;
@@ -62,11 +93,19 @@
       border-radius: 8px;
       font: inherit;
     }
+    @keyframes semar-startup-bounce {
+      0%, 50%, 100% { transform: translateY(0); opacity: .55; }
+      25% { transform: translateY(-7px); opacity: 1; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      #semar-startup-dots span { animation: none; }
+    }
   </style>
   <main id="semar-startup">
     <div>
-      <strong>SEMAR</strong>
-      <p id="semar-startup-status" role="status">Memuat aplikasi?</p>
+      <img id="semar-startup-icon" src="icons/SEMAR-192.png" alt="" width="88" height="88">
+      <div id="semar-startup-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+      <p id="semar-startup-status" role="status">Memuat SEMAR&hellip;</p>
       <button id="semar-reload" type="button" hidden>Muat ulang</button>
       <noscript>Aktifkan JavaScript di pengaturan browser untuk membuka SEMAR.</noscript>
     </div>
@@ -80,6 +119,7 @@
       if (!startup.isConnected) return;
       if (error) console.error('SEMAR gagal memuat Flutter', error);
       startupStatus.textContent = 'SEMAR belum bisa dimuat. Periksa koneksi, lalu coba lagi.';
+      startup.setAttribute('data-failed', '');
       reload.hidden = false;
     };
     const startupTimeout = setTimeout(window.semarStartupFailed, 25000);
