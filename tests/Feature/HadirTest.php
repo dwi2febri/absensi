@@ -139,7 +139,12 @@ class HadirTest extends TestCase
             ->assertJsonPath('dates.late_clock_in', ['2026-11-26'])
             ->assertJsonPath('dates.early_clock_out', ['2026-11-26'])
             ->assertJsonPath('dates.no_clock_in', ['2026-11-24'])
-            ->assertJsonPath('dates.no_clock_out', ['2026-11-27']);
+            ->assertJsonPath('dates.no_clock_out', ['2026-11-27'])
+            ->assertJsonPath('day_statuses.2026-11-24', 'absent')
+            ->assertJsonPath('day_statuses.2026-11-25', 'izin')
+            ->assertJsonPath('day_statuses.2026-11-27', 'attendance_days')
+            ->assertJsonPath('day_statuses.2026-11-28', 'off_schedule')
+            ->assertJsonPath('day_statuses.2026-11-30', 'unrecorded');
         $recap = app(ReportService::class)->attendanceRecap($approver, ['from' => '2026-11-01', 'to' => '2026-11-30', 'employee_id' => $employee->id])->sole();
         $this->assertSame(
             ['absent' => 1, 'late_clock_in' => 1, 'early_clock_out' => 1, 'no_clock_in' => 1, 'no_clock_out' => 1],

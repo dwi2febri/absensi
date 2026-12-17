@@ -155,28 +155,31 @@ class AttendanceService
         $dates = ['absent' => [], 'late_clock_in' => [], 'early_clock_out' => [], 'no_clock_in' => [], 'no_clock_out' => []];
         $now = Carbon::now('Asia/Jakarta');
         $today = $now->toDateString();
-        if ($from > $today) {
-            return ['data' => array_map('count', $dates), 'dates' => $dates];
+        $dayStatuses = [];
+        for ($day = Carbon::parse($from, 'Asia/Jakarta'); $day->toDateString() <= $to; $day = $day->addDay()) {
+            $dayStatuses[$day->toDateString()] = 'off_schedule';
         }
 
-        $to = min($to, $today);
         $calendar = app(WorkCalendarService::class);
         $schedules = $calendar->ranges(collect([$employee]), $from, $to, useCurrentWeeklyFallback: true)->current();
-        $sessions = AttendanceSession::where('employee_id', $employee->id)->whereBetween('work_date', [$from, $to])->get()->keyBy('work_date');
+        $lastRecordedDay = min($to, $today);
+        $sessions = AttendanceSession::where('employee_id', $employee->id)->whereBetween('work_date', [$from, $lastRecordedDay])->get()->keyBy('work_date');
         $excused = EmployeeRequest::where('employee_id', $employee->id)->where('status', 'approved')
-            ->whereIn('type', ['cuti', 'sakit', 'izin'])->where('start_date', '<=', $to)->where('end_date', '>=', $from)
+            ->whereIn('type', ['cuti', 'sakit', 'izin'])->where('start_date', '<=', $lastRecordedDay)->where('end_date', '>=', $from)
             ->orderByDesc('id')->get(['type', 'start_date', 'end_date']);
         foreach ($schedules as $schedule) {
             $date = $schedule['work_date'];
             $leave = $excused->first(fn (EmployeeRequest $request): bool => $request->start_date <= $date && $request->end_date >= $date);
-            foreach (self::workdayMetrics($employee, $schedule, $sessions->get($date), $leave?->type, $now) as $metric) {
+            $metrics = self::workdayMetrics($employee, $schedule, $sessions->get($date), $leave?->type, $now);
+            $dayStatuses[$date] = $metrics[0];
+            foreach ($metrics as $metric) {
                 if (isset($dates[$metric])) {
                     $dates[$metric][] = $date;
                 }
             }
         }
 
-        return ['data' => array_map('count', $dates), 'dates' => $dates];
+        return ['data' => array_map('count', $dates), 'dates' => $dates, 'day_statuses' => $dayStatuses];
     }
 
     /** @param array{work_date: string, end_time: string, start_time: string, flexible?: bool, overnight_checkout?: bool} $schedule
