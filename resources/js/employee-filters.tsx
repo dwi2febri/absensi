@@ -11,11 +11,11 @@ type FilterValues = {
 };
 
 const filterLabels = {
-    q: 'Pencarian SIMPEG', branch_id: 'Kode / cabang', office_id: 'Kantor kas', work_unit: 'Unit kerja',
+    q: 'Pencarian SIMPEG', branch_id: 'Kode / cabang', workplace: 'Unit kerja / kantor kas',
     position: 'Jabatan', job_level: 'Level', job_group: 'Grup jabatan', per_page: 'Tampilkan',
     employee_status: 'Status pegawai', leave_year: 'Saldo cuti', location_status: 'Titik absensi', face_status: 'Pendaftaran wajah',
-} satisfies Record<keyof FilterValues, string>;
-type FilterKey = keyof FilterValues;
+} satisfies Record<Exclude<keyof FilterValues, 'office_id' | 'work_unit'> | 'workplace', string>;
+type FilterKey = keyof typeof filterLabels;
 const filterKeys = Object.keys(filterLabels) as FilterKey[];
 const visibilityKey = 'siabsen.employees.hidden-filters';
 
@@ -32,7 +32,7 @@ function FilterSettingsDialog({ available, hidden, onClose, onSave }: {
         return () => previousFocus?.focus();
     }, []);
 
-    return <dialog ref={dialog} className="modal" aria-labelledby={titleId} onCancel={event => {
+    return <dialog ref={dialog} className="modal employee-password-dialog" aria-labelledby={titleId} onCancel={event => {
         event.preventDefault();
         onClose();
     }}>
@@ -66,41 +66,63 @@ export default function EmployeeFilters({ filters, offices, branches, options, l
     options: Record<string, Option[]>; leaveYear: number; leaveYears: number[];
     canViewFace: boolean;
 }) {
-    const cashOfficesForBranch = (branchId: string) => offices.filter(office => office.type === 'KK' && office.active && !/\(\s*(off|nonaktif)\s*\)/i.test(office.name)
-        && (!branchId || (Number(branchId) > 0 && String(office.branch_id) === branchId)));
+    function workplaceOptionsForBranch(branchId: string): Option[] {
+        const officeType = offices.find(office => String(-office.id) === branchId)?.type;
+        const workUnits = (options.work_unit ?? []).map(unit => ({ value: `unit:${unit.value}`, label: unit.label }));
+        if (officeType === 'KP') {
+            return workUnits.filter(unit => !/\bkantor\s+(wilayah|cabang)\b/i.test(unit.label));
+        }
+        if (officeType === 'KW') {
+            return [];
+        }
+
+        const cashOffices = offices.filter(office => office.type === 'KK' && office.active && !/\(\s*(off|nonaktif)\s*\)/i.test(office.name)
+            && (!branchId || String(office.branch_id) === branchId))
+            .map(office => ({ value: `office:${office.id}`, label: `${office.code} · ${office.name}` }));
+
+        return branchId ? cashOffices : [...workUnits, ...cashOffices];
+    }
+
     const initialBranch = String(filters.branch_id || '');
-    const initialOffice = cashOfficesForBranch(initialBranch).some(office => String(office.id) === String(filters.office_id))
-        ? String(filters.office_id) : '';
     const defaults: FilterValues = {
         q: '', branch_id: '', office_id: '', work_unit: '', position: '', job_level: '', job_group: '',
         employee_status: 'active', per_page: '50', location_status: '', face_status: '',
         leave_year: new Intl.DateTimeFormat('en', { year: 'numeric', timeZone: 'Asia/Jakarta' }).format(),
     };
     const applied: FilterValues = {
-        q: filters.q || '', branch_id: initialBranch, office_id: initialOffice,
+        q: filters.q || '', branch_id: initialBranch, office_id: String(filters.office_id || ''),
         work_unit: filters.work_unit || '', position: filters.position || '', job_level: filters.job_level || '',
         job_group: filters.job_group || '', employee_status: filters.employee_status || 'active', per_page: String(filters.per_page || 50), leave_year: String(filters.leave_year || leaveYear),
         location_status: filters.location_status || '', face_status: canViewFace ? filters.face_status || '' : '',
     };
-    const form = useForm<FilterValues>(applied);
+    const initialWorkplaces = workplaceOptionsForBranch(initialBranch);
+    const initialOffice = initialWorkplaces.some(option => option.value === `office:${applied.office_id}`) ? applied.office_id : '';
+    const initialUnit = !initialOffice && initialWorkplaces.some(option => option.value === `unit:${applied.work_unit}`) ? applied.work_unit : '';
+    const form = useForm<FilterValues>({ ...applied, office_id: initialOffice, work_unit: initialUnit });
     const [settingsOpen, setSettingsOpen] = useState(false);
     const [hidden, setHidden] = useState<FilterKey[]>(() => {
         try {
             const stored: unknown = JSON.parse(window.localStorage.getItem(visibilityKey) ?? '[]');
-            return Array.isArray(stored) ? filterKeys.filter(key => stored.includes(key)) : [];
+            return Array.isArray(stored) ? filterKeys.filter(key => stored.includes(key)
+                || (key === 'workplace' && stored.includes('office_id') && stored.includes('work_unit'))) : [];
         } catch {
             return [];
         }
     });
     const available = filterKeys.filter(key => key !== 'face_status' || canViewFace);
-    const visible = (key: FilterKey) => !hidden.includes(key) || applied[key] !== defaults[key];
+    const visible = (key: FilterKey) => !hidden.includes(key) || (key === 'workplace'
+        ? Boolean(applied.office_id || applied.work_unit)
+        : applied[key] !== defaults[key]);
 
     function saveVisibility(nextHidden: FilterKey[]) {
         const nextApplied = { ...applied };
         const nextDraft = { ...form.data };
         for (const key of nextHidden) {
-            nextApplied[key] = defaults[key];
-            nextDraft[key] = defaults[key];
+            const fields = key === 'workplace' ? ['office_id', 'work_unit'] as const : [key];
+            for (const field of fields) {
+                nextApplied[field] = defaults[field];
+                nextDraft[field] = defaults[field];
+            }
         }
         setHidden(nextHidden);
         setSettingsOpen(false);
@@ -110,14 +132,19 @@ export default function EmployeeFilters({ filters, offices, branches, options, l
         } catch {
             // Browser storage can be unavailable.
         }
-        if (filterKeys.some(key => nextApplied[key] !== applied[key])) {
+        if (Object.keys(applied).some(key => nextApplied[key as keyof FilterValues] !== applied[key as keyof FilterValues])) {
             router.get('/admin/employees', nextApplied, { preserveState: true, preserveScroll: true });
         }
     }
-    const cashOffices = cashOfficesForBranch(form.data.branch_id);
+    const workplaces = workplaceOptionsForBranch(form.data.branch_id);
+    const selectedWorkplace = form.data.office_id ? `office:${form.data.office_id}` : form.data.work_unit ? `unit:${form.data.work_unit}` : '';
+    const branchOptions = branches.filter(branch => branch.code !== '000005').map(branch => ({
+        value: branch.id,
+        label: /^00000[0-4]$/.test(branch.code) ? branch.name : `${branch.code} · ${branch.name}`,
+    }));
     const choices = (column: string, all: string) => [{value: '', label: all}, ...(options[column] || [])];
-    const showGrid = visible('q') || visible('branch_id') || (visible('office_id') && cashOffices.length > 0)
-        || visible('work_unit') || visible('position') || visible('job_level') || visible('job_group');
+    const showGrid = visible('q') || visible('branch_id') || visible('workplace')
+        || visible('position') || visible('job_level') || visible('job_group');
     return <><form className="panel employee-filter-panel" onSubmit={event => {
         event.preventDefault();
         form.get('/admin/employees', { preserveState: true, preserveScroll: true });
@@ -126,10 +153,14 @@ export default function EmployeeFilters({ filters, offices, branches, options, l
             {visible('q') && <label className="employee-search-field">Pencarian SIMPEG
                 <span className="employee-search-input"><Search size={17}/><input className="search-input" type="search" value={form.data.q} onChange={event => form.setData('q', event.target.value)} placeholder="ID pegawai, nama, kantor, unit kerja, jabatan…" maxLength={100}/></span>
             </label>}
-            {visible('branch_id') && <label>Kode / cabang<SelectControl label="Kode atau cabang" value={form.data.branch_id} options={[{value:'',label:'Semua cabang'},...branches.map(branch=>({value:branch.id,label:`${branch.code} · ${branch.name}`}))]}
-                onChange={value=>form.setData({...form.data,branch_id:value,office_id:''})}/></label>}
-            {visible('office_id') && cashOffices.length > 0 && <label>Kantor kas<SelectControl label="Kantor kas" value={form.data.office_id} options={[{value:'',label:'Semua kantor kas'},...cashOffices.map(office=>({value:office.id,label:`${office.code} · ${office.name}`}))]} onChange={value=>form.setData('office_id',value)}/></label>}
-            {visible('work_unit') && <label>Unit kerja<SelectControl label="Unit kerja" value={form.data.work_unit} options={choices('work_unit','Semua unit kerja')} onChange={value=>form.setData('work_unit',value)}/></label>}
+            {visible('branch_id') && <label>Kode / cabang<SelectControl label="Kode atau cabang" value={form.data.branch_id} options={[{value:'',label:'Semua cabang'},...branchOptions]}
+                onChange={value=>form.setData({...form.data,branch_id:value,office_id:'',work_unit:''})}/></label>}
+            {visible('workplace') && <label>{filterLabels.workplace}<SelectControl key={form.data.branch_id} label={filterLabels.workplace} value={selectedWorkplace}
+                options={workplaces.length ? [{ value: '', label: 'Semua unit / kantor kas' }, ...workplaces] : []}
+                placeholder="Tidak ada pilihan" disabled={!workplaces.length} onChange={(value: string) => form.setData({ ...form.data,
+                    office_id: value.startsWith('office:') ? value.slice('office:'.length) : '',
+                    work_unit: value.startsWith('unit:') ? value.slice('unit:'.length) : '',
+                })}/></label>}
             {visible('position') && <label>Jabatan<SelectControl label="Jabatan" value={form.data.position} options={choices('position','Semua jabatan')} onChange={value=>form.setData('position',value)}/></label>}
             {visible('job_level') && <label>Level<SelectControl label="Level jabatan" value={form.data.job_level} options={choices('job_level','Semua level')} onChange={value=>form.setData('job_level',value)}/></label>}
             {visible('job_group') && <label>Grup jabatan<SelectControl label="Grup jabatan" value={form.data.job_group} options={choices('job_group','Semua grup')} onChange={value=>form.setData('job_group',value)}/></label>}
