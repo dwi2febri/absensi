@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\EmployeeRequest;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonPeriod;
 use Illuminate\Support\Facades\DB;
@@ -13,10 +14,63 @@ class AttendanceBreakdown
     public const TOTALS = ['work_days' => 'Hari kerja', 'attendance_days' => 'Kehadiran', 'off_attendance' => 'Hadir di luar hari kerja', 'days_off' => 'Hari tanpa jadwal', 'holidays' => 'Hari libur', 'absent' => 'Absent', 'sakit' => 'Sakit', 'cuti' => 'Cuti', 'izin' => 'Izin', 'late_clock_in' => 'Late Clock In', 'early_clock_out' => 'Early Clock Out', 'no_clock_in' => 'No Clock In', 'no_clock_out' => 'No Clock Out'];
 
     public const CODES = [
-        'attendance_days' => 'H', 'absent' => 'A', 'sakit' => 'S', 'cuti' => 'C', 'izin' => 'I',
-        'late_clock_in' => 'LCI', 'early_clock_out' => 'ECO', 'no_clock_in' => 'NCI', 'no_clock_out' => 'NCO',
-        'off_attendance' => 'HL', 'days_off' => 'L', 'holidays' => 'LIB',
+        'attendance_days' => 'H', 'absent' => 'A', 'sakit' => 'SDS', 'izin' => 'IZN',
+        'late_clock_in' => 'LI', 'early_clock_out' => 'EO', 'no_clock_in' => 'NCI', 'no_clock_out' => 'NCO',
     ];
+
+    public const REQUEST_CODES = [
+        'DLK' => 'Dinas Luar Kota', 'SDS' => 'Sakit Dengan Surat', 'IZN' => 'Izin',
+        'IPC' => 'Izin Pulang Cepat', 'IPCAB' => 'Izin Pulang Cepat After Break',
+        'IDT' => 'Izin Datang Terlambat', 'IDTBB' => 'Izin Datang Terlambat Before Break',
+        'CT' => 'Cuti Tahunan', 'CM' => 'Cuti Menikah', 'CKM' => 'Cuti Keluarga Meninggal',
+        'CL' => 'Cuti Melahirkan', 'CIM' => 'Cuti Istri Melahirkan/Keguguran',
+    ];
+
+    public static function requestCode(string $status, ?EmployeeRequest $request, array $types): ?string
+    {
+        $details = $request?->details ?? [];
+        $id = (int) ($details['leave_type_id'] ?? 0);
+        $source = strtoupper((string) ($details['ruang_hadir_type'] ?? ''));
+        $name = mb_strtolower(trim((string) ($details['leave_type_name'] ?? '')));
+        $sourceCode = $source === 'DINAS_LUAR' ? 'DLK' : (isset(self::REQUEST_CODES[$source]) ? $source : null);
+        if ($sourceCode === null && $name !== '') {
+            $sourceCode = self::defaultRequestCode($name);
+        }
+        if ($id === 0 && $name !== '') {
+            foreach ($types as $type) {
+                if (mb_strtolower(trim($type->name)) === $name) {
+                    return $type->breakdown_code;
+                }
+            }
+        }
+        if ($sourceCode !== null && ($id === 0 || ($id === AnnualLeaveService::ANNUAL_TYPE_ID && $source !== '' && $sourceCode !== 'CT'))) {
+            foreach ($types as $type) {
+                if (self::defaultRequestCode($type->name) === $sourceCode) {
+                    return $type->breakdown_code;
+                }
+            }
+
+            return $sourceCode;
+        }
+        if ($id === 0 && $status === 'cuti' && $name === '') {
+            $id = AnnualLeaveService::ANNUAL_TYPE_ID;
+        }
+        if (isset($types[$id])) {
+            return $types[$id]->breakdown_code;
+        }
+
+        return $sourceCode ?? self::CODES[$status] ?? null;
+    }
+
+    public static function defaultRequestCode(string $name): ?string
+    {
+        $name = mb_strtolower(trim($name));
+        $name = str_replace([' (special leave)', ' atau ', '/', ' dokter'], ['', '/', '/', ''], $name);
+        $labels = array_map('mb_strtolower', self::REQUEST_CODES);
+        $code = array_search($name, $labels, true);
+
+        return $code === false ? null : $code;
+    }
 
     public static function period(array $filters): array
     {
@@ -56,6 +110,10 @@ class AttendanceBreakdown
 
     public static function legend(): array
     {
-        return array_combine(array_values(self::CODES), array_map(fn (string $metric): string => self::TOTALS[$metric], array_keys(self::CODES)));
+        return [
+            'H' => 'Hadir', 'A' => 'Absence', 'LI' => 'Late In', 'NCI' => 'No Check In', 'NCO' => 'No Check Out',
+            ...self::REQUEST_CODES, 'EI' => 'Early In', 'EO' => 'Early Out',
+            ...DB::table('leave_types')->whereNotNull('breakdown_code')->pluck('name', 'breakdown_code')->all(),
+        ];
     }
 }

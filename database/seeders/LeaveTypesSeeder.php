@@ -2,6 +2,7 @@
 
 namespace Database\Seeders;
 
+use App\Services\AttendanceBreakdown;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
 
@@ -34,11 +35,14 @@ class LeaveTypesSeeder extends Seeder
 
         $timestamp = now();
         $newTypes = [];
+        $usedCodes = DB::table('leave_types')->whereNotNull('breakdown_code')->pluck('breakdown_code')->flip();
 
         foreach ($names as $name) {
             if (! $existingNames->has(mb_strtolower($name))) {
+                $code = AttendanceBreakdown::defaultRequestCode($name);
                 $newTypes[] = [
                     'name' => $name,
+                    'breakdown_code' => $code !== null && ! $usedCodes->has($code) ? $code : null,
                     'active' => true,
                     'created_at' => $timestamp,
                     'updated_at' => $timestamp,

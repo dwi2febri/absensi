@@ -260,8 +260,12 @@ class AdminController extends Controller
     {
         abort_unless(Access::global($r->user()), 403);
         $types = DB::table('leave_types');
+        if (is_string($r->input('breakdown_code'))) {
+            $r->merge(['breakdown_code' => strtoupper(trim($r->input('breakdown_code'))) ?: null]);
+        }
         $data = $r->validate([
             'name' => ['required', 'string', 'max:100', Rule::unique('leave_types')->ignore($id)],
+            'breakdown_code' => ['sometimes', 'nullable', 'string', 'regex:/^[A-Z][A-Z0-9]{0,11}$/D', Rule::notIn(['H', 'A', 'LI', 'NCI', 'NCO', 'EI', 'EO']), Rule::unique('leave_types')->ignore($id)],
             'active' => 'required|boolean',
             'default_days' => 'sometimes|required|integer|between:0,366',
         ]);

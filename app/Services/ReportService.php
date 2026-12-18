@@ -154,6 +154,7 @@ class ReportService
         $breakdown = ($filters['view'] ?? null) === 'breakdown';
         $latestRegistrationDate = $breakdown || ($filters['view'] ?? null) === 'recap' || $detailMetric !== null ? '2026-10-31' : null;
         $breakdownDates = $breakdown ? array_map(fn ($day) => $day->toDateString(), iterator_to_array(CarbonPeriod::create($from, $to))) : [];
+        $leaveTypes = $breakdown ? DB::table('leave_types')->get(['id', 'name', 'breakdown_code'])->keyBy('id')->all() : [];
         $holidays = $breakdown ? DB::table('holidays')->whereBetween('date', [$from, $to])->pluck('date')->flip() : collect();
         $placements = DB::table('employee_assignments')->where('valid_from', '<=', $to)
             ->where(fn (Query $query) => $query->whereNull('valid_until')->orWhere('valid_until', '>=', $from));
@@ -175,7 +176,7 @@ class ReportService
         $now = CarbonImmutable::now('Asia/Jakarta');
         $today = $now->toDateString();
         $rows = collect();
-        $staff->chunkById(150, function (Collection $employees) use ($rows, $offices, $placements, $sessions, $approved, $today, $now, $from, $to, $detailMetric, $breakdownDates, $holidays, $latestRegistrationDate): void {
+        $staff->chunkById(150, function (Collection $employees) use ($rows, $offices, $placements, $sessions, $approved, $today, $now, $from, $to, $detailMetric, $breakdownDates, $holidays, $latestRegistrationDate, $leaveTypes): void {
             $employees = $employees->keyBy('id');
             $ids = $employees->keys()->all();
             $history = (clone $placements)->whereIntegerInRaw('employee_id', $ids)
@@ -186,7 +187,7 @@ class ReportService
                 ->get($detailMetric === null ? $sessionColumns : ['id', ...$sessionColumns])
                 ->groupBy('employee_id')->map(fn (Collection $days) => $days->keyBy('work_date'));
             $leaveByEmployee = (clone $approved)->whereIntegerInRaw('employee_id', $ids)
-                ->orderByDesc('id')->get($detailMetric === null ? $leaveColumns : ['id', 'details', ...$leaveColumns])->groupBy('employee_id');
+                ->orderByDesc('id')->get($detailMetric === null && $breakdownDates === [] ? $leaveColumns : ['id', 'details', ...$leaveColumns])->groupBy('employee_id');
             foreach ($this->calendar->ranges($employees, $from, $to, useCurrentWeeklyFallback: true) as $id => $schedule) {
                 $employee = $employees[$id];
                 $officeName = $offices->get($employee->office_id);
@@ -216,7 +217,23 @@ class ReportService
                         $counts[$metric]++;
                     }
                     if ($breakdownDates !== [] && $metrics[0] !== 'unrecorded') {
-                        $dailyCodes[$date] = implode('/', array_map(fn (string $metric): string => AttendanceBreakdown::CODES[$metric], $metrics));
+                        $status = $metrics[0];
+                        if (in_array($status, ['cuti', 'sakit', 'izin'], true)) {
+                            $request = $leave?->type === $status ? $leave : $employeeLeave->first(
+                                fn (EmployeeRequest $item): bool => $item->type === $status && $item->start_date <= $date && $item->end_date >= $date
+                            );
+                            $code = AttendanceBreakdown::requestCode($status, $request, $leaveTypes);
+                            if ($code !== null) {
+                                $dailyCodes[$date] = $code;
+                            }
+                        } else {
+                            $codes = array_map(fn (string $metric): string => AttendanceBreakdown::CODES[$metric], $metrics);
+                            if ($status === 'attendance_days' && $session?->check_in_at && ! in_array('late_clock_in', $metrics, true)
+                                && $session->check_in_at->lt(CarbonImmutable::parse($session->schedule_snapshot['start'] ?? $date.' '.$day['start_time'], 'Asia/Jakarta'))) {
+                                $codes[] = 'EI';
+                            }
+                            $dailyCodes[$date] = implode('/', $codes);
+                        }
                     }
                     if ($detailMetric !== null && ($detailMetric === 'work_days' || in_array($detailMetric, $metrics, true))) {
                         $status = $metrics[0];
@@ -252,11 +269,10 @@ class ReportService
                         }
                         $metric = $holidays->has($date) ? 'holidays' : 'days_off';
                         $counts[$metric]++;
-                        $dailyCodes[$date] = AttendanceBreakdown::CODES[$metric];
                         if ($date <= $today && in_array($session?->status, ['hadir', 'terlambat'], true)
                             && ($session->check_in_at || $session->check_out_at || ($session->schedule_snapshot['source'] ?? null) === 'import_presence')) {
                             $counts['off_attendance']++;
-                            $dailyCodes[$date] = AttendanceBreakdown::CODES['off_attendance'].'/'.$dailyCodes[$date];
+                            $dailyCodes[$date] = AttendanceBreakdown::CODES['attendance_days'];
                         }
                     }
                     $breakdown = ['work_unit' => $employee->work_unit, 'position' => $employee->position, 'job_level' => $employee->job_level,

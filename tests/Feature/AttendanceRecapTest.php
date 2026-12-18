@@ -26,6 +26,28 @@ class AttendanceRecapTest extends TestCase
 {
     use LazilyRefreshDatabase;
 
+    public function test_breakdown_reads_the_current_leave_code_for_an_existing_approved_request(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-12-19 12:00:00', 'Asia/Jakarta'));
+        $this->withoutVite();
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $employee = Employee::factory()->create();
+        $shift = Shift::create(['name' => 'Reguler', 'start_time' => '07:45', 'end_time' => '16:00', 'grace_minutes' => 0, 'weekdays' => [1, 2, 3, 4, 5]]);
+        app(WorkCalendarService::class)->activate($admin, $shift);
+        $id = DB::table('leave_types')->insertGetId(['name' => 'Cuti Uji', 'active' => true, 'breakdown_code' => 'CU']);
+        EmployeeRequest::create([
+            'employee_id' => $employee->id, 'office_id' => $employee->office_id, 'approver_id' => $admin->id,
+            'type' => 'cuti', 'status' => 'approved', 'start_date' => '2026-12-18', 'end_date' => '2026-12-18',
+            'reason' => 'Uji rekap', 'details' => ['leave_type_id' => $id, 'leave_type_name' => 'Cuti Uji'],
+        ]);
+        $this->actingAs($admin)->put('/admin/leave-types/'.$id, ['name' => 'Cuti Uji', 'active' => true, 'breakdown_code' => 'cutx'])
+            ->assertSessionHasNoErrors();
+
+        $this->get('/admin/attendance?view=breakdown&period_month=2026-12&office_id='.$employee->office_id)
+            ->assertOk()->assertInertia(fn (Assert $page) => $page->where('data.breakdown.legend.CUTX', 'Cuti Uji')
+            ->where('data.rows.data.0.daily_codes.2026-12-18', 'CUTX'));
+    }
+
     public function test_breakdown_uses_the_month_cutoff_and_exports_the_same_daily_codes(): void
     {
         $this->travelTo(CarbonImmutable::parse('2026-12-20 18:00:00', 'Asia/Jakarta'));
@@ -43,8 +65,8 @@ class AttendanceRecapTest extends TestCase
 
         $this->actingAs($admin)->get('/admin/attendance?view=breakdown&period_month=2026-12&office_id='.$office->id)
             ->assertOk()->assertInertia(fn (Assert $page) => $page->where('filters.from', '2026-11-21')->where('filters.to', '2026-12-20')
-            ->where('data.rows.total', 1)->where('data.rows.data.0.daily_codes.2026-11-23', 'LIB')
-            ->where('data.rows.data.0.daily_codes.2026-11-24', 'H/LCI')->where('data.rows.data.0.late_clock_in', 1));
+            ->where('data.rows.total', 1)->missing('data.rows.data.0.daily_codes.2026-11-23')
+            ->where('data.rows.data.0.daily_codes.2026-11-24', 'H/LI')->where('data.rows.data.0.late_clock_in', 1));
 
         $this->get('/reports/export?view=breakdown&format=xlsx&period_month=2026-12&office_id='.$office->id)
             ->assertOk()->assertDownload('rekap-breakdown-2026-11-21_sd_2026-12-20.xlsx');
@@ -54,7 +76,7 @@ class AttendanceRecapTest extends TestCase
         $this->assertSame('November 2026', $sheet->getCell('I4')->getValue());
         $this->assertSame('Desember 2026', $sheet->getCell('S4')->getValue());
         $this->assertSame('00123', $sheet->getCell('B6')->getValue());
-        $this->assertSame('H/LCI', $sheet->getCell('L6')->getValue());
+        $this->assertSame('H/LI', $sheet->getCell('L6')->getValue());
         $this->assertSame('E5F0FF', $sheet->getStyle('I5')->getFill()->getStartColor()->getRGB());
         $this->assertSame('E5F0FF', $sheet->getStyle('I6')->getFill()->getStartColor()->getRGB());
         $this->assertSame('FCE8EA', $sheet->getStyle('J6')->getFill()->getStartColor()->getRGB());

@@ -33,16 +33,17 @@ const menu = [{key:'dashboard',name:'Dashboard',icon:LayoutDashboard},{key:'empl
 const headings: {[key:string]:[string,string]} = {dashboard:['Ringkasan kehadiran','Pantau kehadiran dan aktivitas pegawai di seluruh kantor.'],offices:['Cabang & kantor','Kelola struktur kantor dan titik lokasi absensi pegawai.'],employees:['Data pegawai','Data induk bersumber dari SIMPEG. Kelola akses dan penugasan lokasi absensi.'],attendance:['Laporan kehadiran','Pantau transaksi masuk, pulang, dan Absent berdasarkan waktu server.'],requests:['Persetujuan pengajuan','Tinjau pengajuan cuti dan koreksi jam Clock In atau Clock Out.'],claims:['Klaim & reimbursement','Tinjau penggantian biaya dan pantau status persetujuan.'],overtime:['Pengajuan lembur','Tinjau jam lembur pegawai dan berikan keputusan pengajuan.'],schedules:['Jadwal kerja','Atur hari kerja mingguan dan kalender libur pegawai.'],documents:['Dokumen & pengumuman','Bagikan dokumen internal dan informasi untuk pegawai.'],'leave-types':['Master pengajuan cuti','Kelola jenis cuti yang tersedia di aplikasi pegawai.'],'audit-logs':['Audit Logs','Telusuri aktivitas dan perubahan data oleh pengguna dashboard.'],users:['Manajemen Pengguna','Kelola akun admin yang bertugas memantau dashboard.'],storage:['Penyimpanan','Lihat foto absensi, lampiran pengajuan, foto registrasi wajah, dan data di recycle bin.'],'apk-releases':['Rilis APK','Kelola pembaruan wajib aplikasi Android SEMAR.'],settings:['Pengaturan','Kelola akun, cakupan akses, integrasi, dan jejak audit.']};
 const f=(name:string,label:string,type='text',extra:Partial<Field>={}):Field=>({name,label,type,required:true,...extra});
 
-type LeaveType = { id: number; name: string; active: boolean | number; default_days: number };
+type LeaveType = { id: number; name: string; active: boolean | number; default_days: number; breakdown_code: string | null };
 
 function LeaveTypes({rows, open}: {rows: {data: LeaveType[]}; open: (spec: FormSpec) => void}) {
     const edit = (leaveType?: LeaveType) => open({
         title: leaveType ? 'Ubah jenis cuti' : 'Tambah jenis cuti',
         url: leaveType ? `/admin/leave-types/${leaveType.id}` : '/admin/leave-types',
         method: leaveType ? 'put' : 'post',
-        initial: {name: leaveType?.name ?? '', default_days: leaveType?.default_days ?? 10, active: leaveType ? Boolean(leaveType.active) : true},
+        initial: {name: leaveType?.name ?? '', breakdown_code: leaveType?.breakdown_code ?? '', default_days: leaveType?.default_days ?? 10, active: leaveType ? Boolean(leaveType.active) : true},
         fields: [
             f('name', 'Nama jenis cuti'),
+            f('breakdown_code', 'Kode breakdown', 'text', {required: false}),
             f('default_days', 'Jatah default per pegawai per tahun (hari)', 'number', {min: 0, max: 366}),
             f('active', 'Tampilkan di aplikasi pegawai', 'checkbox', {required: false}),
         ],
@@ -54,9 +55,10 @@ function LeaveTypes({rows, open}: {rows: {data: LeaveType[]}; open: (spec: FormS
             <button type="button" className="primary" onClick={()=>edit()}><Plus size={17}/>Tambah jenis cuti</button>
         </div>
         <section className="panel">
-            <DataTable headers={['Jenis cuti', 'Jatah default', 'Status', 'Tindakan']} empty={!rows.data.length} emptyTitle="Belum ada jenis cuti" emptyDescription="Tambahkan jenis cuti yang dapat diajukan pegawai.">
+            <DataTable headers={['Jenis cuti', 'Kode breakdown', 'Jatah default', 'Status', 'Tindakan']} empty={!rows.data.length} emptyTitle="Belum ada jenis cuti" emptyDescription="Tambahkan jenis cuti yang dapat diajukan pegawai.">
                 {rows.data.map(leaveType=><tr key={leaveType.id}>
                     <td><strong>{leaveType.name}</strong></td>
+                    <td>{leaveType.breakdown_code || '—'}</td>
                     <td>{leaveType.default_days} hari</td>
                     <td><Badge value={Boolean(leaveType.active)}/></td>
                     <td><button type="button" className="text-button" aria-label={`Ubah ${leaveType.name}`} onClick={()=>edit(leaveType)}>Ubah</button></td>
