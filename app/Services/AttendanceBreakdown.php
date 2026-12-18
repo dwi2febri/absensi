@@ -4,6 +4,7 @@ namespace App\Services;
 
 use Carbon\CarbonImmutable;
 use Carbon\CarbonPeriod;
+use Illuminate\Support\Facades\DB;
 
 class AttendanceBreakdown
 {
@@ -33,9 +34,21 @@ class AttendanceBreakdown
 
     public static function dates(array $filters): array
     {
+        $holidays = DB::table('holidays')->whereBetween('date', [$filters['from'], $filters['to']])->pluck('name', 'date');
+        $collectiveLeave = json_decode(file_get_contents(database_path('seeders/data/national-collective-leave-verified.json')), true, flags: JSON_THROW_ON_ERROR);
         $dates = [];
         foreach (CarbonPeriod::create($filters['from'], $filters['to']) as $day) {
-            $dates[$day->toDateString()] = ['day' => $day->format('d'), 'month' => $day->locale('id')->translatedFormat('F Y')];
+            $date = $day->toDateString();
+            $holiday = $holidays[$date] ?? (in_array($date, $collectiveLeave[$day->year]['dates'] ?? [], true) ? 'Cuti bersama nasional' : null);
+            $dates[$date] = [
+                'day' => $day->format('d'), 'month' => $day->locale('id')->translatedFormat('F Y'),
+                'highlight' => match (true) {
+                    $holiday !== null, $day->isSunday() => '#FCE8EA',
+                    $day->isSaturday() => '#E5F0FF',
+                    default => null,
+                },
+                'label' => $holiday ? $date.' · '.$holiday : $date,
+            ];
         }
 
         return $dates;

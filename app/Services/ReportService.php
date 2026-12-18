@@ -10,6 +10,7 @@ use App\Models\EmployeeRequest;
 use App\Models\Office;
 use App\Models\User;
 use Carbon\CarbonImmutable;
+use Carbon\CarbonPeriod;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\Builder as Query;
 use Illuminate\Pagination\LengthAwarePaginator;
@@ -152,7 +153,7 @@ class ReportService
         $to = $filters['to'];
         $breakdown = ($filters['view'] ?? null) === 'breakdown';
         $latestRegistrationDate = $breakdown || ($filters['view'] ?? null) === 'recap' || $detailMetric !== null ? '2026-10-31' : null;
-        $breakdownDates = $breakdown ? array_keys(AttendanceBreakdown::dates($filters)) : [];
+        $breakdownDates = $breakdown ? array_map(fn ($day) => $day->toDateString(), iterator_to_array(CarbonPeriod::create($from, $to))) : [];
         $holidays = $breakdown ? DB::table('holidays')->whereBetween('date', [$from, $to])->pluck('date')->flip() : collect();
         $placements = DB::table('employee_assignments')->where('valid_from', '<=', $to)
             ->where(fn (Query $query) => $query->whereNull('valid_until')->orWhere('valid_until', '>=', $from));

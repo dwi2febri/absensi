@@ -2,7 +2,7 @@ import { Empty, Pagination } from './components';
 
 type BreakdownRow = {employee_id: number; daily_codes: Record<string, string>; [key: string]: string | number | Record<string, string>};
 type Breakdown = {
-    dates: Record<string, {day: string; month: string}>;
+    dates: Record<string, {day: string; month: string; highlight: string | null; label: string}>;
     identity: Record<string, string>;
     totals: Record<string, string>;
     legend: Record<string, string>;
@@ -31,7 +31,7 @@ export default function AttendanceBreakdown({data, rows, from, to, cutoff}: {
                         <th colSpan={totals.length} scope="colgroup" className="text-center!">Total (hari)</th>
                     </tr>
                     <tr>
-                        {dates.map(([date, item]) => <th key={date} scope="col" title={date} className="text-center!">{item.day}</th>)}
+                        {dates.map(([date, item]) => <th key={date} scope="col" title={item.label} className="text-center!" style={{backgroundColor: item.highlight ?? undefined}}>{item.day}</th>)}
                         {totals.map(([key, label]) => <th key={key} scope="col" className="text-center!">{label}</th>)}
                     </tr>
                 </thead>
@@ -39,9 +39,9 @@ export default function AttendanceBreakdown({data, rows, from, to, cutoff}: {
                     {rows.data.map((employee, index) => <tr key={employee.employee_id}>
                         <td>{(rows.from ?? 1) + index}</td>
                         {identity.map(([key]) => <td key={key}>{String(employee[key] || '—')}</td>)}
-                        {dates.map(([date]) => {
+                        {dates.map(([date, item]) => {
                             const code = employee.daily_codes[date];
-                            return <td key={date} className="text-center!" title={code?.split('/').map(value => data.legend[value]).join(' · ')}>{code ?? '—'}</td>;
+                            return <td key={date} className="text-center!" style={{backgroundColor: item.highlight ?? undefined}} title={code?.split('/').map(value => data.legend[value]).join(' · ')}>{code ?? '—'}</td>;
                         })}
                         {totals.map(([key]) => <td key={key} className="text-center!">{Number(employee[key])}</td>)}
                     </tr>)}

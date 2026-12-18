@@ -130,6 +130,15 @@ class ReportWriter
             ]);
             $sheet->getStyle('A1')->getFont()->setBold(true)->setSize(15);
             $sheet->getRowDimension(5)->setRowHeight(33);
+            foreach (array_values($dates) as $index => $date) {
+                if ($date['highlight'] === null) {
+                    continue;
+                }
+                $column = Coordinate::stringFromColumnIndex($firstDate + $index);
+                $sheet->getStyle($column.'5:'.$column.($rows->count() + 5))->getFill()->setFillType('solid')
+                    ->getStartColor()->setRGB(substr($date['highlight'], 1));
+                $sheet->getStyle($column.'5')->getFont()->getColor()->setRGB('18263A');
+            }
             $sheet->freezePane('D6');
             (new Xlsx($spreadsheet))->save($path);
         } finally {

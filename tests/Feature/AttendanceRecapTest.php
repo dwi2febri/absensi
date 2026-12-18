@@ -55,10 +55,15 @@ class AttendanceRecapTest extends TestCase
         $this->assertSame('Desember 2026', $sheet->getCell('S4')->getValue());
         $this->assertSame('00123', $sheet->getCell('B6')->getValue());
         $this->assertSame('H/LCI', $sheet->getCell('L6')->getValue());
+        $this->assertSame('E5F0FF', $sheet->getStyle('I5')->getFill()->getStartColor()->getRGB());
+        $this->assertSame('E5F0FF', $sheet->getStyle('I6')->getFill()->getStartColor()->getRGB());
+        $this->assertSame('FCE8EA', $sheet->getStyle('J6')->getFill()->getStartColor()->getRGB());
+        $this->assertSame('FCE8EA', $sheet->getStyle('K6')->getFill()->getStartColor()->getRGB());
         $workbook->disconnectWorksheets();
 
         $this->get('/admin/attendance?view=breakdown&period_month=2027-01')
-            ->assertOk()->assertInertia(fn (Assert $page) => $page->where('filters.from', '2026-12-21')->where('filters.to', '2027-01-20'));
+            ->assertOk()->assertInertia(fn (Assert $page) => $page->where('filters.from', '2026-12-21')->where('filters.to', '2027-01-20')
+            ->where('data.breakdown.dates.2026-12-24.highlight', '#FCE8EA')->where('data.breakdown.dates.2026-12-24.label', '2026-12-24 · Cuti bersama nasional'));
         $settings = ['token_days' => 60, 'theme_colors' => ['#087D81'], 'login_colors' => ['#DFEDF7']];
         $this->put(route('settings.application.update'), [...$settings, 'attendance_cutoff_day' => 32])
             ->assertSessionHasErrors('attendance_cutoff_day');
