@@ -6,6 +6,7 @@ use App\Models\User;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Dompdf\FontMetrics;
 use Illuminate\Support\Collection;
+use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 use PhpOffice\PhpSpreadsheet\Cell\DataType;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
@@ -15,6 +16,11 @@ class ReportWriter
 {
     public function write(User $user, array $filters, string $format, string $path, ?Collection $recap = null): void
     {
+        if (($filters['view'] ?? null) === 'breakdown') {
+            $this->writeBreakdown($recap ?? app(ReportService::class)->attendanceRecap($user, $filters), $filters, $path);
+
+            return;
+        }
         $rows = app(ReportService::class)->attendanceRows($user, $filters)->map(fn ($s) => [
             $s->work_date, $s->employee_snapshot['nip'] ?? '', $s->employee_snapshot['name'] ?? '', $s->employee_snapshot['office_name'] ?? '',
             $s->check_in_at?->setTimezone('Asia/Jakarta')->format('d-m-Y H:i:s'), $s->check_out_at?->setTimezone('Asia/Jakarta')->format('d-m-Y H:i:s'),
@@ -58,6 +64,77 @@ class ReportWriter
             $sheet->getColumnDimension($col)->setAutoSize(true);
         }
         (new Xlsx($spreadsheet))->save($path);
+    }
+
+    private function writeBreakdown(Collection $rows, array $filters, string $path): void
+    {
+        $dates = AttendanceBreakdown::dates($filters);
+        $identity = AttendanceBreakdown::IDENTITY;
+        $totals = AttendanceBreakdown::TOTALS;
+        $firstDate = count($identity) + 2;
+        $firstTotal = $firstDate + count($dates);
+        $lastColumn = Coordinate::stringFromColumnIndex($firstTotal + count($totals) - 1);
+        $spreadsheet = new Spreadsheet;
+        try {
+            $sheet = $spreadsheet->getActiveSheet()->setTitle('Rekap Breakdown');
+            $sheet->mergeCells('A1:'.$lastColumn.'1')->setCellValue('A1', 'SEMAR BKK Jateng - Rekap Breakdown Kehadiran');
+            $sheet->mergeCells('A2:'.$lastColumn.'2')->setCellValue('A2', $filters['from'].' s.d. '.$filters['to'].' | Cutoff tanggal '.$filters['cutoff_day']);
+            $legend = AttendanceBreakdown::legend();
+            $sheet->mergeCells('A3:'.$lastColumn.'3')->setCellValue('A3', implode(' | ', array_map(fn (string $code, string $label): string => $code.' = '.$label, array_keys($legend), $legend)));
+
+            foreach (['No', ...array_values($identity)] as $index => $label) {
+                $column = Coordinate::stringFromColumnIndex($index + 1);
+                $sheet->mergeCells($column.'4:'.$column.'5')->setCellValue($column.'4', $label);
+                $sheet->getColumnDimension($column)->setWidth([6, 15, 32, 26, 25, 25, 16, 17][$index]);
+            }
+            $column = $firstDate;
+            foreach (collect($dates)->groupBy('month') as $month => $days) {
+                $start = Coordinate::stringFromColumnIndex($column);
+                $end = Coordinate::stringFromColumnIndex($column + $days->count() - 1);
+                if ($start !== $end) {
+                    $sheet->mergeCells($start.'4:'.$end.'4');
+                }
+                $sheet->setCellValue($start.'4', $month);
+                foreach ($days as $date) {
+                    $sheet->setCellValueExplicit([$column, 5], (int) $date['day'], DataType::TYPE_NUMERIC);
+                    $sheet->getColumnDimensionByColumn($column++)->setWidth(12);
+                }
+            }
+            $sheet->mergeCells(Coordinate::stringFromColumnIndex($firstTotal).'4:'.$lastColumn.'4')
+                ->setCellValue([$firstTotal, 4], 'Total (hari)');
+            foreach (array_values($totals) as $index => $label) {
+                $sheet->setCellValue([$firstTotal + $index, 5], $label);
+                $sheet->getColumnDimensionByColumn($firstTotal + $index)->setWidth(18);
+            }
+            foreach ($rows as $index => $employee) {
+                $cells = [$index + 1];
+                foreach (array_keys($identity) as $field) {
+                    $cells[] = $employee[$field] ?? '';
+                }
+                foreach (array_keys($dates) as $date) {
+                    $cells[] = $employee['daily_codes'][$date] ?? '';
+                }
+                foreach (array_keys($totals) as $metric) {
+                    $cells[] = $employee[$metric];
+                }
+                foreach ($cells as $indexInRow => $value) {
+                    if ($value !== '') {
+                        $sheet->setCellValueExplicit([$indexInRow + 1, $index + 6], $value, is_int($value) ? DataType::TYPE_NUMERIC : DataType::TYPE_STRING);
+                    }
+                }
+            }
+            $sheet->getStyle('A4:'.$lastColumn.'5')->applyFromArray([
+                'font' => ['bold' => true, 'color' => ['rgb' => 'FFFFFF']],
+                'fill' => ['fillType' => 'solid', 'startColor' => ['rgb' => '087D81']],
+                'alignment' => ['horizontal' => 'center', 'vertical' => 'center', 'wrapText' => true],
+            ]);
+            $sheet->getStyle('A1')->getFont()->setBold(true)->setSize(15);
+            $sheet->getRowDimension(5)->setRowHeight(33);
+            $sheet->freezePane('D6');
+            (new Xlsx($spreadsheet))->save($path);
+        } finally {
+            $spreadsheet->disconnectWorksheets();
+        }
     }
 
     private function writePdf(iterable $rows, array $headers, array $filters, string $path, bool $isRecap): void

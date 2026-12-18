@@ -11,6 +11,7 @@ class ApplicationSettings
 {
     public const DEFAULTS = [
         'token_days' => 60,
+        'attendance_cutoff_day' => 20,
         'theme_colors' => ['#087D81'],
         'login_colors' => ['#DFEDF7', '#E4F2ED', '#F3F3DF'],
         'sidebar_colors' => ['#FFFFFF'],
@@ -39,7 +40,7 @@ class ApplicationSettings
         });
     }
 
-    /** @param array{token_days: int, theme_colors: list<string>, login_colors: list<string>, sidebar_colors?: list<string>, support_contacts?: list<array{name: string, phone: string}>} $values */
+    /** @param array{token_days: int, attendance_cutoff_day?: int, theme_colors: list<string>, login_colors: list<string>, sidebar_colors?: list<string>, support_contacts?: list<array{name: string, phone: string}>} $values */
     public function save(User $actor, array $values): void
     {
         DB::transaction(function () use ($actor, $values): void {

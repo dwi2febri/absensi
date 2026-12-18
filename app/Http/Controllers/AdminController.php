@@ -20,6 +20,7 @@ use App\Models\WorkSchedule;
 use App\Services\Access;
 use App\Services\AnnualLeaveService;
 use App\Services\ApplicationSettings;
+use App\Services\AttendanceBreakdown;
 use App\Services\AttendancePhotoStore;
 use App\Services\AttendanceService;
 use App\Services\EmployeeDirectory;
@@ -73,10 +74,13 @@ class AdminController extends Controller
             abort_unless(Access::global($r->user()), 403);
         }
         $validated = $r->validate([...EmployeeDirectory::FILTER_RULES, 'from' => 'nullable|date_format:Y-m-d', 'to' => 'nullable|date_format:Y-m-d'.($r->filled('from') ? '|after_or_equal:from' : ''), 'similarity_range' => 'nullable|integer|in:0,25,50,75', 'status' => 'nullable|string|max:30', 'per_page' => 'nullable|integer|in:15,25,50,100', 'leave_year' => 'nullable|integer|between:2020,2100', 'calendar_year' => 'nullable|integer|between:2020,2100',
-            'storage_tab' => 'nullable|in:documents,requests,registrations,recycle', 'storage_action' => 'nullable|in:check-in,check-out', 'view' => 'nullable|in:recap',
+            'storage_tab' => 'nullable|in:documents,requests,registrations,recycle', 'storage_action' => 'nullable|in:check-in,check-out', 'view' => 'nullable|in:recap,breakdown', 'period_month' => 'nullable|date_format:Y-m',
             'selected_request' => 'nullable|integer|min:1', 'request_type' => 'nullable|in:'.implode(',', self::BULK_APPROVAL_TYPES), 'approval_blocked' => 'nullable|boolean', 'audit_action' => 'nullable|string|max:100',
         ]);
         $filters = [...$validated, 'from' => $r->input('from') ?: today('Asia/Jakarta')->toDateString(), 'to' => $r->input('to') ?: ($r->input('from') ?: today('Asia/Jakarta')->toDateString())];
+        if ($page === 'attendance' && ($filters['view'] ?? null) === 'breakdown') {
+            $filters = AttendanceBreakdown::period($filters);
+        }
         if (in_array($page, ['requests', 'claims', 'overtime', 'storage'], true)) {
             $filters['from'] = $validated['from'] ?? null;
             $filters['to'] = $validated['to'] ?? null;
@@ -94,7 +98,11 @@ class AdminController extends Controller
             'offices' => ['mapConfig' => ['apiKey' => config('hadir.google_maps_browser_key'), 'mapId' => config('hadir.google_maps_map_id')], 'locations' => AttendanceLocation::whereIn('office_id', $ids)->where('assignment_only', false)->get(), 'assignments' => LocationAssignment::whereIn('attendance_location_id', AttendanceLocation::whereIn('office_id', $ids)->select('id'))->get()],
             'employees' => app(EmployeeDirectory::class)->data($user, $filters),
             'attendance' => [
-                'rows' => fn () => ($filters['view'] ?? null) === 'recap' ? $reports->paginateAttendanceRecap($user, $filters) : $reports->paginateAttendance($user, $filters),
+                'rows' => fn () => in_array($filters['view'] ?? null, ['recap', 'breakdown'], true) ? $reports->paginateAttendanceRecap($user, $filters) : $reports->paginateAttendance($user, $filters),
+                ...(($filters['view'] ?? null) === 'breakdown' ? ['breakdown' => [
+                    'dates' => AttendanceBreakdown::dates($filters), 'identity' => AttendanceBreakdown::IDENTITY,
+                    'totals' => AttendanceBreakdown::TOTALS, 'legend' => AttendanceBreakdown::legend(),
+                ]] : []),
                 'exports' => fn () => DB::table('report_exports')->where('user_id', $user->id)
                     ->where('status', 'ready')->whereNotNull('path')->where('expires_at', '>', now())
                     ->latest('id')->limit(10)->get(['id', 'format', 'filters', 'created_at', 'expires_at'])
@@ -434,6 +442,7 @@ class AdminController extends Controller
         }
         $values = $request->validate([
             'token_days' => 'required|integer|between:1,3650',
+            'attendance_cutoff_day' => 'sometimes|required|integer|between:1,31',
             'theme_colors' => 'required|array|list|min:1|max:3',
             'theme_colors.*' => ['required', 'string', 'regex:/^#[0-9a-fA-F]{6}$/'],
             'login_colors' => 'required|array|list|min:1|max:3',
@@ -451,6 +460,9 @@ class AdminController extends Controller
             'support_contacts.*.phone.distinct' => 'Nomor WhatsApp sudah digunakan di daftar ini.',
         ]);
         $values['token_days'] = (int) $values['token_days'];
+        if (isset($values['attendance_cutoff_day'])) {
+            $values['attendance_cutoff_day'] = (int) $values['attendance_cutoff_day'];
+        }
         $values['theme_colors'] = array_map('strtoupper', $values['theme_colors']);
         $values['login_colors'] = array_map('strtoupper', $values['login_colors']);
         if (isset($values['sidebar_colors'])) {

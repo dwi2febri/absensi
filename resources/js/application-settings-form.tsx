@@ -5,7 +5,7 @@ import { Clock3, Palette, Save, PanelLeft, RotateCcw, LayoutDashboard, Headset, 
 import { colorFill, defaultAppearance, foreground, type Appearance } from './application-theme';
 
 type SupportContact = {name: string; phone: string};
-type Settings = Appearance & {token_days: number; support_contacts: SupportContact[]};
+type Settings = Appearance & {token_days: number; attendance_cutoff_day: number; support_contacts: SupportContact[]};
 function ApkPasswordSettings() {
     const form = useForm({password: ''});
     return <section className="panel">
@@ -43,6 +43,10 @@ export default function ApplicationSettingsForm({settings, canEdit}: {settings: 
     }
     return <>{canEdit && <ApkPasswordSettings/>}<form className="application-settings" onSubmit={event => {event.preventDefault(); form.put('/admin/settings/application', {preserveScroll: true, onSuccess: () => setResetNotice(false)});}}>
         <section className="panel"><div className="panel-heading"><div><h2><Clock3 size={20}/>Sesi login aplikasi</h2><p>Masa berlaku login Android dan iOS</p></div></div><div className="settings-content session-setting"><label className="settings-label">Masa berlaku (hari)<input type="number" min={1} max={3650} required disabled={!canEdit} value={form.data.token_days} onChange={event => form.setData('token_days', event.target.valueAsNumber || 0)}/>{errors.token_days && <small className="error">{errors.token_days}</small>}</label><p>Dihitung sejak pegawai login. Perubahan berlaku untuk sesi aktif dan login berikutnya. Setelah masa berlaku berakhir, pegawai masuk kembali dengan akun mereka.</p></div></section>
+        <section className="panel">
+            <div className="panel-heading"><div><h2>Cutoff absensi</h2><p>Menentukan tanggal akhir periode pada Rekap breakdown.</p></div></div>
+            <div className="settings-content session-setting"><label className="settings-label">Tanggal cutoff<input type="number" min={1} max={31} required disabled={!canEdit} value={form.data.attendance_cutoff_day} onChange={event => form.setData('attendance_cutoff_day', event.target.valueAsNumber || 0)}/>{errors.attendance_cutoff_day && <small className="error">{errors.attendance_cutoff_day}</small>}</label><p>Contoh cutoff 20. Periode Desember dimulai 21 November dan berakhir 20 Desember.</p></div>
+        </section>
         <div className="appearance-grid">{palette('theme_colors', 'Tema aplikasi web', 'Pilih warna utama dashboard, satu hingga tiga warna.', Palette)}{palette('sidebar_colors', 'Warna sidebar', 'Atur latar menu dan gradasinya secara terpisah.', PanelLeft)}{palette('login_colors', 'Panel kiri halaman login', 'Atur latar panel ilustrasi secara terpisah.', PanelLeft)}</div>
         <section className="panel">
             <div className="panel-heading"><div><h2><Palette size={20}/>Warna ikon sidebar</h2><p>Pilih warna ikon menu administrasi.</p></div><button type="button" className="text-button appearance-reset" disabled={!canEdit || form.processing} onClick={() => {form.setData('sidebar_icon_color', null); setResetNotice(true);}}><RotateCcw size={15}/>Default</button></div>

@@ -150,6 +150,9 @@ class ReportService
         $offices = Office::withTrashed()->whereIntegerInRaw('id', $officeIds)->pluck('name', 'id');
         $from = $filters['from'];
         $to = $filters['to'];
+        $breakdown = ($filters['view'] ?? null) === 'breakdown';
+        $breakdownDates = $breakdown ? array_keys(AttendanceBreakdown::dates($filters)) : [];
+        $holidays = $breakdown ? DB::table('holidays')->whereBetween('date', [$from, $to])->pluck('date')->flip() : collect();
         $placements = DB::table('employee_assignments')->where('valid_from', '<=', $to)
             ->where(fn (Query $query) => $query->whereNull('valid_until')->orWhere('valid_until', '>=', $from));
         $sessions = $this->sessions($user, $filters);
@@ -157,6 +160,7 @@ class ReportService
         $approved = EmployeeRequest::whereIntegerInRaw('office_id', $officeIds)->where('status', 'approved')
             ->whereIn('type', $leaveTypes)->where('start_date', '<=', $to)->where('end_date', '>=', $from);
         $staff = Employee::query()->select('id', 'office_id', 'active', 'name', 'nip', 'position', 'created_at')
+            ->when($breakdown, fn (Builder $query) => $query->addSelect('work_unit', 'job_level'))
             ->when(trim($filters['q'] ?? ''), fn (Builder $query, string $search) => $query->whereLike('name', '%'.$search.'%'))
             ->when($filters['employee_id'] ?? null, fn (Builder $query, int $id) => $query->whereKey($id))
             ->where(function (Builder $query) use ($officeIds, $placements, $sessions, $approved): void {
@@ -169,7 +173,7 @@ class ReportService
         $now = CarbonImmutable::now('Asia/Jakarta');
         $today = $now->toDateString();
         $rows = collect();
-        $staff->chunkById(150, function (Collection $employees) use ($rows, $offices, $placements, $sessions, $approved, $today, $now, $from, $to, $detailMetric): void {
+        $staff->chunkById(150, function (Collection $employees) use ($rows, $offices, $placements, $sessions, $approved, $today, $now, $from, $to, $detailMetric, $breakdownDates, $holidays): void {
             $employees = $employees->keyBy('id');
             $ids = $employees->keys()->all();
             $history = (clone $placements)->whereIntegerInRaw('employee_id', $ids)
@@ -189,8 +193,13 @@ class ReportService
                 $employeeLeave = $leaveByEmployee[$id] ?? collect();
                 $counts = array_fill_keys(self::RECAP_METRICS, 0);
                 $recapDays = [];
+                $dailyCodes = [];
+                $scheduledDates = [];
                 foreach ($schedule as $day) {
                     $date = $day['work_date'];
+                    if ($breakdownDates !== []) {
+                        $scheduledDates[$date] = true;
+                    }
                     $session = $employeeSessions->get($date);
                     $placement = $employeeHistory->first(fn (object $item): bool => $item->valid_from <= $date && ($item->valid_until === null || $item->valid_until >= $date));
                     $officeId = $placement?->office_id ?? $session?->employee_snapshot['office_id'] ?? $employee->office_id;
@@ -203,6 +212,9 @@ class ReportService
                     $metrics = AttendanceService::workdayMetrics($employee, $day, $session, $leave?->type, $now);
                     foreach ($metrics as $metric) {
                         $counts[$metric]++;
+                    }
+                    if ($breakdownDates !== []) {
+                        $dailyCodes[$date] = implode('/', array_map(fn (string $metric): string => AttendanceBreakdown::CODES[$metric], $metrics));
                     }
                     if ($detailMetric !== null && ($detailMetric === 'work_days' || in_array($detailMetric, $metrics, true))) {
                         $status = $metrics[0];
@@ -223,8 +235,34 @@ class ReportService
                 if ($officeName === null && $employeeSessions->isEmpty() && $employeeLeave->isEmpty()) {
                     continue;
                 }
+                $breakdown = [];
+                if ($breakdownDates !== []) {
+                    $counts += ['days_off' => 0, 'holidays' => 0, 'off_attendance' => 0];
+                    foreach ($breakdownDates as $date) {
+                        if (isset($scheduledDates[$date])) {
+                            continue;
+                        }
+                        $session = $employeeSessions->get($date);
+                        $placement = $employeeHistory->first(fn (object $item): bool => $item->valid_from <= $date && ($item->valid_until === null || $item->valid_until >= $date));
+                        $officeId = $placement?->office_id ?? $session?->employee_snapshot['office_id'] ?? $employee->office_id;
+                        if (! $offices->has($officeId)) {
+                            continue;
+                        }
+                        $metric = $holidays->has($date) ? 'holidays' : 'days_off';
+                        $counts[$metric]++;
+                        $dailyCodes[$date] = AttendanceBreakdown::CODES[$metric];
+                        if ($date <= $today && in_array($session?->status, ['hadir', 'terlambat'], true)
+                            && ($session->check_in_at || $session->check_out_at || ($session->schedule_snapshot['source'] ?? null) === 'import_presence')) {
+                            $counts['off_attendance']++;
+                            $dailyCodes[$date] = AttendanceBreakdown::CODES['off_attendance'].'/'.$dailyCodes[$date];
+                        }
+                    }
+                    $breakdown = ['work_unit' => $employee->work_unit, 'position' => $employee->position, 'job_level' => $employee->job_level,
+                        'employee_status' => $employee->active ? 'Aktif' : 'Nonaktif', 'daily_codes' => $dailyCodes];
+                }
                 $rows->push(['employee_id' => $id, 'name' => $employee->name, 'nip' => $employee->nip,
                     'office_name' => $officeName ?? $employeeSessions->first()?->employee_snapshot['office_name'] ?? '-', ...$counts,
+                    ...$breakdown,
                     ...($detailMetric !== null ? ['days' => $recapDays] : [])]);
             }
         }, column: 'id');

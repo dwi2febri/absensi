@@ -7,6 +7,7 @@ use App\Models\AttendanceLocation;
 use App\Models\Branch;
 use App\Models\Office;
 use App\Services\Access;
+use App\Services\AttendanceBreakdown;
 use App\Services\EmployeeDirectory;
 use App\Services\ReportService;
 use App\Services\ReportWriter;
@@ -89,8 +90,12 @@ class ReportController extends Controller
     public function export(Request $r, ReportService $reports, ReportWriter $writer): Response
     {
         abort_if($r->user()->role === 'pegawai', 403);
-        $data = $r->validate(['from' => 'required|date_format:Y-m-d', 'to' => 'required|date_format:Y-m-d|after_or_equal:from', 'office_id' => 'nullable|integer', 'similarity_range' => 'nullable|integer|in:0,25,50,75', 'branch_id' => 'nullable|integer', 'status' => 'nullable|in:hadir,terlambat,alpha', 'q' => 'nullable|string|max:100', 'view' => 'nullable|in:recap', 'format' => 'required|in:xlsx,pdf,csv']);
-        $recap = ($data['view'] ?? null) === 'recap' ? $reports->attendanceRecap($r->user(), $data) : null;
+        $breakdown = $r->input('view') === 'breakdown';
+        $data = $r->validate(['from' => ($breakdown ? 'nullable' : 'required').'|date_format:Y-m-d', 'to' => ($breakdown ? 'nullable' : 'required').'|date_format:Y-m-d|after_or_equal:from', 'office_id' => 'nullable|integer', 'similarity_range' => 'nullable|integer|in:0,25,50,75', 'branch_id' => 'nullable|integer', 'status' => 'nullable|in:hadir,terlambat,alpha', 'q' => 'nullable|string|max:100', 'view' => 'nullable|in:recap,breakdown', 'period_month' => 'nullable|date_format:Y-m', 'format' => $breakdown ? 'required|in:xlsx' : 'required|in:xlsx,pdf,csv']);
+        if ($breakdown) {
+            $data = AttendanceBreakdown::period($data);
+        }
+        $recap = in_array($data['view'] ?? null, ['recap', 'breakdown'], true) ? $reports->attendanceRecap($r->user(), $data) : null;
         $export = [
             'user_id' => $r->user()->id,
             'format' => $data['format'],
@@ -140,7 +145,11 @@ class ReportController extends Controller
 
     private function downloadName(array $filters, string $format): string
     {
-        $name = ($filters['view'] ?? null) === 'recap' ? 'rekap-kehadiran' : 'kehadiran';
+        $name = match ($filters['view'] ?? null) {
+            'breakdown' => 'rekap-breakdown',
+            'recap' => 'rekap-kehadiran',
+            default => 'kehadiran',
+        };
         if (in_array($format, ['xlsx', 'pdf'], true) && isset($filters['from'], $filters['to'])) {
             $name .= '-'.$filters['from'].'_sd_'.$filters['to'];
         }

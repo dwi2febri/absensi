@@ -9,6 +9,7 @@ use App\Models\Office;
 use App\Models\Shift;
 use App\Models\User;
 use App\Models\WorkSchedule;
+use App\Services\AttendanceBreakdown;
 use App\Services\ReportService;
 use App\Services\ReportWriter;
 use App\Services\WorkCalendarService;
@@ -24,6 +25,47 @@ use Tests\TestCase;
 class AttendanceRecapTest extends TestCase
 {
     use LazilyRefreshDatabase;
+
+    public function test_breakdown_uses_the_month_cutoff_and_exports_the_same_daily_codes(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-12-20 18:00:00', 'Asia/Jakarta'));
+        $this->withoutVite();
+        $disk = Storage::fake('local');
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $office = Office::factory()->create();
+        $employee = Employee::factory()->create(['office_id' => $office->id, 'nip' => '00123', 'created_at' => '2026-11-01']);
+        $shift = Shift::create(['name' => 'Reguler', 'start_time' => '07:45', 'end_time' => '16:00', 'grace_minutes' => 0, 'weekdays' => [1, 2, 3, 4, 5]]);
+        app(WorkCalendarService::class)->activate($admin, $shift);
+        DB::table('holidays')->insert(['date' => '2026-11-23', 'name' => 'Libur uji']);
+        AttendanceSession::create(['employee_id' => $employee->id, 'work_date' => '2026-11-24', 'status' => 'terlambat',
+            'check_in_at' => '2026-11-24 01:00:00', 'check_out_at' => '2026-11-24 09:00:00', 'late_minutes' => 15,
+            'schedule_snapshot' => [], 'employee_snapshot' => ['office_id' => $office->id]]);
+
+        $this->actingAs($admin)->get('/admin/attendance?view=breakdown&period_month=2026-12&office_id='.$office->id)
+            ->assertOk()->assertInertia(fn (Assert $page) => $page->where('filters.from', '2026-11-21')->where('filters.to', '2026-12-20')
+            ->where('data.rows.total', 1)->where('data.rows.data.0.daily_codes.2026-11-23', 'LIB')
+            ->where('data.rows.data.0.daily_codes.2026-11-24', 'H/LCI')->where('data.rows.data.0.late_clock_in', 1));
+
+        $this->get('/reports/export?view=breakdown&format=xlsx&period_month=2026-12&office_id='.$office->id)
+            ->assertOk()->assertDownload('rekap-breakdown-2026-11-21_sd_2026-12-20.xlsx');
+        $workbook = IOFactory::load($disk->path(DB::table('report_exports')->where('user_id', $admin->id)->value('path')));
+        $sheet = $workbook->getActiveSheet();
+        $this->assertSame('November 2026', $sheet->getCell('I4')->getValue());
+        $this->assertSame('Desember 2026', $sheet->getCell('S4')->getValue());
+        $this->assertSame('00123', $sheet->getCell('B6')->getValue());
+        $this->assertSame('H/LCI', $sheet->getCell('L6')->getValue());
+        $workbook->disconnectWorksheets();
+
+        $this->get('/admin/attendance?view=breakdown&period_month=2027-01')
+            ->assertOk()->assertInertia(fn (Assert $page) => $page->where('filters.from', '2026-12-21')->where('filters.to', '2027-01-20'));
+        $settings = ['token_days' => 60, 'theme_colors' => ['#087D81'], 'login_colors' => ['#DFEDF7']];
+        $this->put(route('settings.application.update'), [...$settings, 'attendance_cutoff_day' => 32])
+            ->assertSessionHasErrors('attendance_cutoff_day');
+        $this->put(route('settings.application.update'), [...$settings, 'attendance_cutoff_day' => 31])
+            ->assertRedirect(route('admin.page', ['page' => 'settings']))->assertSessionHasNoErrors();
+        $this->get('/admin/attendance?view=breakdown&period_month=2027-02')
+            ->assertOk()->assertInertia(fn (Assert $page) => $page->where('filters.from', '2027-02-01')->where('filters.to', '2027-02-28'));
+    }
 
     public function test_pdf_recap_with_all_offices_fits_the_standard_memory_limit(): void
     {
@@ -41,6 +83,29 @@ class AttendanceRecapTest extends TestCase
         $pdf = $disk->get('rekap-semua-cabang.pdf');
         $this->assertStringStartsWith('%PDF-', $pdf);
         $this->assertMatchesRegularExpression('~/Type\s*/Pages\b[\s\S]*?/Count\s+[1-9]\d+~', $pdf);
+    }
+
+    public function test_breakdown_exports_a_full_month_for_all_offices(): void
+    {
+        $disk = Storage::fake('local');
+        $filters = AttendanceBreakdown::period(['view' => 'breakdown', 'period_month' => '2027-01']);
+        $dailyCodes = array_fill_keys(array_keys(AttendanceBreakdown::dates($filters)), 'H');
+        $rows = collect(range(1, 1470))->map(fn (int $number): array => [
+            ...array_fill_keys(array_keys(AttendanceBreakdown::TOTALS), 0),
+            'nip' => 'UJI-'.$number, 'name' => 'Pegawai '.$number, 'office_name' => 'Kantor Uji',
+            'work_unit' => 'Operasional', 'position' => 'Analis', 'job_level' => 'Staf', 'employee_status' => 'Aktif',
+            'daily_codes' => $dailyCodes, 'work_days' => 31, 'attendance_days' => 31,
+        ]);
+        $path = $disk->path('breakdown.xlsx');
+        app(ReportWriter::class)->write(new User, $filters, 'xlsx', $path, $rows);
+
+        $archive = new \ZipArchive;
+        $this->assertTrue($archive->open($path));
+        try {
+            $this->assertStringContainsString('r="1475"', $archive->getFromName('xl/worksheets/sheet1.xml'));
+        } finally {
+            $archive->close();
+        }
     }
 
     public function test_pdf_detail_with_all_offices_downloads_at_the_standard_memory_limit(): void
