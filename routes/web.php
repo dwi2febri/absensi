@@ -50,6 +50,7 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::get('/admin', [AdminController::class, 'index'])->name('dashboard');
     Route::get('/admin/offices/export', [ReportController::class, 'exportOffices'])->name('offices.export');
     Route::get('/admin/employees/export', [ReportController::class, 'exportEmployees'])->name('employees.export');
+    Route::get('/admin/attendance/recap/{employee}', [AdminController::class, 'attendanceRecapDetail'])->whereNumber('employee')->name('attendance.recap.detail');
     Route::get('/admin/attendance/{attendance}/detail', [AdminController::class, 'attendanceDetail'])->name('attendance.detail');
     Route::get('/admin/attendance/import/template', [AttendanceImportController::class, 'template'])->name('attendance.import.template');
     Route::post('/admin/attendance/import', [AttendanceImportController::class, 'store'])->name('attendance.import.store');

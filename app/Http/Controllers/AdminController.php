@@ -177,6 +177,25 @@ class AdminController extends Controller
         return back()->with('success', 'Jam kehadiran berhasil diperbarui.');
     }
 
+    public function attendanceRecapDetail(Request $r, Employee $employee, ReportService $reports): JsonResponse
+    {
+        abort_if($r->user()->role === 'pegawai', 403);
+        $filters = $r->validate([
+            'from' => ['required', 'date_format:Y-m-d'],
+            'to' => ['required', 'date_format:Y-m-d', 'after_or_equal:from'],
+            'branch_id' => ['nullable', 'integer'],
+            'office_id' => ['nullable', 'integer'],
+            'q' => ['nullable', 'string', 'max:100'],
+            'metric' => ['required', Rule::in(ReportService::RECAP_METRICS)],
+        ]);
+        $metric = $filters['metric'];
+        unset($filters['metric']);
+        $row = $reports->attendanceRecap($r->user(), [...$filters, 'employee_id' => $employee->id], $metric)->first();
+        abort_if($row === null, 404);
+
+        return response()->json(['data' => $row['days'], 'count' => $row[$metric]]);
+    }
+
     public function attendanceDetail(Request $r, AttendanceSession $attendance): JsonResponse
     {
         abort_if($r->user()->role === 'pegawai', 403);

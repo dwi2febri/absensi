@@ -133,6 +133,42 @@ class AttendanceRecapTest extends TestCase
         $this->assertSame(25, $reports->attendanceSummary($admin, $filters)['no_clock_in']);
     }
 
+    public function test_recap_breakdown_matches_the_count_and_returns_only_in_scope_attendance_and_requests(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-11-30 07:00:00', 'Asia/Jakarta'));
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $employee = Employee::factory()->create();
+        $shift = Shift::create(['name' => 'Reguler', 'start_time' => '07:45', 'end_time' => '16:00', 'grace_minutes' => 0, 'weekdays' => [1, 2, 3, 4, 5]]);
+        app(WorkCalendarService::class)->activate($admin, $shift);
+        $attendance = AttendanceSession::create([
+            'employee_id' => $employee->id, 'work_date' => '2026-11-30', 'status' => 'hadir',
+            'check_in_at' => '2026-11-30 00:45:00', 'schedule_snapshot' => [],
+            'employee_snapshot' => ['office_id' => $employee->office_id],
+        ]);
+        $leave = EmployeeRequest::create([
+            'employee_id' => $employee->id, 'office_id' => $employee->office_id, 'approver_id' => $admin->id,
+            'type' => 'cuti', 'status' => 'approved', 'start_date' => '2026-12-01', 'end_date' => '2026-12-01',
+            'reason' => 'Alasan uji', 'details' => ['leave_type_name' => 'Cuti tahunan'],
+        ]);
+        $this->travelTo(CarbonImmutable::parse('2026-12-02 12:00:00', 'Asia/Jakarta'));
+        $filters = ['from' => '2026-11-30', 'to' => '2026-12-02', 'office_id' => $employee->office_id];
+        $recap = app(ReportService::class)->attendanceRecap($admin, [...$filters, 'employee_id' => $employee->id])->sole();
+        $url = fn (string $metric) => route('attendance.recap.detail', ['employee' => $employee, ...$filters, 'metric' => $metric]);
+
+        $this->actingAs($admin)->getJson($url('no_clock_out'))->assertOk()->assertJsonCount($recap['no_clock_out'], 'data')
+            ->assertJsonPath('data.0.date', '2026-11-30')->assertJsonPath('data.0.session_id', $attendance->id)
+            ->assertJsonPath('data.0.check_out_at', null);
+        $this->getJson($url('cuti'))->assertOk()->assertJsonCount($recap['cuti'], 'data')
+            ->assertJsonPath('data.0.date', '2026-12-01')->assertJsonPath('data.0.request.id', $leave->id)
+            ->assertJsonPath('data.0.request.label', 'Cuti tahunan')->assertJsonMissingPath('data.0.request.reason');
+        $this->getJson($url('work_days'))->assertOk()->assertJsonCount($recap['work_days'], 'data')
+            ->assertJsonPath('data.2.status', 'unrecorded');
+        $this->getJson($url('unknown'))->assertUnprocessable();
+
+        $scoped = User::factory()->create(['role' => 'admin_sdm', 'all_offices' => false]);
+        $this->actingAs($scoped)->getJson($url('cuti'))->assertNotFound();
+    }
+
     public function test_recap_counts_scheduled_sunday_and_counts_both_clock_actions_as_one_day(): void
     {
         $this->travelTo(CarbonImmutable::parse('2026-12-04 07:00:00', 'Asia/Jakarta'));

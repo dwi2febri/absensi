@@ -19,6 +19,8 @@ use Illuminate\Support\LazyCollection;
 
 class ReportService
 {
+    public const RECAP_METRICS = ['work_days', 'attendance_days', 'absent', 'sakit', 'cuti', 'izin', 'unrecorded', 'late_clock_in', 'early_clock_out', 'no_clock_in', 'no_clock_out'];
+
     public function __construct(private WorkCalendarService $calendar) {}
 
     public function offices(User $user, array $filters): array
@@ -140,8 +142,8 @@ class ReportService
         ]);
     }
 
-    /** @return Collection<int, array<string, int|string>> */
-    public function attendanceRecap(User $user, array $filters): Collection
+    /** @return Collection<int, array<string, mixed>> */
+    public function attendanceRecap(User $user, array $filters, ?string $detailMetric = null): Collection
     {
         unset($filters['status'], $filters['similarity_range']);
         $officeIds = $this->offices($user, $filters);
@@ -167,23 +169,26 @@ class ReportService
         $now = CarbonImmutable::now('Asia/Jakarta');
         $today = $now->toDateString();
         $rows = collect();
-        $staff->chunkById(150, function (Collection $employees) use ($rows, $offices, $placements, $sessions, $approved, $today, $now, $from, $to): void {
+        $staff->chunkById(150, function (Collection $employees) use ($rows, $offices, $placements, $sessions, $approved, $today, $now, $from, $to, $detailMetric): void {
             $employees = $employees->keyBy('id');
             $ids = $employees->keys()->all();
             $history = (clone $placements)->whereIntegerInRaw('employee_id', $ids)
                 ->orderByDesc('valid_from')->orderByDesc('id')->get()->groupBy('employee_id');
+            $sessionColumns = ['employee_id', 'work_date', 'status', 'check_in_at', 'check_out_at', 'late_minutes', 'early_minutes', 'employee_snapshot', 'schedule_snapshot'];
+            $leaveColumns = ['employee_id', 'type', 'start_date', 'end_date'];
             $dailySessions = (clone $sessions)->whereIntegerInRaw('employee_id', $ids)
-                ->get(['employee_id', 'work_date', 'status', 'check_in_at', 'check_out_at', 'late_minutes', 'early_minutes', 'employee_snapshot', 'schedule_snapshot'])
+                ->get($detailMetric === null ? $sessionColumns : ['id', ...$sessionColumns])
                 ->groupBy('employee_id')->map(fn (Collection $days) => $days->keyBy('work_date'));
             $leaveByEmployee = (clone $approved)->whereIntegerInRaw('employee_id', $ids)
-                ->orderByDesc('id')->get(['employee_id', 'type', 'start_date', 'end_date'])->groupBy('employee_id');
+                ->orderByDesc('id')->get($detailMetric === null ? $leaveColumns : ['id', 'details', ...$leaveColumns])->groupBy('employee_id');
             foreach ($this->calendar->ranges($employees, $from, $to, useCurrentWeeklyFallback: true) as $id => $schedule) {
                 $employee = $employees[$id];
                 $officeName = $offices->get($employee->office_id);
                 $employeeHistory = $history[$id] ?? collect();
                 $employeeSessions = $dailySessions[$id] ?? collect();
                 $employeeLeave = $leaveByEmployee[$id] ?? collect();
-                $counts = array_fill_keys(['work_days', 'attendance_days', 'absent', 'sakit', 'cuti', 'izin', 'unrecorded', 'late_clock_in', 'early_clock_out', 'no_clock_in', 'no_clock_out'], 0);
+                $counts = array_fill_keys(self::RECAP_METRICS, 0);
+                $recapDays = [];
                 foreach ($schedule as $day) {
                     $date = $day['work_date'];
                     $session = $employeeSessions->get($date);
@@ -195,15 +200,32 @@ class ReportService
                     $officeName = $offices[$officeId];
                     $counts['work_days']++;
                     $leave = $date <= $today ? $employeeLeave->first(fn (EmployeeRequest $item): bool => $item->start_date <= $date && $item->end_date >= $date) : null;
-                    foreach (AttendanceService::workdayMetrics($employee, $day, $session, $leave?->type, $now) as $metric) {
+                    $metrics = AttendanceService::workdayMetrics($employee, $day, $session, $leave?->type, $now);
+                    foreach ($metrics as $metric) {
                         $counts[$metric]++;
+                    }
+                    if ($detailMetric !== null && ($detailMetric === 'work_days' || in_array($detailMetric, $metrics, true))) {
+                        $status = $metrics[0];
+                        $request = $leave?->type === $status ? $leave : $employeeLeave->first(
+                            fn (EmployeeRequest $item): bool => $item->type === $status && $item->start_date <= $date && $item->end_date >= $date
+                        );
+                        $recapDays[] = [
+                            'date' => $date, 'office' => $officeName, 'status' => $status,
+                            'session_id' => $session?->id, 'check_in_at' => $session?->check_in_at, 'check_out_at' => $session?->check_out_at,
+                            'late_minutes' => $session?->late_minutes ?? 0, 'early_minutes' => $session?->early_minutes ?? 0,
+                            'request' => $request ? [
+                                'id' => $request->id, 'type' => $request->type, 'label' => $request->details['leave_type_name'] ?? null,
+                                'start_date' => $request->start_date, 'end_date' => $request->end_date,
+                            ] : null,
+                        ];
                     }
                 }
                 if ($officeName === null && $employeeSessions->isEmpty() && $employeeLeave->isEmpty()) {
                     continue;
                 }
                 $rows->push(['employee_id' => $id, 'name' => $employee->name, 'nip' => $employee->nip,
-                    'office_name' => $officeName ?? $employeeSessions->first()?->employee_snapshot['office_name'] ?? '-', ...$counts]);
+                    'office_name' => $officeName ?? $employeeSessions->first()?->employee_snapshot['office_name'] ?? '-', ...$counts,
+                    ...($detailMetric !== null ? ['days' => $recapDays] : [])]);
             }
         }, column: 'id');
 
