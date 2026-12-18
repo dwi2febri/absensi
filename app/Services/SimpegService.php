@@ -21,6 +21,8 @@ use Throwable;
 
 class SimpegService
 {
+    private const INCOMPLETE_ACTIVE_ROSTER = 'Daftar aktif SIMPEG tampak tidak lengkap. Status pegawai belum diubah.';
+
     public function driver(): string
     {
         $stored = DB::table('application_settings')->where('key', 'simpeg_source')->value('value');
@@ -101,6 +103,7 @@ class SimpegService
                 : 'Format daftar pegawai SIMPEG tidak valid. Periksa struktur respons, ID pegawai ganda, atau daftar kosong.',
             $exception instanceof QueryException => 'Gagal menyimpan data ke database SEMAR. Periksa migrasi dan konflik ID pegawai.',
             $exception instanceof PDOException => 'Koneksi atau kueri database MySQL SIMPEG gagal.',
+            $exception instanceof RuntimeException && $exception->getMessage() === self::INCOMPLETE_ACTIVE_ROSTER => self::INCOMPLETE_ACTIVE_ROSTER,
             default => 'Sumber SIMPEG tidak siap atau responsnya tidak sesuai. Periksa konfigurasi dan log server.',
         };
     }
@@ -178,9 +181,8 @@ class SimpegService
                 }
             }
 
-            $simpegIds = array_column($data, 'id');
-            if ($driver === 'mysql') {
-                $this->deactivateMissingEmployees($simpegIds);
+            if (in_array($driver, ['mysql', 'api'], true)) {
+                $this->deactivateMissingEmployees($employeeIds, $driver === 'api');
             }
             app(AnnualLeaveService::class)->initializeYear((int) now('Asia/Jakarta')->format('Y'), $employeeIds);
 
@@ -213,6 +215,13 @@ class SimpegService
             'data.*.birth_date' => 'nullable', 'data.*.date_of_birth' => 'nullable', 'data.*.tanggal_lahir' => 'nullable',
             'data.*.tgl_lahir' => 'nullable', 'data.*.tgl_lhr' => 'nullable', 'data.*.dob' => 'nullable',
         ])->validate()['data'];
+
+        $total = $response->json('meta.total', $response->json('total'));
+        if (($total !== null && (! is_numeric($total) || (int) $total !== count($data)))
+            || (int) $response->json('meta.last_page', $response->json('last_page')) > 1
+            || ! empty($response->json('links.next')) || ! empty($response->json('next_page_url'))) {
+            throw new RuntimeException(self::INCOMPLETE_ACTIVE_ROSTER);
+        }
 
         return array_map(fn (array $row) => [
             'id' => 'api:'.trim($row['employee_id']), 'nip' => trim($row['employee_id']), 'nama' => trim($row['full_name']),
@@ -253,13 +262,16 @@ class SimpegService
         return preg_match('/^\+?\d{5,25}$/D', $phone) ? $phone : null;
     }
 
-    /** @param list<string> $simpegIds */
-    private function deactivateMissingEmployees(array $simpegIds): void
+    /** @param list<int> $employeeIds */
+    private function deactivateMissingEmployees(array $employeeIds, bool $checkForPartialRoster): void
     {
         $missing = Employee::query()->where('active', true)->whereNotNull('synced_at')
-            ->whereNotIn('simpeg_id', $simpegIds)->lockForUpdate()->get(['id', 'user_id']);
+            ->whereIntegerNotInRaw('id', $employeeIds)->lockForUpdate()->get(['id', 'user_id']);
         if ($missing->isEmpty()) {
             return;
+        }
+        if ($checkForPartialRoster && $missing->count() > max(1, intdiv(count($employeeIds) + $missing->count(), 5))) {
+            throw new RuntimeException(self::INCOMPLETE_ACTIVE_ROSTER);
         }
 
         Employee::whereKey($missing->modelKeys())->update(['active' => false]);
