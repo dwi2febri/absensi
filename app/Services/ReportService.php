@@ -151,6 +151,7 @@ class ReportService
         $from = $filters['from'];
         $to = $filters['to'];
         $breakdown = ($filters['view'] ?? null) === 'breakdown';
+        $latestRegistrationDate = $breakdown || ($filters['view'] ?? null) === 'recap' || $detailMetric !== null ? '2026-10-31' : null;
         $breakdownDates = $breakdown ? array_keys(AttendanceBreakdown::dates($filters)) : [];
         $holidays = $breakdown ? DB::table('holidays')->whereBetween('date', [$from, $to])->pluck('date')->flip() : collect();
         $placements = DB::table('employee_assignments')->where('valid_from', '<=', $to)
@@ -173,7 +174,7 @@ class ReportService
         $now = CarbonImmutable::now('Asia/Jakarta');
         $today = $now->toDateString();
         $rows = collect();
-        $staff->chunkById(150, function (Collection $employees) use ($rows, $offices, $placements, $sessions, $approved, $today, $now, $from, $to, $detailMetric, $breakdownDates, $holidays): void {
+        $staff->chunkById(150, function (Collection $employees) use ($rows, $offices, $placements, $sessions, $approved, $today, $now, $from, $to, $detailMetric, $breakdownDates, $holidays, $latestRegistrationDate): void {
             $employees = $employees->keyBy('id');
             $ids = $employees->keys()->all();
             $history = (clone $placements)->whereIntegerInRaw('employee_id', $ids)
@@ -209,11 +210,11 @@ class ReportService
                     $officeName = $offices[$officeId];
                     $counts['work_days']++;
                     $leave = $date <= $today ? $employeeLeave->first(fn (EmployeeRequest $item): bool => $item->start_date <= $date && $item->end_date >= $date) : null;
-                    $metrics = AttendanceService::workdayMetrics($employee, $day, $session, $leave?->type, $now);
+                    $metrics = AttendanceService::workdayMetrics($employee, $day, $session, $leave?->type, $now, $latestRegistrationDate);
                     foreach ($metrics as $metric) {
                         $counts[$metric]++;
                     }
-                    if ($breakdownDates !== []) {
+                    if ($breakdownDates !== [] && $metrics[0] !== 'unrecorded') {
                         $dailyCodes[$date] = implode('/', array_map(fn (string $metric): string => AttendanceBreakdown::CODES[$metric], $metrics));
                     }
                     if ($detailMetric !== null && ($detailMetric === 'work_days' || in_array($detailMetric, $metrics, true))) {

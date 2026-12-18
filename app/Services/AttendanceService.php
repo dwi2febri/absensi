@@ -185,7 +185,7 @@ class AttendanceService
     /** @param array{work_date: string, end_time: string, start_time: string, flexible?: bool, overnight_checkout?: bool} $schedule
      * @return list<string>
      */
-    public static function workdayMetrics(Employee $employee, array $schedule, ?AttendanceSession $session, ?string $approvedLeave, Carbon $now): array
+    public static function workdayMetrics(Employee $employee, array $schedule, ?AttendanceSession $session, ?string $approvedLeave, Carbon $now, ?string $latestRegistrationDate = null): array
     {
         $date = $schedule['work_date'];
         $today = $now->toDateString();
@@ -230,6 +230,9 @@ class AttendanceService
         }
 
         $registered = $employee->created_at?->setTimezone('Asia/Jakarta')->toDateString();
+        if ($registered !== null && $latestRegistrationDate !== null) {
+            $registered = min($registered, $latestRegistrationDate);
+        }
         if ($date < $today && ($session?->status === 'alpha'
             || ($employee->active && ($registered === null || $registered <= $date) && empty($schedule['flexible'])))) {
             return ['absent', 'no_clock_in'];

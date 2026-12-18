@@ -9,10 +9,10 @@ class AttendanceBreakdown
 {
     public const IDENTITY = ['nip' => 'NIP', 'name' => 'Pegawai', 'work_unit' => 'Unit kerja', 'office_name' => 'Kantor', 'position' => 'Jabatan', 'job_level' => 'Level', 'employee_status' => 'Status pegawai'];
 
-    public const TOTALS = ['work_days' => 'Hari kerja', 'attendance_days' => 'Kehadiran', 'off_attendance' => 'Hadir di luar hari kerja', 'days_off' => 'Hari tanpa jadwal', 'holidays' => 'Hari libur', 'absent' => 'Absent', 'sakit' => 'Sakit', 'cuti' => 'Cuti', 'izin' => 'Izin', 'unrecorded' => 'Belum tercatat', 'late_clock_in' => 'Late Clock In', 'early_clock_out' => 'Early Clock Out', 'no_clock_in' => 'No Clock In', 'no_clock_out' => 'No Clock Out'];
+    public const TOTALS = ['work_days' => 'Hari kerja', 'attendance_days' => 'Kehadiran', 'off_attendance' => 'Hadir di luar hari kerja', 'days_off' => 'Hari tanpa jadwal', 'holidays' => 'Hari libur', 'absent' => 'Absent', 'sakit' => 'Sakit', 'cuti' => 'Cuti', 'izin' => 'Izin', 'late_clock_in' => 'Late Clock In', 'early_clock_out' => 'Early Clock Out', 'no_clock_in' => 'No Clock In', 'no_clock_out' => 'No Clock Out'];
 
     public const CODES = [
-        'attendance_days' => 'H', 'absent' => 'A', 'sakit' => 'S', 'cuti' => 'C', 'izin' => 'I', 'unrecorded' => 'BT',
+        'attendance_days' => 'H', 'absent' => 'A', 'sakit' => 'S', 'cuti' => 'C', 'izin' => 'I',
         'late_clock_in' => 'LCI', 'early_clock_out' => 'ECO', 'no_clock_in' => 'NCI', 'no_clock_out' => 'NCO',
         'off_attendance' => 'HL', 'days_off' => 'L', 'holidays' => 'LIB',
     ];

@@ -5,7 +5,7 @@ import {DataTable, Pagination, dateTime, labels} from './components';
 
 const columns = [
     ['Hari kerja', 'work_days'], ['Kehadiran', 'attendance_days'], ['Absent', 'absent'],
-    ['Sakit', 'sakit'], ['Cuti', 'cuti'], ['Izin', 'izin'], ['Belum tercatat', 'unrecorded'],
+    ['Sakit', 'sakit'], ['Cuti', 'cuti'], ['Izin', 'izin'],
     ['Late Clock In', 'late_clock_in'], ['Early Clock Out', 'early_clock_out'],
     ['No Clock In', 'no_clock_in'], ['No Clock Out', 'no_clock_out'],
 ] as const;
@@ -16,7 +16,7 @@ type RecapFilters = Partial<Record<'from' | 'to' | 'branch_id' | 'office_id' | '
 type RecapDay = {
     date: string;
     office: string;
-    status: Metric;
+    status: Metric | 'unrecorded';
     session_id: number | null;
     check_in_at: string | null;
     check_out_at: string | null;
@@ -25,8 +25,8 @@ type RecapDay = {
     request: {id: number; type: string; label: string | null; start_date: string; end_date: string} | null;
 };
 
-const statusLabels: Partial<Record<Metric, string>> = {
-    attendance_days: 'Hadir', absent: 'Absent', sakit: 'Sakit', cuti: 'Cuti', izin: 'Izin', unrecorded: 'Belum tercatat',
+const statusLabels: Partial<Record<RecapDay['status'], string>> = {
+    attendance_days: 'Hadir', absent: 'Absent', sakit: 'Sakit', cuti: 'Cuti', izin: 'Izin', unrecorded: '—',
 };
 
 function RecapBreakdown({url, title, metric, onDetail}: {url: string; title: string; metric: Metric; onDetail: (id: number) => void}) {
@@ -133,7 +133,7 @@ export default function AttendanceRecap({rows, filters, onDetail}: {
             </DataTable>
             <Pagination rows={rows}/>
         </section>
-        <div className="info-line"><Info size={16}/>Hari kerja = Kehadiran + Absent + Sakit + Cuti + Izin + Belum tercatat. Empat kolom jam di kanan adalah indikator tambahan.</div>
+        <div className="info-line"><Info size={16}/>Hari kerja mengikuti jadwal pada periode yang dipilih, termasuk jadwal mendatang. Absent dihitung setelah pergantian hari.</div>
     </>;
 }
 

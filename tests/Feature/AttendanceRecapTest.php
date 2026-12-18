@@ -50,6 +50,7 @@ class AttendanceRecapTest extends TestCase
             ->assertOk()->assertDownload('rekap-breakdown-2026-11-21_sd_2026-12-20.xlsx');
         $workbook = IOFactory::load($disk->path(DB::table('report_exports')->where('user_id', $admin->id)->value('path')));
         $sheet = $workbook->getActiveSheet();
+        $this->assertStringNotContainsString('Belum tercatat', $sheet->getCell('A3')->getValue());
         $this->assertSame('November 2026', $sheet->getCell('I4')->getValue());
         $this->assertSame('Desember 2026', $sheet->getCell('S4')->getValue());
         $this->assertSame('00123', $sheet->getCell('B6')->getValue());
@@ -276,12 +277,14 @@ class AttendanceRecapTest extends TestCase
         $calendar->activate($admin, $current);
 
         $row = app(ReportService::class)->attendanceRecap($admin, [
-            'from' => '2026-11-21', 'to' => '2026-11-25', 'employee_id' => $employee->id,
+            'view' => 'recap', 'from' => '2026-11-21', 'to' => '2026-11-25', 'employee_id' => $employee->id,
         ])->sole();
 
         $this->assertSame(2, $row['work_days']);
         $this->assertSame(0, $row['attendance_days']);
-        $this->assertSame(2, $row['unrecorded']);
+        $this->assertSame(2, $row['absent']);
+        $this->assertSame(0, $row['unrecorded']);
+        $this->assertSame('2026-12-16', $employee->fresh()->created_at->setTimezone('Asia/Jakarta')->toDateString());
         $this->assertSame([], $calendar->range($employee, '2026-11-21', '2026-11-22'));
     }
 
@@ -310,9 +313,9 @@ class AttendanceRecapTest extends TestCase
             $book = IOFactory::load($path);
             $sheet = $book->getActiveSheet();
             $this->assertSame(52, $sheet->getHighestRow());
-            $this->assertSame(['NIP', 'Pegawai', 'Kantor', 'Hari kerja', 'Kehadiran', 'Absent', 'Sakit', 'Cuti', 'Izin', 'Belum tercatat', 'Late Clock In', 'Early Clock Out', 'No Clock In', 'No Clock Out'], $sheet->rangeToArray('A1:N1')[0]);
+            $this->assertSame(['NIP', 'Pegawai', 'Kantor', 'Hari kerja', 'Kehadiran', 'Absent', 'Sakit', 'Cuti', 'Izin', 'Late Clock In', 'Early Clock Out', 'No Clock In', 'No Clock Out'], $sheet->rangeToArray('A1:M1')[0]);
             $this->assertSame($recorded->nip, $sheet->getCell('A2')->getValue());
-            $this->assertSame(array_fill(0, 11, 0), $sheet->rangeToArray('D2:N2', null, true, false)[0]);
+            $this->assertSame(array_fill(0, 10, 0), $sheet->rangeToArray('D2:M2', null, true, false)[0]);
             $this->assertNotContains($excluded->nip, array_column($sheet->toArray(), 0));
             $book->disconnectWorksheets();
         } finally {
