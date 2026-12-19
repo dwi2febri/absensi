@@ -1,7 +1,6 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { useId, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { Empty, Pagination } from './components';
-import { SelectControl } from './controls';
 
 type BreakdownRow = {employee_id: number; daily_codes: Record<string, string>; [key: string]: string | number | Record<string, string>};
 type Breakdown = {
@@ -18,42 +17,77 @@ export default function AttendanceBreakdown({data, rows, from, to, cutoff, singl
     singleCode: boolean; onCodeModeChange: (single: boolean) => void;
 }) {
     const [legendCollapsed, setLegendCollapsed] = useState(false);
-    const [pinnedColumn, setPinnedColumn] = useState('');
+    const [pinnedCount, setPinnedCount] = useState(0);
+    const tableRef = useRef<HTMLTableElement>(null);
     const legendId = useId();
     const dates = Object.entries(data.dates);
-    const identity = Object.entries(data.identity);
-    const pinOptions = [{value: '', label: 'Tanpa kunci'}, {value: 'number', label: 'No'}, ...identity.map(([value, label]) => ({value, label}))];
+    const columns = [['number', 'No'], ...Object.entries(data.identity)];
     const totals = Object.entries(data.totals);
     const months = new Map<string, number>();
     for (const [, date] of dates) months.set(date.month, (months.get(date.month) ?? 0) + 1);
 
     const formatDate = new Intl.DateTimeFormat('id-ID', {day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Jakarta'});
     const periodLabel = [from, to].map(date => formatDate.format(new Date(date + 'T00:00:00+07:00'))).join(' – ');
-    const pinnedClass = 'sticky left-0 z-10 max-w-[min(16rem,55vw)] whitespace-normal wrap-anywhere shadow-[2px_0_4px_#0f172a24]';
-    const pinnedHeader = (key: string) => pinnedColumn === key ? pinnedClass + ' bg-slate-100!' : undefined;
-    const pinnedCell = (key: string) => pinnedColumn === key ? pinnedClass + ' bg-white! group-hover:bg-slate-50!' : undefined;
+    useLayoutEffect(() => {
+        const table = tableRef.current;
+        if (!table || pinnedCount === 0) return;
+
+        const headers = Array.from(table.querySelectorAll('thead [data-breakdown-column]')).slice(0, pinnedCount);
+        const updateOffsets = () => {
+            let left = 0;
+            headers.forEach((header, index) => {
+                table.style.setProperty(`--breakdown-left-${index}`, `${left}px`);
+                left += header.getBoundingClientRect().width;
+            });
+        };
+
+        updateOffsets();
+        const observer = new ResizeObserver(updateOffsets);
+        headers.forEach(header => observer.observe(header));
+        return () => observer.disconnect();
+    }, [data.identity, pinnedCount]);
+
+    const pinnedProps = (index: number, heading: boolean) => {
+        if (index >= pinnedCount) return {};
+
+        return {
+            className: [
+                'sticky z-10 px-2!',
+                heading ? 'bg-slate-100!' : 'bg-white! group-hover:bg-slate-50!',
+                index === pinnedCount - 1 ? 'shadow-[2px_0_4px_#0f172a24]' : '',
+            ].join(' '),
+            style: {left: `var(--breakdown-left-${index}, 0px)`},
+        };
+    };
+
+    const columnText = (text: string | number, index: number) => index < pinnedCount
+        ? <span className="block truncate" title={String(text)} style={{maxWidth: `min(16rem, calc(80cqw / ${pinnedCount} - 1rem))`}}>{text}</span>
+        : text;
 
     return <div className={`grid items-start gap-4 ${legendCollapsed ? 'xl:grid-cols-[minmax(0,1fr)_3rem]' : 'xl:grid-cols-[minmax(0,1fr)_17rem]'}`}>
         <section className="panel min-w-0">
         <div className="panel-heading flex-wrap gap-3">
             <h2>Rekap breakdown</h2>
-            <div className="flex flex-wrap items-center gap-3">
-                <label className="flex flex-wrap items-center gap-2">
-                    <span className="muted text-xs">Kunci kolom</span>
-                    <span className="w-38"><SelectControl label="Kunci kolom" value={pinnedColumn} options={pinOptions} onChange={setPinnedColumn}/></span>
-                </label>
             <div className="segmented" role="group" aria-label="Tampilan kode kehadiran">
                 <button type="button" className={singleCode ? 'selected' : ''} aria-pressed={singleCode} onClick={() => !singleCode && onCodeModeChange(true)}>Satu kode</button>
                 <button type="button" className={!singleCode ? 'selected' : ''} aria-pressed={!singleCode} onClick={() => singleCode && onCodeModeChange(false)}>Semua kode</button>
             </div>
-            </div>
+            <fieldset className="w-full min-w-0">
+                <legend className="muted mb-1 text-xs">Kunci kolom sampai</legend>
+                <div className="flex flex-wrap gap-x-4 gap-y-2">
+                    {columns.map(([key, label], index) => <label key={key} className="checkbox-field cursor-pointer">
+                        <input type="checkbox" checked={index < pinnedCount}
+                            onChange={event => setPinnedCount(event.target.checked ? index + 1 : index)}/>
+                        {label}
+                    </label>)}
+                </div>
+            </fieldset>
         </div>
-        <div className="table-scroll" role="region" tabIndex={0} aria-label="Rekap kehadiran per tanggal">
-            <table className="whitespace-nowrap">
+        <div className="table-scroll [container-type:inline-size]" role="region" tabIndex={0} aria-label="Rekap kehadiran per tanggal">
+            <table ref={tableRef} className="whitespace-nowrap">
                 <thead>
                     <tr>
-                        <th rowSpan={2} scope="col" className={pinnedHeader('number')}>No</th>
-                        {identity.map(([key, label]) => <th key={key} rowSpan={2} scope="col" className={pinnedHeader(key)}>{label}</th>)}
+                        {columns.map(([key, label], index) => <th key={key} rowSpan={2} scope="col" data-breakdown-column {...pinnedProps(index, true)}>{columnText(label, index)}</th>)}
                         {[...months].map(([month, count]) => <th key={month} colSpan={count} scope="colgroup" className="text-center!">{month}</th>)}
                         <th colSpan={totals.length} scope="colgroup" className="text-center!">Total (hari)</th>
                     </tr>
@@ -64,8 +98,10 @@ export default function AttendanceBreakdown({data, rows, from, to, cutoff, singl
                 </thead>
                 <tbody>
                     {rows.data.map((employee, index) => <tr key={employee.employee_id} className="group">
-                        <td className={pinnedCell('number')}>{(rows.from ?? 1) + index}</td>
-                        {identity.map(([key]) => <td key={key} className={pinnedCell(key)}>{String(employee[key] || '—')}</td>)}
+                        {columns.map(([key], columnIndex) => {
+                            const text = key === 'number' ? (rows.from ?? 1) + index : String(employee[key] || '—');
+                            return <td key={key} {...pinnedProps(columnIndex, false)}>{columnText(text, columnIndex)}</td>;
+                        })}
                         {dates.map(([date, item]) => {
                             const code = employee.daily_codes[date];
                             return <td key={date} className="text-center!" style={{backgroundColor: item.highlight ?? undefined}} title={code?.split('/').map(value => data.legend[value]).join(' · ')}>{code ?? '—'}</td>;
