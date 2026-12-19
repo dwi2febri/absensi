@@ -232,12 +232,15 @@ class HadirTest extends TestCase
         $employee = Employee::factory()->create();
         $admin = User::factory()->create(['role' => 'super_admin']);
         $shift = Shift::create(['name' => 'Reguler', 'start_time' => '07:45', 'end_time' => '16:00', 'grace_minutes' => 0]);
-        foreach (['2026-11-20', '2026-11-21', '2026-11-23', '2026-12-19', '2026-12-20', '2026-12-21'] as $date) {
+        foreach ([
+            '2026-11-20', '2026-11-21', '2026-11-23', '2026-11-24', '2026-11-25',
+            '2026-11-26', '2026-11-27', '2026-12-19', '2026-12-20', '2026-12-21',
+        ] as $date) {
             WorkSchedule::create(['employee_id' => $employee->id, 'shift_id' => $shift->id, 'work_date' => $date]);
         }
         AttendanceSession::create([
-            'employee_id' => $employee->id, 'work_date' => '2026-11-23',
-            'status' => 'hadir', 'check_out_at' => '2026-11-23 09:00:00',
+            'employee_id' => $employee->id, 'work_date' => '2026-11-27',
+            'status' => 'hadir', 'check_out_at' => '2026-11-27 09:00:00',
             'employee_snapshot' => ['office_id' => $employee->office_id], 'schedule_snapshot' => [],
         ]);
         EmployeeRequest::create([
@@ -252,10 +255,10 @@ class HadirTest extends TestCase
         $this->getJson('/api/v1/attendance/summary?'.http_build_query([
             'from' => $period['from'], 'to' => $period['to'], 'include_dates' => 1,
         ]))->assertOk()
-            ->assertJsonPath('data.absent', 2)
-            ->assertJsonPath('dates.absent', ['2026-11-21', '2026-12-20'])
+            ->assertJsonPath('data.absent', 6)
+            ->assertJsonPath('dates.absent', ['2026-11-21', '2026-11-23', '2026-11-24', '2026-11-25', '2026-11-26', '2026-12-20'])
             ->assertJsonPath('data.no_clock_in', 1)
-            ->assertJsonPath('dates.no_clock_in', ['2026-11-23'])
+            ->assertJsonPath('dates.no_clock_in', ['2026-11-27'])
             ->assertJsonPath('day_statuses.2026-12-19', 'izin')
             ->assertJsonPath('day_statuses.2026-11-22', 'off_schedule')
             ->assertJsonMissingPath('day_statuses.2026-11-20')
@@ -264,7 +267,7 @@ class HadirTest extends TestCase
         $recap = app(ReportService::class)->attendanceRecap($admin, [
             ...$period, 'view' => 'recap', 'employee_id' => $employee->id,
         ])->sole();
-        $this->assertSame(2, $recap['absent']);
+        $this->assertSame(6, $recap['absent']);
         $this->assertSame(1, $recap['no_clock_in']);
     }
 
