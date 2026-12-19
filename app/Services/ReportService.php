@@ -232,10 +232,6 @@ class ReportService
                             }
                         } else {
                             $codes = array_map(fn (string $metric): string => AttendanceBreakdown::CODES[$metric], $metrics);
-                            if (! $singleBreakdownCode && $status === 'attendance_days' && $session?->check_in_at && ! in_array('late_clock_in', $metrics, true)
-                                && $session->check_in_at->lt(CarbonImmutable::parse($session->schedule_snapshot['start'] ?? $date.' '.$day['start_time'], 'Asia/Jakarta'))) {
-                                $codes[] = 'EI';
-                            }
                             $dailyCodes[$date] = $singleBreakdownCode ? $codes[0] : implode('/', $codes);
                         }
                     }

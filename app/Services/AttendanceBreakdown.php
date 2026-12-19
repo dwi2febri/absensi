@@ -113,7 +113,7 @@ class AttendanceBreakdown
         return [
             'H' => 'Hadir', 'A' => 'Absent (tanpa Clock In dan Clock Out)', 'LI' => 'Late In',
             'NCI' => 'No Clock In (hanya Clock Out)', 'NCO' => 'No Clock Out (hanya Clock In)',
-            ...self::REQUEST_CODES, 'EI' => 'Early In', 'EO' => 'Early Out',
+            ...self::REQUEST_CODES, 'EO' => 'Early Out',
             ...DB::table('leave_types')->whereNotNull('breakdown_code')->pluck('name', 'breakdown_code')->all(),
         ];
     }

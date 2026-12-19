@@ -66,7 +66,7 @@ class AttendanceRecapTest extends TestCase
             'check_out_at' => '2026-11-26 09:00:00',
             'schedule_snapshot' => [], 'employee_snapshot' => ['office_id' => $office->id]]);
         AttendanceSession::create(['employee_id' => $employee->id, 'work_date' => '2026-11-27', 'status' => 'hadir',
-            'check_in_at' => '2026-11-27 00:45:00',
+            'check_in_at' => '2026-11-27 00:44:00',
             'schedule_snapshot' => [], 'employee_snapshot' => ['office_id' => $office->id]]);
 
         $this->actingAs($admin)->get('/admin/attendance?view=breakdown&period_month=2026-12&office_id='.$office->id)
@@ -82,6 +82,7 @@ class AttendanceRecapTest extends TestCase
         $workbook = IOFactory::load($disk->path(DB::table('report_exports')->where('user_id', $admin->id)->value('path')));
         $sheet = $workbook->getActiveSheet();
         $this->assertStringNotContainsString('Belum tercatat', $sheet->getCell('A3')->getValue());
+        $this->assertStringNotContainsString('Early In', $sheet->getCell('A3')->getValue());
         $this->assertSame('November 2026', $sheet->getCell('I4')->getValue());
         $this->assertSame('Desember 2026', $sheet->getCell('S4')->getValue());
         $this->assertSame('00123', $sheet->getCell('B6')->getValue());
