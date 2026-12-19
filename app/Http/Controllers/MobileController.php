@@ -21,6 +21,7 @@ use App\Services\EmployeeLocationService;
 use App\Services\EmployeePhotos;
 use App\Services\EmployeeSso;
 use App\Services\FaceEnrollmentService;
+use App\Services\FailedAccessAudit;
 use App\Services\Idempotency;
 use App\Services\MobileProfile;
 use App\Services\RequestService;
@@ -243,6 +244,23 @@ class MobileController extends Controller
         return ['challenge_id' => $id, 'nonce' => $nonce, 'issued_at' => $issuedAt->toIso8601String(), 'expires_at' => $expires->toIso8601String()];
     }
 
+    public function reportLocationFailure(Request $r): Response
+    {
+        $employee = $this->employee($r);
+        $data = $r->validate([
+            'action' => 'required|in:check-in,check-out',
+            'code' => 'required|in:'.implode(',', FailedAccessAudit::DEVICE_CODES),
+            'device_id' => 'required|string|max:100',
+            'latitude' => 'nullable|numeric|between:-90,90',
+            'longitude' => 'nullable|numeric|between:-180,180',
+            'accuracy_m' => 'nullable|numeric|min:0',
+        ]);
+        abort_unless(EmployeeDevice::where('employee_id', $employee->id)->where('device_id', $data['device_id'])->where('active', true)->exists(), 403);
+        FailedAccessAudit::location($r, $data['action'], $data['code'], deviceFailure: true);
+
+        return response()->noContent();
+    }
+
     public function attendance(AttendanceRecordRequest $r, string $action, AttendanceService $service, Idempotency $idempotency): array
     {
         $data = $r->validated();
@@ -251,6 +269,9 @@ class MobileController extends Controller
             return $idempotency->run($r, $action, fn () => $service->record($this->employee($r), $data, $action, $r->user()->currentAccessToken()->id));
         } catch (HttpResponseException $exception) {
             $code = $exception->getResponse()->getData(true)['error']['code'] ?? 'UNKNOWN';
+            if (in_array($code, FailedAccessAudit::SERVER_CODES, true)) {
+                FailedAccessAudit::location($r, $action, $code);
+            }
             if (in_array($code, ['LIVENESS_FAILED', 'FACE_MISMATCH', 'FACE_PROVIDER_UNAVAILABLE', 'FACE_QUALITY_FAILED', 'FACE_REFERENCE_INVALID'])) {
                 DB::table('attendance_challenges')->where('id', $data['challenge_id'])->where('employee_id', $this->employee($r)->id)->where('token_id', $r->user()->currentAccessToken()->id)->update(['used_at' => now()]);
                 DB::table('face_verification_attempts')->insert(['employee_id' => $this->employee($r)->id, 'challenge_id' => $data['challenge_id'], 'outcome' => $code, 'created_at' => now(), 'updated_at' => now()]);

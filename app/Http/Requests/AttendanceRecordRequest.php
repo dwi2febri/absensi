@@ -2,6 +2,8 @@
 
 namespace App\Http\Requests;
 
+use App\Services\FailedAccessAudit;
+use Illuminate\Contracts\Validation\Validator;
 use Illuminate\Foundation\Http\FormRequest;
 
 class AttendanceRecordRequest extends FormRequest
@@ -9,6 +11,15 @@ class AttendanceRecordRequest extends FormRequest
     public function authorize(): bool
     {
         return (bool) $this->user()?->active;
+    }
+
+    protected function failedValidation(Validator $validator): void
+    {
+        if (array_intersect(['latitude', 'longitude', 'accuracy_m', 'captured_at', 'is_mocked'], $validator->errors()->keys())) {
+            FailedAccessAudit::location($this, $this->route('action'), 'LOCATION_INPUT_INVALID');
+        }
+
+        parent::failedValidation($validator);
     }
 
     public function rules(): array

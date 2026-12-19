@@ -48,6 +48,41 @@ class AttendanceRecapTest extends TestCase
             ->where('data.rows.data.0.daily_codes.2026-12-18', 'CUTX'));
     }
 
+    public function test_collective_leave_exempts_regular_staff_and_counts_attendance_for_special_shifts(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-12-23 12:00:00', 'Asia/Jakarta'));
+        $this->withoutVite();
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $regular = Employee::factory()->create(['name' => 'Staf Uji', 'position' => 'Staf']);
+        $special = Employee::factory()->create(['name' => 'Satpam Khusus', 'position' => 'Satpam', 'office_id' => $regular->office_id]);
+        $flexible = Employee::factory()->create(['name' => 'Satpam Fleksibel', 'position' => 'Satpam', 'office_id' => $regular->office_id]);
+        $calendar = app(WorkCalendarService::class);
+        $calendar->activate($admin, Shift::create(['name' => 'Reguler', 'start_time' => '07:45', 'end_time' => '16:00', 'grace_minutes' => 0, 'weekdays' => [1, 2, 3, 4, 5]]));
+        $calendar->assignCustomSchedule($admin, ['name' => 'Jaga libur', 'employee_ids' => [$special->id], 'from' => '2026-12-24', 'to' => '2026-12-24'], [
+            4 => ['start_time' => '07:45', 'end_time' => '16:00', 'grace_minutes' => 0],
+        ]);
+        DB::table('flexible_attendance_rules')->insert(['effective_from' => '2026-12-23', 'positions' => '["satpam"]']);
+        $this->assertSame([], $calendar->range($regular, '2026-12-24', '2026-12-24'));
+        $this->assertSame('Jaga libur', $calendar->range($special, '2026-12-24', '2026-12-24')[0]['name']);
+        $this->assertTrue($calendar->range($flexible, '2026-12-24', '2026-12-24')[0]['flexible']);
+        $this->travelTo(CarbonImmutable::parse('2026-12-26 12:00:00', 'Asia/Jakarta'));
+        foreach ([$special, $flexible] as $employee) {
+            AttendanceSession::create(['employee_id' => $employee->id, 'work_date' => '2026-12-24', 'status' => 'hadir',
+                'check_in_at' => '2026-12-24 00:45:00', 'check_out_at' => '2026-12-24 09:00:00',
+                'schedule_snapshot' => [], 'employee_snapshot' => ['office_id' => $employee->office_id]]);
+        }
+
+        $rows = app(ReportService::class)->attendanceRecap($admin, ['view' => 'breakdown', 'from' => '2026-12-24', 'to' => '2026-12-24'])->keyBy('employee_id');
+
+        $this->assertSame(0, $rows[$regular->id]['absent']);
+        $this->assertSame(1, $rows[$regular->id]['holidays']);
+        $this->assertArrayNotHasKey('2026-12-24', $rows[$regular->id]['daily_codes']);
+        $this->assertSame('H', $rows[$special->id]['daily_codes']['2026-12-24']);
+        $this->assertSame('H', $rows[$flexible->id]['daily_codes']['2026-12-24']);
+        $this->actingAs($admin)->get('/admin/schedules?calendar_year=2026')->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->where('data.holidays', fn ($holidays) => collect($holidays)->contains('date', '2026-12-24')));
+    }
+
     public function test_breakdown_uses_the_month_cutoff_and_exports_the_same_daily_codes(): void
     {
         $this->travelTo(CarbonImmutable::parse('2026-12-20 18:00:00', 'Asia/Jakarta'));

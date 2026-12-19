@@ -45,6 +45,7 @@ Route::prefix('v1')->group(function () {
         Route::match(['get', 'post'], 'devices', [MobileController::class, 'devices']);
         Route::delete('devices/{device}', [MobileController::class, 'revokeDevice']);
         Route::post('attendance/challenges', [MobileController::class, 'challenge']);
+        Route::post('attendance/location-failures', [MobileController::class, 'reportLocationFailure'])->middleware('throttle:10,1,location-failure:');
         Route::post('attendance/{action}', [MobileController::class, 'attendance'])->whereIn('action', ['check-in', 'check-out']);
         Route::get('attendance/history', [MobileController::class, 'history']);
         Route::get('attendance/period', [MobileController::class, 'attendancePeriod']);

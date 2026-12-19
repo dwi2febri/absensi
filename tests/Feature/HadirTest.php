@@ -51,6 +51,38 @@ class HadirTest extends TestCase
         return [$employee, $user, $admin, $token];
     }
 
+    public function test_location_audit_preserves_device_and_server_failure_details(): void
+    {
+        $this->withoutVite();
+        [$employee, $user, $admin, $token] = $this->staff();
+        $this->location($employee, $admin);
+
+        $report = ['action' => 'check-out', 'code' => 'GPS_TIMEOUT', 'device_id' => 'iphone-test'];
+        $this->withToken($token)->postJson('/api/v1/attendance/location-failures', [...$report, 'device_id' => 'unknown'])->assertForbidden();
+        $this->withToken($token)->postJson('/api/v1/attendance/location-failures', $report)->assertNoContent();
+        $payload = $this->capture($token, extra: ['latitude' => -8.0]);
+        $this->withToken($token)->withHeader('Idempotency-Key', 'location-audit-test')
+            ->postJson('/api/v1/attendance/check-in', $payload)->assertUnprocessable()->assertJsonPath('error.code', 'OUTSIDE_RADIUS');
+        $this->withToken($token)->postJson('/api/v1/attendance/check-in', [...$payload, 'latitude' => 91])->assertUnprocessable()->assertJsonValidationErrors('latitude');
+
+        $this->assertDatabaseCount('attendance_events', 0);
+        $this->withToken('')->actingAs($admin)->get('/admin/audit-logs?audit_tab=failed')
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('data.rows.total', 3)
+                ->where('data.rows.data.0.changes.code', 'LOCATION_INPUT_INVALID')
+                ->where('data.rows.data.0.changes.latitude', 91)
+                ->where('data.rows.data.1.action', 'attendance.location_server_failed')
+                ->where('data.rows.data.1.changes.code', 'OUTSIDE_RADIUS')
+                ->where('data.rows.data.1.changes.latitude', -8)
+                ->where('data.rows.data.1.changes.longitude', 110.4)
+                ->where('data.rows.data.1.changes.device_name', 'iPhone test')
+                ->missing('data.rows.data.1.changes.face_capture')
+                ->where('data.rows.data.2.action', 'attendance.location_device_failed')
+                ->where('data.rows.data.2.changes.attendance_action', 'check-out')
+                ->where('data.rows.data.2.changes.code', 'GPS_TIMEOUT')
+                ->where('data.rows.data.2.changes.latitude', null));
+    }
+
     private function location(Employee $employee, User $admin, float $latitude = -7.0, array $extra = []): AttendanceLocation
     {
         $location = AttendanceLocation::factory()->create(['latitude' => $latitude, 'office_id' => $employee->office_id]);
@@ -109,6 +141,15 @@ class HadirTest extends TestCase
         $this->getJson('/api/v1/directory/filters')->assertOk()->assertJsonFragment(['name' => 'Kantor Semarang'])->assertJsonFragment(['Analis']);
         $this->get('/api/v1/directory/employees/'.$staff->id.'/photo')->assertOk()->assertHeader('Content-Type', 'image/jpeg');
         $this->getJson('/api/v1/directory/employees/'.$inactive->id.'/photo')->assertNotFound();
+    }
+
+    public function test_mobile_calendar_marks_verified_collective_leave(): void
+    {
+        [, , , $token] = $this->staff();
+
+        $holidays = $this->withToken($token)->getJson('/api/v1/calendar')->assertOk()->json('data');
+
+        $this->assertSame('Cuti bersama nasional', collect($holidays)->firstWhere('date', '2026-12-24')['name']);
     }
 
     public function test_mobile_attendance_period_uses_the_shared_cutoff_and_rolls_to_next_year(): void

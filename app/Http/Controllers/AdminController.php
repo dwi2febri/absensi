@@ -27,6 +27,7 @@ use App\Services\EmployeeDirectory;
 use App\Services\EmployeePhotos;
 use App\Services\EmployeeSso;
 use App\Services\FaceEnrollmentService;
+use App\Services\FailedAccessAudit;
 use App\Services\NationalHolidayService;
 use App\Services\ReportService;
 use App\Services\RequestService;
@@ -75,7 +76,7 @@ class AdminController extends Controller
         }
         $validated = $r->validate([...EmployeeDirectory::FILTER_RULES, 'from' => 'nullable|date_format:Y-m-d', 'to' => 'nullable|date_format:Y-m-d'.($r->filled('from') ? '|after_or_equal:from' : ''), 'similarity_range' => 'nullable|integer|in:0,25,50,75', 'status' => 'nullable|string|max:30', 'per_page' => 'nullable|integer|in:15,25,50,100', 'leave_year' => 'nullable|integer|between:2020,2100', 'calendar_year' => 'nullable|integer|between:2020,2100',
             'storage_tab' => 'nullable|in:documents,requests,registrations,recycle', 'storage_action' => 'nullable|in:check-in,check-out', 'view' => 'nullable|in:recap,breakdown', 'period_month' => 'nullable|date_format:Y-m', 'breakdown_codes' => 'nullable|in:single,all',
-            'selected_request' => 'nullable|integer|min:1', 'request_type' => 'nullable|in:'.implode(',', self::BULK_APPROVAL_TYPES), 'approval_blocked' => 'nullable|boolean', 'audit_action' => 'nullable|string|max:100',
+            'selected_request' => 'nullable|integer|min:1', 'request_type' => 'nullable|in:'.implode(',', self::BULK_APPROVAL_TYPES), 'approval_blocked' => 'nullable|boolean', 'audit_action' => 'nullable|string|max:100', 'audit_tab' => 'nullable|in:activity,failed',
         ]);
         $filters = [...$validated, 'from' => $r->input('from') ?: today('Asia/Jakarta')->toDateString(), 'to' => $r->input('to') ?: ($r->input('from') ?: today('Asia/Jakarta')->toDateString())];
         if ($page === 'attendance' && ($filters['view'] ?? null) === 'breakdown') {
@@ -124,7 +125,7 @@ class AdminController extends Controller
             'schedules' => ['customSchedules' => DB::table('employee_custom_schedules')->whereNull('stopped_on')->whereIn('employee_id', Employee::whereIn('office_id', $ids)->select('id'))->orderByDesc('id')->paginate(15, ['*'], 'custom_page')->withQueryString(), 'shifts' => Shift::where('assignment_only', false)->orderBy('id')->get(), 'shiftNames' => Shift::withTrashed()->pluck('name', 'id'), 'rows' => WorkSchedule::whereIn('employee_id', Employee::whereIn('office_id', $ids)->select('id'))->orderByDesc('work_date')->paginate(20)->withQueryString(), 'employees' => Employee::whereIn('office_id', $ids)->orderBy('name')->get(['id', 'name', 'nip', 'office_id', 'position', 'active']), 'holidays' => DB::table('holidays')->whereYear('date', $filters['calendar_year'] ?? today('Asia/Jakarta')->year)->orderBy('date')->get(), 'calendarYear' => (int) ($filters['calendar_year'] ?? today('Asia/Jakarta')->year), 'holidaySync' => DB::table('holiday_syncs')->where('year', $filters['calendar_year'] ?? today('Asia/Jakarta')->year)->first(), 'activePattern' => DB::table('weekly_schedule_activations')->where('effective_from', '<=', today('Asia/Jakarta')->toDateString())->orderByDesc('effective_from')->first(), 'canActivateAll' => Access::global($user), 'employeeCount' => Employee::where('active', true)->whereIn('office_id', $ids)->count(), 'flexiblePositions' => Access::admin($user) && Access::global($user) ? app(WorkCalendarService::class)->flexiblePositionSettings() : null, 'assignmentPositions' => Access::admin($user) ? app(WorkCalendarService::class)->assignmentPositionOptions($user) : []],
             'documents' => ['rows' => Document::where(fn ($q) => $q->where(fn ($q) => $q->whereNull('employee_id')->where(fn ($q) => $q->whereNull('office_id')->orWhereIn('office_id', $ids)))->orWhereIn('employee_id', Employee::whereIn('office_id', $ids)->select('id')))->orderByDesc('id')->paginate(15), 'employees' => Employee::whereIn('office_id', $ids)->where('active', true)->orderBy('name')->get(['id', 'name']), 'announcements' => Announcement::where(fn ($q) => $q->whereNull('office_id')->orWhereIn('office_id', $ids))->orderByDesc('id')->get(), 'canDeleteCompanyContent' => Access::admin($user) && Access::global($user)],
             'users' => ['rows' => User::whereIn('role', ['super_admin', 'admin_sdm', 'admin'])->when(! Access::global($user), fn ($q) => $q->where(fn ($q) => $q->whereIn('id', DB::table('audit_logs')->where('user_id', $user->id)->where('action', 'user.create')->select('subject'))->orWhere('id', $user->id)))->when(! empty($filters['q']), fn ($q) => $q->where(fn ($q) => $q->where('name', 'like', '%'.$filters['q'].'%')->orWhere('username', 'like', '%'.$filters['q'].'%')->orWhere('email', 'like', '%'.$filters['q'].'%')))->orderBy('name')->paginate(20)->withQueryString()],
-            'audit-logs' => ['rows' => DB::table('audit_logs')->leftJoin('users', 'users.id', '=', 'audit_logs.user_id')->when(! Access::global($user), fn ($q) => $q->where('audit_logs.user_id', $user->id))->when(! empty($filters['q']), fn ($q) => $q->where(fn ($q) => $q->where('users.name', 'like', '%'.$filters['q'].'%')->orWhere('audit_logs.subject', 'like', '%'.$filters['q'].'%')))->when(! empty($filters['audit_action']), fn ($q) => $q->where('audit_logs.action', $filters['audit_action']))->whereBetween('audit_logs.created_at', [Carbon::parse($filters['from'], 'Asia/Jakarta')->startOfDay()->setTimezone(config('app.timezone')), Carbon::parse($filters['to'], 'Asia/Jakarta')->endOfDay()->setTimezone(config('app.timezone'))])->orderByDesc('audit_logs.id')->select('audit_logs.id', 'audit_logs.action', 'audit_logs.subject', 'audit_logs.created_at', 'users.name as user_name')->paginate(25)->withQueryString(), 'actions' => AuditLog::when(! Access::global($user), fn ($q) => $q->where('user_id', $user->id))->distinct()->orderBy('action')->pluck('action')],
+            'audit-logs' => $this->auditData($user, $filters),
             'storage' => app(StorageManager::class)->data($user, $filters),
             'apk-releases' => ['releases' => DB::table('android_releases')->orderByDesc('build_number')->limit(30)->get(['id', 'version', 'build_number', 'notes', 'size', 'sha256', 'created_at'])->map(fn ($release) => [...(array) $release, 'download_url' => route('android.download', ['release' => $release->id])])],
             'settings' => $this->settings($r),
@@ -132,6 +133,38 @@ class AdminController extends Controller
         };
 
         return Inertia::render('Admin', [...$base, 'data' => $data]);
+    }
+
+    private function auditData(User $user, array $filters): array
+    {
+        $failed = ($filters['audit_tab'] ?? null) === 'failed';
+        $query = AuditLog::query()->leftJoin('users', 'users.id', '=', 'audit_logs.user_id');
+        if ($failed) {
+            $query->whereIn('audit_logs.action', FailedAccessAudit::ACTIONS)
+                ->when(! Access::global($user), fn ($query) => $query->where(fn ($scope) => $scope
+                    ->where('audit_logs.user_id', $user->id)
+                    ->orWhereIn('audit_logs.user_id', Employee::whereIn('office_id', Access::officeIds($user))->select('user_id'))));
+        } else {
+            $query->whereNotIn('audit_logs.action', FailedAccessAudit::ACTIONS)
+                ->when(! Access::global($user), fn ($query) => $query->where('audit_logs.user_id', $user->id));
+        }
+
+        $actions = $failed ? FailedAccessAudit::ACTIONS : (clone $query)->distinct()->orderBy('action')->pluck('action');
+        $columns = ['audit_logs.id', 'audit_logs.action', 'audit_logs.subject', 'audit_logs.created_at', 'users.name as user_name'];
+        if ($failed) {
+            $columns[] = 'audit_logs.changes';
+        }
+        $rows = $query->when(filled($filters['q'] ?? null), fn ($query) => $query->where(fn ($search) => $search
+            ->where('users.name', 'like', '%'.$filters['q'].'%')
+            ->orWhere('audit_logs.subject', 'like', '%'.$filters['q'].'%')))
+            ->when(filled($filters['audit_action'] ?? null), fn ($query) => $query->where('audit_logs.action', $filters['audit_action']))
+            ->whereBetween('audit_logs.created_at', [
+                Carbon::parse($filters['from'], 'Asia/Jakarta')->startOfDay()->setTimezone(config('app.timezone')),
+                Carbon::parse($filters['to'], 'Asia/Jakarta')->endOfDay()->setTimezone(config('app.timezone')),
+            ])
+            ->orderByDesc('audit_logs.id')->paginate(25, $columns)->withQueryString();
+
+        return ['rows' => $rows, 'actions' => $actions];
     }
 
     public function updateAttendanceTimes(Request $r, AttendanceSession $attendance): RedirectResponse
@@ -414,7 +447,7 @@ class AdminController extends Controller
         Access::manage($r->user());
         $simpeg = app(SimpegService::class);
 
-        return ['applicationSettings' => app(ApplicationSettings::class)->values(), 'canConfigureApplication' => Access::global($r->user()), 'users' => User::query()->when($r->user()->role !== 'super_admin', fn ($q) => $q->where('id', $r->user()->id))->get(['id', 'name', 'email', 'role', 'active', 'all_offices']), 'userOffices' => DB::table('user_offices')->when($r->user()->role !== 'super_admin', fn ($q) => $q->where('user_id', $r->user()->id))->get(), 'audit' => AuditLog::when(! Access::global($r->user()), fn ($q) => $q->where('user_id', $r->user()->id))->orderByDesc('id')->limit(100)->get(), 'simpegSync' => $simpeg->status(), 'simpegSource' => $simpeg->driver(), 'simpegSources' => $simpeg->availableSources(), 'face_configured' => (bool) config('hadir.face_url')];
+        return ['applicationSettings' => app(ApplicationSettings::class)->values(), 'canConfigureApplication' => Access::global($r->user()), 'users' => User::query()->when($r->user()->role !== 'super_admin', fn ($q) => $q->where('id', $r->user()->id))->get(['id', 'name', 'email', 'role', 'active', 'all_offices']), 'userOffices' => DB::table('user_offices')->when($r->user()->role !== 'super_admin', fn ($q) => $q->where('user_id', $r->user()->id))->get(), 'audit' => AuditLog::whereNotIn('action', FailedAccessAudit::ACTIONS)->when(! Access::global($r->user()), fn ($q) => $q->where('user_id', $r->user()->id))->orderByDesc('id')->limit(100)->get(), 'simpegSync' => $simpeg->status(), 'simpegSource' => $simpeg->driver(), 'simpegSources' => $simpeg->availableSources(), 'face_configured' => (bool) config('hadir.face_url')];
     }
 
     public function updateSimpegSource(Request $request, SimpegService $simpeg): RedirectResponse

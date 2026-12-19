@@ -10,7 +10,9 @@ use App\Services\ApiError;
 use App\Services\ApplicationSettings;
 use App\Services\EmployeeSso;
 use App\Services\FaceEnrollmentService;
+use App\Services\FailedAccessAudit;
 use App\Services\MobileProfile;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -49,9 +51,15 @@ class AuthController extends Controller
                 ?? Employee::where('simpeg_id', 'api:'.$employeeId)->first();
             $user = $employee?->user_id ? User::find($employee->user_id) : null;
             if (! $employee?->active || ! $user?->active || $user->role !== 'pegawai') {
+                FailedAccessAudit::login($r, $user, 'INVALID_CREDENTIALS', $data['device'] ?? []);
                 ApiError::fail('INVALID_CREDENTIALS', 'ID pegawai atau kata sandi SSO tidak sesuai.', 401);
             }
-            $sso->verify($employee->ssoEmployeeId(), $data['password']);
+            try {
+                $sso->verify($employee->ssoEmployeeId(), $data['password']);
+            } catch (HttpResponseException $exception) {
+                FailedAccessAudit::login($r, $user, $exception->getResponse()->getData(true)['error']['code'], $data['device'] ?? []);
+                throw $exception;
+            }
         } elseif ($mobile && ! empty($data['login']) && ! filter_var($data['login'], FILTER_VALIDATE_EMAIL)) {
             $employee = Employee::where('nip', trim($data['login']))->first();
             $user = $employee?->user_id ? User::find($employee->user_id) : null;
@@ -62,7 +70,8 @@ class AuthController extends Controller
             $user = User::where('email', trim($data['email'] ?? $data['login'] ?? ''))->first();
         }
         if (! $user || ! $user->active || (! $useSso && ! Hash::check($data['password'], $user->password))) {
-            if ($r->is('api/*')) {
+            FailedAccessAudit::login($r, $user, 'INVALID_CREDENTIALS', $data['device'] ?? []);
+            if ($mobile) {
                 ApiError::fail('INVALID_CREDENTIALS', 'ID pegawai atau kata sandi tidak sesuai.', 401);
             }
 
@@ -70,7 +79,10 @@ class AuthController extends Controller
         }
         if ($r->is('api/*')) {
             $employee = $user->employee;
-            abort_unless($employee?->active, 403, 'Akun belum terhubung ke pegawai aktif.');
+            if (! $employee?->active) {
+                FailedAccessAudit::login($r, $user, 'EMPLOYEE_INACTIVE', $data['device'] ?? []);
+                abort(403, 'Akun belum terhubung ke pegawai aktif.');
+            }
             [$token, $profile] = DB::transaction(function () use ($data, $employee, $profiles, $settings, $user): array {
                 $employee = Employee::query()->lockForUpdate()->findOrFail($employee->id);
                 abort_unless($employee->active && $employee->user_id === $user->id, 403, 'Akun belum terhubung ke pegawai aktif.');
@@ -92,7 +104,10 @@ class AuthController extends Controller
                 ...($profile !== null ? ['profile' => $profile] : []),
             ];
         }
-        abort_if($user->role === 'pegawai', 403, 'Gunakan aplikasi mobile untuk akun pegawai.');
+        if ($user->role === 'pegawai') {
+            FailedAccessAudit::login($r, $user, 'EMPLOYEE_WEB_LOGIN');
+            abort(403, 'Gunakan aplikasi mobile untuk akun pegawai.');
+        }
         Auth::login($user);
         Access::audit($user, 'auth.login', (string) $user->id);
         $r->session()->regenerate();

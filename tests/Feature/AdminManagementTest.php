@@ -43,6 +43,35 @@ class AdminManagementTest extends TestCase
         $this->actingAs($monitor->fresh())->get('/admin')->assertForbidden();
     }
 
+    public function test_failed_login_audit_respects_office_scope_and_keeps_credentials_private(): void
+    {
+        $this->withoutVite();
+        config(['services.employee_sso.enabled' => false]);
+        $employee = Employee::factory()->create();
+        $otherEmployee = Employee::factory()->create();
+        $admin = User::factory()->create(['role' => 'admin_sdm', 'all_offices' => false]);
+        DB::table('user_offices')->insert(['user_id' => $admin->id, 'office_id' => $employee->office_id]);
+
+        foreach ([$employee->nip, $otherEmployee->nip, 'unknown-user'] as $identifier) {
+            $this->postJson('/api/v1/auth/login', [
+                'login' => $identifier,
+                'password' => 'wrong-credential-for-test',
+                'device' => ['device_id' => 'device-test', 'name' => 'Android test', 'platform' => 'android'],
+            ])->assertUnauthorized();
+        }
+
+        $this->assertStringNotContainsString('wrong-credential-for-test', DB::table('audit_logs')->where('action', 'auth.login_failed')->pluck('changes')->implode(' '));
+        $this->actingAs($admin)->get('/admin/audit-logs')->assertInertia(fn (Assert $page) => $page->where('data.rows.total', 0));
+        $this->get('/admin/audit-logs?audit_tab=failed')->assertInertia(fn (Assert $page) => $page
+            ->where('data.rows.total', 1)
+            ->where('data.rows.data.0.subject', $employee->nip)
+            ->where('data.rows.data.0.changes.code', 'INVALID_CREDENTIALS')
+            ->where('data.rows.data.0.changes.device_name', 'Android test')
+            ->where('data.rows.data.0.changes.platform', 'android'));
+        $this->actingAs(User::factory()->create(['role' => 'super_admin']))
+            ->get('/admin/audit-logs?audit_tab=failed')->assertInertia(fn (Assert $page) => $page->where('data.rows.total', 3));
+    }
+
     public function test_scoped_admin_cannot_grant_more_offices_or_manage_another_admins_accounts(): void
     {
         $this->withoutVite();

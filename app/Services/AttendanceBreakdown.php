@@ -89,11 +89,10 @@ class AttendanceBreakdown
     public static function dates(array $filters): array
     {
         $holidays = DB::table('holidays')->whereBetween('date', [$filters['from'], $filters['to']])->pluck('name', 'date');
-        $collectiveLeave = json_decode(file_get_contents(database_path('seeders/data/national-collective-leave-verified.json')), true, flags: JSON_THROW_ON_ERROR);
         $dates = [];
         foreach (CarbonPeriod::create($filters['from'], $filters['to']) as $day) {
             $date = $day->toDateString();
-            $holiday = $holidays[$date] ?? (in_array($date, $collectiveLeave[$day->year]['dates'] ?? [], true) ? 'Cuti bersama nasional' : null);
+            $holiday = $holidays[$date] ?? null;
             $dates[$date] = [
                 'day' => $day->format('d'), 'month' => $day->locale('id')->translatedFormat('F Y'),
                 'highlight' => match (true) {

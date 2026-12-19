@@ -25,7 +25,10 @@ class NationalHolidaySyncTest extends TestCase
         Http::fake(['*' => Http::response($rows)]);
         DB::table('holidays')->insert(['date' => '2026-01-01', 'name' => 'Manual']);
         $this->assertTrue(app(NationalHolidayService::class)->sync(2026));
-        $this->assertDatabaseCount('holidays', 10);
+        $this->assertSame(9, DB::table('holidays')->where('source', 'national-api')->count());
+        $this->assertDatabaseMissing('holidays', ['date' => '2026-02-01']);
+        $this->assertDatabaseMissing('holidays', ['date' => '2026-02-02']);
+        $this->assertDatabaseHas('holidays', ['date' => '2026-12-24', 'source' => 'national-collective-leave']);
         $this->assertDatabaseHas('holidays', ['date' => '2026-01-01', 'name' => 'Manual', 'source' => null]);
         $this->assertDatabaseHas('holiday_syncs', ['year' => 2026, 'status' => 'success']);
         $this->assertTrue(app(NationalHolidayService::class)->sync(2026));
@@ -39,7 +42,7 @@ class NationalHolidaySyncTest extends TestCase
         Http::fake(['primary.test/*' => Http::response([], 503), 'backup.test/*' => Http::response($backup)]);
         $this->assertTrue(app(NationalHolidayService::class)->sync(2026));
         $this->assertDatabaseHas('holiday_syncs', ['year' => 2026, 'provider' => 'Backup']);
-        $this->assertDatabaseCount('holidays', 10);
+        $this->assertSame(10, DB::table('holidays')->where('source', 'national-api')->count());
     }
 
     public function test_outage_or_incomplete_payload_keeps_last_successful_data(): void
@@ -48,7 +51,7 @@ class NationalHolidaySyncTest extends TestCase
         $this->assertTrue(app(NationalHolidayService::class)->sync(2026));
         $success = DB::table('holiday_syncs')->value('last_success_at');
         $this->assertFalse(app(NationalHolidayService::class)->sync(2026, true));
-        $this->assertDatabaseCount('holidays', 10);
+        $this->assertSame(10, DB::table('holidays')->where('source', 'national-api')->count());
         $this->assertSame($success, DB::table('holiday_syncs')->value('last_success_at'));
         $this->assertDatabaseHas('holiday_syncs', ['status' => 'failed']);
     }
@@ -62,7 +65,7 @@ class NationalHolidaySyncTest extends TestCase
         Http::fakeSequence()->push($this->payload())->push($invalid)->push($invalid)->push($replacement);
         app(NationalHolidayService::class)->sync(2026);
         $this->assertFalse(app(NationalHolidayService::class)->sync(2026, true));
-        $this->assertDatabaseCount('holidays', 10);
+        $this->assertSame(10, DB::table('holidays')->where('source', 'national-api')->count());
         $this->assertTrue(app(NationalHolidayService::class)->sync(2026, true));
         $this->assertDatabaseMissing('holidays', ['date' => '2026-01-01']);
         $this->assertDatabaseHas('holidays', ['date' => '2026-03-01']);
@@ -76,7 +79,7 @@ class NationalHolidaySyncTest extends TestCase
         Http::assertNothingSent();
     }
 
-    public function test_official_source_handles_multi_day_holidays_and_excludes_joint_leave(): void
+    public function test_official_source_handles_multi_day_holidays_and_preserves_verified_collective_leave(): void
     {
         $verified = json_decode(file_get_contents(database_path('seeders/data/national-holidays-verified.json')), true)['2027'];
         $months = ['01' => 'Januari', '02' => 'Februari', '03' => 'Maret', '05' => 'Mei', '06' => 'Juni', '08' => 'Agustus', '12' => 'Desember'];
@@ -91,11 +94,11 @@ class NationalHolidaySyncTest extends TestCase
         $html .= '<p>Cuti Bersama Tahun 2027:</p><p>- 5 Februari (Jumat): Imlek</p>';
         Http::fake(['*' => Http::response($html)]);
         $this->assertTrue(app(NationalHolidayService::class)->sync(2027));
-        $this->assertDatabaseCount('holidays', 18);
+        $this->assertSame(18, DB::table('holidays')->where('source', 'national-api')->count());
         $this->assertDatabaseHas('holidays', ['date' => '2027-03-08']);
         $this->assertDatabaseHas('holidays', ['date' => '2027-03-11']);
         $this->assertDatabaseHas('holidays', ['date' => '2027-03-28']);
-        $this->assertDatabaseMissing('holidays', ['date' => '2027-02-05']);
+        $this->assertDatabaseHas('holidays', ['date' => '2027-02-05', 'source' => 'national-collective-leave']);
         $this->assertDatabaseHas('holiday_syncs', ['provider' => 'Kemenko PMK (SKB)']);
     }
 
@@ -103,8 +106,8 @@ class NationalHolidaySyncTest extends TestCase
     {
         Http::fake(['*' => Http::response([], 503)]);
         $this->assertTrue(app(NationalHolidayService::class)->sync(2027));
-        $this->assertDatabaseCount('holidays', 18);
+        $this->assertSame(18, DB::table('holidays')->where('source', 'national-api')->count());
         $this->assertDatabaseHas('holiday_syncs', ['provider' => 'SKB terverifikasi (cadangan)']);
-        $this->assertDatabaseMissing('holidays', ['date' => '2027-03-09']);
+        $this->assertDatabaseHas('holidays', ['date' => '2027-03-09', 'source' => 'national-collective-leave']);
     }
 }

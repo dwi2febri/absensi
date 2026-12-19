@@ -74,13 +74,18 @@ class WorkCalendarService
         $weeklyDates = iterator_to_array($this->workingDates($from, $to, $useCurrentWeeklyFallback));
         $custom = $this->customSchedulesBetween($from, $to)->whereIntegerInRaw('employee_custom_schedules.employee_id', $ids)
             ->orderByDesc('employee_custom_schedules.id')
-            ->get(['employee_custom_schedules.employee_id', 'shift_id', 'starts_on', 'ends_on', 'stopped_on', 'shifts.name', 'start_time', 'end_time', 'grace_minutes', 'daily_times'])
+            ->get(['employee_custom_schedules.employee_id', 'shift_id', 'starts_on', 'ends_on', 'stopped_on', 'shifts.name', 'shifts.assignment_only', 'start_time', 'end_time', 'grace_minutes', 'daily_times'])
             ->map(function (object $rule): array {
                 $rule->daily_times = json_decode($rule->daily_times, true, flags: JSON_THROW_ON_ERROR);
 
                 return (array) $rule;
             })->groupBy('employee_id');
-        $flexiblePositions = $includeFlexible ? $this->flexibleRulesByDate($from, $to) : array_fill_keys(array_keys($weeklyDates), []);
+        $flexiblePositions = $includeFlexible ? $this->flexibleRulesByDate($from, $to) : [];
+        if (! $includeFlexible) {
+            foreach (CarbonPeriod::create($from, $to) as $day) {
+                $flexiblePositions[$day->toDateString()] = [];
+            }
+        }
         $weekdays = array_map(fn (string $date) => CarbonImmutable::parse($date)->isoWeekday(), array_keys($flexiblePositions));
         $weekdays = array_combine(array_keys($flexiblePositions), $weekdays);
         foreach ($employees as $employee) {
@@ -94,11 +99,14 @@ class WorkCalendarService
         $position = mb_strtolower(trim($employee->position ?? ''));
         foreach ($flexiblePositions as $date => $positions) {
             $weekday = $weekdays[$date];
-            $override = array_key_exists($date, $weeklyDates) ? $custom->first(fn (array $rule) => $rule['starts_on'] <= $date
+            $isHoliday = ! array_key_exists($date, $weeklyDates);
+            $canWorkOnHoliday = $position === AttendanceService::OVERNIGHT_POSITION || in_array($weekday, $positions[$position]['weekdays'] ?? [], true);
+            $override = $custom->first(fn (array $rule) => (! $isHoliday || ($rule['assignment_only'] && ($canWorkOnHoliday || ! empty($rule['daily_times'][$weekday]['flexible']))))
+                && $rule['starts_on'] <= $date
                 && ($rule['ends_on'] === null || $rule['ends_on'] >= $date)
-                && ($rule['stopped_on'] === null || $rule['stopped_on'] > $date) && isset($rule['daily_times'][$weekday])) : null;
+                && ($rule['stopped_on'] === null || $rule['stopped_on'] > $date) && isset($rule['daily_times'][$weekday]));
             if ($override !== null) {
-                unset($override['employee_id'], $override['starts_on'], $override['ends_on'], $override['stopped_on']);
+                unset($override['employee_id'], $override['starts_on'], $override['ends_on'], $override['stopped_on'], $override['assignment_only']);
                 $result[] = $this->forDay([...$override, 'id' => null, 'work_date' => $date], $weekday);
             } elseif (isset($positions[$position])) {
                 if (! in_array($weekday, $positions[$position]['weekdays'], true)) {
@@ -109,7 +117,7 @@ class WorkCalendarService
                     'start_time' => '00:00:00', 'end_time' => '23:59:59', 'grace_minutes' => 0, 'flexible' => true,
                     ...($position === AttendanceService::OVERNIGHT_POSITION ? ['overnight_checkout' => $positions[$position]['overnight_checkout']] : []),
                 ];
-            } elseif (! array_key_exists($date, $weeklyDates)) {
+            } elseif ($isHoliday) {
                 continue;
             } elseif (isset($manual[$date])) {
                 $schedule = (array) $manual[$date];

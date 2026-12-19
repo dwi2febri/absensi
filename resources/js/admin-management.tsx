@@ -1,12 +1,12 @@
-﻿import React from 'react';
-import { router, useForm } from '@inertiajs/react';
+import React from 'react';
+import { Link, router, useForm } from '@inertiajs/react';
 import { Plus, Search, ShieldCheck, Pencil, KeyRound } from 'lucide-react';
 import { Badge, DataTable, Field, FormSpec, Pagination, dateTime, labels } from './components';
 import { DateControl, SelectControl } from './controls';
 
 type UserRow = {id: number; name: string; username: string | null; email: string; role: string; active: boolean; all_offices: boolean};
 type Rows<T> = {data: T[]; total: number};
-type Filters = {q?: string; from: string; to: string; audit_action?: string};
+type Filters = {q?: string; from: string; to: string; audit_action?: string; audit_tab?: 'activity' | 'failed'};
 
 export function UserManagement({data, filters, open, auth}: {data: {rows: Rows<UserRow>}; filters: Filters; open: (form: FormSpec) => void; auth: {user: {id: number; role: string}}}) {
     const search = useForm({q: filters.q || ''});
@@ -74,23 +74,86 @@ export function UserManagement({data, filters, open, auth}: {data: {rows: Rows<U
     </>;
 }
 
-type AuditRow = {id: number; action: string; subject: string; created_at: string; user_name: string | null};
+type FailedAccessDetails = {
+    code: string;
+    attendance_action?: 'check-in' | 'check-out';
+    device_name?: string | null;
+    platform?: string | null;
+    browser?: string | null;
+    latitude?: number | null;
+    longitude?: number | null;
+    accuracy_m?: number | null;
+};
+type AuditRow = {id: number; action: string; subject: string; created_at: string; user_name: string | null; changes?: FailedAccessDetails};
+const failureSources: Record<string, string> = {
+    'auth.login_failed': 'Login akun',
+    'attendance.location_device_failed': 'Lokasi di perangkat',
+    'attendance.location_server_failed': 'Validasi lokasi di server',
+};
+const failureReasons: Record<string, string> = {
+    INVALID_CREDENTIALS: 'Akun atau kata sandi tidak sesuai, atau akun nonaktif',
+    SSO_UNAVAILABLE: 'Layanan SSO tidak tersedia',
+    SSO_RATE_LIMITED: 'Batas percobaan login SSO tercapai',
+    EMPLOYEE_INACTIVE: 'Akun belum terhubung ke pegawai aktif',
+    EMPLOYEE_WEB_LOGIN: 'Akun pegawai harus masuk lewat aplikasi pegawai',
+    LOCATION_INPUT_INVALID: 'Data lokasi tidak lengkap atau tidak valid',
+    GPS_TIMEOUT: 'GPS belum mendapat posisi terbaru dalam batas waktu',
+    GPS_UNAVAILABLE: 'Posisi GPS tidak tersedia',
+    GPS_INACCURATE: 'Posisi GPS kurang akurat atau akurasinya tidak valid',
+    GPS_MOCKED: 'Lokasi simulasi terdeteksi',
+    LOCATION_EXPIRED: 'Posisi GPS kedaluwarsa atau waktu perangkat tidak valid',
+    LOCATION_PERMISSION_DENIED: 'Izin lokasi ditolak',
+    LOCATION_DISABLED: 'Layanan lokasi perangkat mati',
+    LOCATION_INSECURE: 'Browser memerlukan HTTPS untuk membaca lokasi',
+    LOCATION_NOT_ALLOWED: 'Lokasi tidak diizinkan untuk absensi ini',
+    OUTSIDE_RADIUS: 'Posisi berada di luar radius absensi',
+};
 export function AuditLogs({data, filters}: {data: {rows: Rows<AuditRow>; actions: string[]}; filters: Filters}) {
-    const form = useForm({q: filters.q || '', from: filters.from, to: filters.to, audit_action: filters.audit_action || ''});
+    const failed = filters.audit_tab === 'failed';
+    const form = useForm({q: filters.q || '', from: filters.from, to: filters.to, audit_action: filters.audit_action || '', audit_tab: failed ? 'failed' : 'activity'});
+    const auditUrl = '/admin/audit-logs';
+    const period = {q: filters.q, from: filters.from, to: filters.to};
+
     return <>
-        <form className="filter-bar" onSubmit={event => {event.preventDefault(); form.get('/admin/audit-logs', {preserveState: true});}}>
+        <nav className="section-toolbar" aria-label="Tampilan audit">
+            <div className="flex flex-wrap gap-2">
+                <Link className={failed ? 'secondary' : 'primary'} href={auditUrl} data={period} aria-current={!failed ? 'page' : undefined}>Audit Logs</Link>
+                <Link className={failed ? 'primary' : 'secondary'} href={auditUrl} data={{...period, audit_tab: 'failed'}} aria-current={failed ? 'page' : undefined}>Gagal login</Link>
+            </div>
+        </nav>
+        <form className="filter-bar" onSubmit={event => {event.preventDefault(); form.get(auditUrl, {preserveState: true});}}>
             <div className="filter-group">
                 <label className="filter-field"><span>Pengguna / referensi</span><input placeholder="Cari pengguna atau referensi" value={form.data.q} onChange={event => form.setData('q', event.target.value)}/></label>
-                <label className="filter-field"><span>Aktivitas</span><SelectControl label="Aktivitas audit" value={form.data.audit_action} onChange={value => form.setData('audit_action', value)} options={[{value: '', label: 'Semua aktivitas'}, ...data.actions.map(action => ({value: action, label: action}))]}/></label>
+                <label className="filter-field"><span>{failed ? 'Jenis kegagalan' : 'Aktivitas'}</span><SelectControl label={failed ? 'Jenis kegagalan' : 'Aktivitas audit'} value={form.data.audit_action} onChange={value => form.setData('audit_action', value)} options={[{value: '', label: failed ? 'Semua kegagalan' : 'Semua aktivitas'}, ...data.actions.map(action => ({value: action, label: failureSources[action] || action}))]}/></label>
                 <label className="filter-field"><span>Dari tanggal</span><DateControl label="Audit dari tanggal" value={form.data.from} onChange={value => form.setData('from', value)}/></label>
                 <label className="filter-field"><span>Sampai tanggal</span><DateControl label="Audit sampai tanggal" value={form.data.to} min={form.data.from} onChange={value => form.setData('to', value)}/></label>
             </div>
             <button className="primary" disabled={form.processing}><Search size={17}/>Terapkan</button>
         </form>
         <section className="panel">
-            <DataTable headers={['Waktu (WIB)', 'Pengguna', 'Aktivitas', 'Referensi']} empty={!data.rows.data.length} emptyTitle="Belum ada aktivitas" emptyDescription="Aktivitas admin pada periode terpilih akan muncul di sini.">
+            {failed ? <DataTable headers={['Waktu (WIB)', 'Pengguna / NIP', 'Tindakan', 'Sumber dan alasan', 'Koordinat', 'Perangkat']} empty={!data.rows.data.length} emptyTitle="Belum ada kegagalan tercatat" emptyDescription="Percobaan login dan absensi yang gagal pada periode terpilih akan muncul di sini.">
+                {data.rows.data.map(row => {
+                    const details = row.changes;
+                    const isLogin = row.action === 'auth.login_failed';
+                    const coordinates = details?.latitude != null && details.longitude != null
+                        ? `${details.latitude.toFixed(6)}, ${details.longitude.toFixed(6)}`
+                        : details?.latitude != null ? `Lintang ${details.latitude.toFixed(6)}`
+                        : details?.longitude != null ? `Bujur ${details.longitude.toFixed(6)}`
+                        : isLogin ? '—' : 'Tidak tersedia';
+                    const device = details?.device_name || details?.platform || 'Tidak diketahui';
+
+                    return <tr key={row.id}>
+                        <td className="whitespace-nowrap">{dateTime(row.created_at)}</td>
+                        <td><strong>{row.user_name || 'Akun tidak dikenali'}</strong>{row.subject && <small className="cell-sub">{row.subject}</small>}</td>
+                        <td>{isLogin ? 'Login' : details?.attendance_action === 'check-out' ? 'Clock Out' : 'Clock In'}</td>
+                        <td><strong>{failureSources[row.action]}</strong><small className="cell-sub">{details && (failureReasons[details.code] || details.code)}</small></td>
+                        <td className="whitespace-nowrap">{coordinates}{details?.accuracy_m != null && <small className="cell-sub">Akurasi ±{details.accuracy_m.toFixed(1)} m</small>}</td>
+                        <td title={details?.browser || undefined}>{device}{details?.device_name && details.platform && <small className="cell-sub">{details.platform}</small>}</td>
+                    </tr>;
+                })}
+            </DataTable> : <DataTable headers={['Waktu (WIB)', 'Pengguna', 'Aktivitas', 'Referensi']} empty={!data.rows.data.length} emptyTitle="Belum ada aktivitas" emptyDescription="Aktivitas admin pada periode terpilih akan muncul di sini.">
                 {data.rows.data.map(row => <tr key={row.id}><td>{dateTime(row.created_at)}</td><td>{row.user_name || 'Sistem'}</td><td>{row.action}</td><td>{row.subject}</td></tr>)}
-            </DataTable>
+            </DataTable>}
             <Pagination rows={data.rows}/>
         </section>
     </>;
