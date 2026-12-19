@@ -152,6 +152,7 @@ class ReportService
         $from = $filters['from'];
         $to = $filters['to'];
         $breakdown = ($filters['view'] ?? null) === 'breakdown';
+        $singleBreakdownCode = ($filters['breakdown_codes'] ?? null) === 'single';
         $latestRegistrationDate = $breakdown || ($filters['view'] ?? null) === 'recap' || $detailMetric !== null ? '2026-10-31' : null;
         $breakdownDates = $breakdown ? array_map(fn ($day) => $day->toDateString(), iterator_to_array(CarbonPeriod::create($from, $to))) : [];
         $leaveTypesById = $breakdown ? DB::table('leave_types')->get(['id', 'name', 'breakdown_code'])->keyBy('id')->all() : [];
@@ -176,7 +177,7 @@ class ReportService
         $now = CarbonImmutable::now('Asia/Jakarta');
         $today = $now->toDateString();
         $rows = collect();
-        $staff->chunkById(150, function (Collection $employees) use ($rows, $offices, $placements, $sessions, $approved, $today, $now, $from, $to, $detailMetric, $breakdownDates, $holidays, $latestRegistrationDate, $leaveTypesById, $leaveCategories): void {
+        $staff->chunkById(150, function (Collection $employees) use ($rows, $offices, $placements, $sessions, $approved, $today, $now, $from, $to, $detailMetric, $breakdownDates, $holidays, $latestRegistrationDate, $leaveTypesById, $leaveCategories, $singleBreakdownCode): void {
             $employees = $employees->keyBy('id');
             $ids = $employees->keys()->all();
             $history = (clone $placements)->whereIntegerInRaw('employee_id', $ids)
@@ -228,11 +229,11 @@ class ReportService
                             }
                         } else {
                             $codes = array_map(fn (string $metric): string => AttendanceBreakdown::CODES[$metric], $metrics);
-                            if ($status === 'attendance_days' && $session?->check_in_at && ! in_array('late_clock_in', $metrics, true)
+                            if (! $singleBreakdownCode && $status === 'attendance_days' && $session?->check_in_at && ! in_array('late_clock_in', $metrics, true)
                                 && $session->check_in_at->lt(CarbonImmutable::parse($session->schedule_snapshot['start'] ?? $date.' '.$day['start_time'], 'Asia/Jakarta'))) {
                                 $codes[] = 'EI';
                             }
-                            $dailyCodes[$date] = implode('/', $codes);
+                            $dailyCodes[$date] = $singleBreakdownCode ? $codes[0] : implode('/', $codes);
                         }
                     }
                     if ($detailMetric !== null && ($detailMetric === 'work_days' || in_array($detailMetric, $metrics, true))) {

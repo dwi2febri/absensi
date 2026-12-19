@@ -8,10 +8,11 @@ type Breakdown = {
     legend: Record<string, string>;
 };
 
-export default function AttendanceBreakdown({data, rows, from, to, cutoff}: {
+export default function AttendanceBreakdown({data, rows, from, to, cutoff, singleCode, onCodeModeChange}: {
     data: Breakdown;
     rows: {data: BreakdownRow[]; from: number | null; total: number};
     from: string; to: string; cutoff: number;
+    singleCode: boolean; onCodeModeChange: (single: boolean) => void;
 }) {
     const dates = Object.entries(data.dates);
     const identity = Object.entries(data.identity);
@@ -20,7 +21,13 @@ export default function AttendanceBreakdown({data, rows, from, to, cutoff}: {
     for (const [, date] of dates) months.set(date.month, (months.get(date.month) ?? 0) + 1);
 
     return <section className="panel">
-        <div className="panel-heading"><div><h2>Rekap breakdown</h2><p>{from} s.d. {to} · Cutoff tanggal {cutoff}</p></div></div>
+        <div className="panel-heading flex-wrap gap-3">
+            <div><h2>Rekap breakdown</h2><p>{from} s.d. {to} · Cutoff tanggal {cutoff}</p></div>
+            <div className="segmented" role="group" aria-label="Tampilan kode kehadiran">
+                <button type="button" className={singleCode ? 'selected' : ''} aria-pressed={singleCode} onClick={() => !singleCode && onCodeModeChange(true)}>Satu kode</button>
+                <button type="button" className={!singleCode ? 'selected' : ''} aria-pressed={!singleCode} onClick={() => singleCode && onCodeModeChange(false)}>Semua kode</button>
+            </div>
+        </div>
         <div className="table-scroll" role="region" tabIndex={0} aria-label="Rekap kehadiran per tanggal">
             <table className="whitespace-nowrap">
                 <thead>

@@ -83,6 +83,18 @@ class AttendanceRecapTest extends TestCase
         $this->assertSame('FCE8EA', $sheet->getStyle('K6')->getFill()->getStartColor()->getRGB());
         $workbook->disconnectWorksheets();
 
+        $singleFilters = 'view=breakdown&period_month=2026-12&breakdown_codes=single&office_id='.$office->id;
+        $this->get('/admin/attendance?'.$singleFilters)
+            ->assertOk()->assertInertia(fn (Assert $page) => $page->where('filters.breakdown_codes', 'single')
+            ->where('data.rows.data.0.daily_codes.2026-11-24', 'H')
+            ->where('data.rows.data.0.daily_codes.2026-11-25', 'A')
+            ->where('data.rows.data.0.late_clock_in', 1));
+        $singleExport = $this->get('/reports/export?'.$singleFilters.'&format=xlsx')->assertOk();
+        $workbook = IOFactory::load($singleExport->baseResponse->getFile()->getPathname());
+        $this->assertSame('H', $workbook->getActiveSheet()->getCell('L6')->getValue());
+        $this->assertSame('A', $workbook->getActiveSheet()->getCell('M6')->getValue());
+        $workbook->disconnectWorksheets();
+
         $this->get('/admin/attendance?view=breakdown&period_month=2027-01')
             ->assertOk()->assertInertia(fn (Assert $page) => $page->where('filters.from', '2026-12-21')->where('filters.to', '2027-01-20')
             ->where('data.breakdown.dates.2026-12-24.highlight', '#FCE8EA')->where('data.breakdown.dates.2026-12-24.label', '2026-12-24 · Cuti bersama nasional'));

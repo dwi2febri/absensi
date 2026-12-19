@@ -91,7 +91,7 @@ class ReportController extends Controller
     {
         abort_if($r->user()->role === 'pegawai', 403);
         $breakdown = $r->input('view') === 'breakdown';
-        $data = $r->validate(['from' => ($breakdown ? 'nullable' : 'required').'|date_format:Y-m-d', 'to' => ($breakdown ? 'nullable' : 'required').'|date_format:Y-m-d|after_or_equal:from', 'office_id' => 'nullable|integer', 'similarity_range' => 'nullable|integer|in:0,25,50,75', 'branch_id' => 'nullable|integer', 'status' => 'nullable|in:hadir,terlambat,alpha', 'q' => 'nullable|string|max:100', 'view' => 'nullable|in:recap,breakdown', 'period_month' => 'nullable|date_format:Y-m', 'format' => $breakdown ? 'required|in:xlsx' : 'required|in:xlsx,pdf,csv']);
+        $data = $r->validate(['from' => ($breakdown ? 'nullable' : 'required').'|date_format:Y-m-d', 'to' => ($breakdown ? 'nullable' : 'required').'|date_format:Y-m-d|after_or_equal:from', 'office_id' => 'nullable|integer', 'similarity_range' => 'nullable|integer|in:0,25,50,75', 'branch_id' => 'nullable|integer', 'status' => 'nullable|in:hadir,terlambat,alpha', 'q' => 'nullable|string|max:100', 'view' => 'nullable|in:recap,breakdown', 'period_month' => 'nullable|date_format:Y-m', 'breakdown_codes' => 'nullable|in:single,all', 'format' => $breakdown ? 'required|in:xlsx' : 'required|in:xlsx,pdf,csv']);
         if ($breakdown) {
             $data = AttendanceBreakdown::period($data);
         }
