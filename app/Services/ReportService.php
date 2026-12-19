@@ -214,6 +214,9 @@ class ReportService
                     $counts['work_days']++;
                     $leave = $date <= $today ? $employeeLeave->first(fn (EmployeeRequest $item): bool => $item->start_date <= $date && $item->end_date >= $date) : null;
                     $metrics = AttendanceService::workdayMetrics($employee, $day, $session, $leave?->type, $now, $latestRegistrationDate);
+                    if ($breakdownDates !== [] && $metrics[0] === 'absent') {
+                        $metrics = ['absent'];
+                    }
                     foreach ($metrics as $metric) {
                         $counts[$metric]++;
                     }

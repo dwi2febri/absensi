@@ -62,11 +62,20 @@ class AttendanceRecapTest extends TestCase
         AttendanceSession::create(['employee_id' => $employee->id, 'work_date' => '2026-11-24', 'status' => 'terlambat',
             'check_in_at' => '2026-11-24 01:00:00', 'check_out_at' => '2026-11-24 09:00:00', 'late_minutes' => 15,
             'schedule_snapshot' => [], 'employee_snapshot' => ['office_id' => $office->id]]);
+        AttendanceSession::create(['employee_id' => $employee->id, 'work_date' => '2026-11-26', 'status' => 'hadir',
+            'check_out_at' => '2026-11-26 09:00:00',
+            'schedule_snapshot' => [], 'employee_snapshot' => ['office_id' => $office->id]]);
+        AttendanceSession::create(['employee_id' => $employee->id, 'work_date' => '2026-11-27', 'status' => 'hadir',
+            'check_in_at' => '2026-11-27 00:45:00',
+            'schedule_snapshot' => [], 'employee_snapshot' => ['office_id' => $office->id]]);
 
         $this->actingAs($admin)->get('/admin/attendance?view=breakdown&period_month=2026-12&office_id='.$office->id)
             ->assertOk()->assertInertia(fn (Assert $page) => $page->where('filters.from', '2026-11-21')->where('filters.to', '2026-12-20')
             ->where('data.rows.total', 1)->missing('data.rows.data.0.daily_codes.2026-11-23')
-            ->where('data.rows.data.0.daily_codes.2026-11-24', 'H/LI')->where('data.rows.data.0.late_clock_in', 1));
+            ->where('data.rows.data.0.daily_codes.2026-11-24', 'H/LI')->where('data.rows.data.0.late_clock_in', 1)
+            ->where('data.rows.data.0.daily_codes.2026-11-25', 'A')
+            ->where('data.rows.data.0.daily_codes.2026-11-26', 'H/NCI')->where('data.rows.data.0.no_clock_in', 1)
+            ->where('data.rows.data.0.daily_codes.2026-11-27', 'H/NCO')->where('data.rows.data.0.no_clock_out', 1));
 
         $this->get('/reports/export?view=breakdown&format=xlsx&period_month=2026-12&office_id='.$office->id)
             ->assertOk()->assertDownload('rekap-breakdown-2026-11-21_sd_2026-12-20.xlsx');
@@ -77,6 +86,9 @@ class AttendanceRecapTest extends TestCase
         $this->assertSame('Desember 2026', $sheet->getCell('S4')->getValue());
         $this->assertSame('00123', $sheet->getCell('B6')->getValue());
         $this->assertSame('H/LI', $sheet->getCell('L6')->getValue());
+        $this->assertSame('A', $sheet->getCell('M6')->getValue());
+        $this->assertSame('H/NCI', $sheet->getCell('N6')->getValue());
+        $this->assertSame('H/NCO', $sheet->getCell('O6')->getValue());
         $this->assertSame('E5F0FF', $sheet->getStyle('I5')->getFill()->getStartColor()->getRGB());
         $this->assertSame('E5F0FF', $sheet->getStyle('I6')->getFill()->getStartColor()->getRGB());
         $this->assertSame('FCE8EA', $sheet->getStyle('J6')->getFill()->getStartColor()->getRGB());

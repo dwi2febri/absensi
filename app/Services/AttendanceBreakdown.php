@@ -111,7 +111,8 @@ class AttendanceBreakdown
     public static function legend(): array
     {
         return [
-            'H' => 'Hadir', 'A' => 'Absence', 'LI' => 'Late In', 'NCI' => 'No Check In', 'NCO' => 'No Check Out',
+            'H' => 'Hadir', 'A' => 'Absent (tanpa Clock In dan Clock Out)', 'LI' => 'Late In',
+            'NCI' => 'No Clock In (hanya Clock Out)', 'NCO' => 'No Clock Out (hanya Clock In)',
             ...self::REQUEST_CODES, 'EI' => 'Early In', 'EO' => 'Early Out',
             ...DB::table('leave_types')->whereNotNull('breakdown_code')->pluck('name', 'breakdown_code')->all(),
         ];
