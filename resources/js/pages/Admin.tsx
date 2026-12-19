@@ -124,26 +124,25 @@ function EmployeeSearch({value, onSearch, includeNip = false}: {value: string; o
 
 }
 
-function SimpegSyncStatus({status}: {status: any}) {
+function SimpegSyncStatus({status, liveInterval}: {status: any; liveInterval?: number}) {
     const state = status?.state || 'waiting';
     const lastSuccess = status?.last_success_at ? Date.parse(status.last_success_at) : null;
-    const overdue = state === 'success' && lastSuccess !== null && Date.now() - lastSuccess > 3 * 60 * 1000;
-    const text = state === 'running' ? 'Sedang menyinkronkan' : state === 'failed' ? (status?.failure ? 'Sinkronisasi gagal. ' + status.failure : 'Sinkronisasi gagal. Periksa koneksi SIMPEG dan log Cron aaPanel.') : overdue ? 'Belum ada sinkronisasi berhasil dalam 3 menit terakhir. Periksa log Cron aaPanel.' : state === 'success' ? `${status.count.toLocaleString('id-ID')} pegawai berhasil disinkronkan` : 'Menunggu sinkronisasi pertama. Pastikan Cron aaPanel berjalan setiap menit.';
-    return <small className="cell-sub" role="status" style={overdue || state === 'failed' ? {color: '#a65d16'} : undefined}>Jadwal setiap 1 menit / {text}{status?.last_success_at && ` / Berhasil terakhir ${dateTime(status.last_success_at)} WIB`}</small>;
+    const overdue = !liveInterval && state === 'success' && lastSuccess !== null && Date.now() - lastSuccess > 3 * 60 * 1000;
+    const text = state === 'running' ? 'Sedang menyinkronkan' : state === 'failed' ? (status?.failure ? 'Sinkronisasi gagal. ' + status.failure : 'Sinkronisasi gagal. Periksa koneksi SIMPEG.') : overdue ? 'Belum ada sinkronisasi berhasil dalam 3 menit terakhir. Periksa log Cron aaPanel.' : state === 'success' ? `${status.count.toLocaleString('id-ID')} pegawai berhasil disinkronkan` : liveInterval ? 'Menunggu halaman Pegawai dibuka' : 'Menunggu sinkronisasi pertama. Pastikan cron berjalan setiap menit.';
+    return <small className="cell-sub" role="status" style={overdue || state === 'failed' ? {color: '#a65d16'} : undefined}>{liveInterval ? `Cek setiap ${liveInterval} detik saat halaman Pegawai aktif` : 'Jadwal setiap 1 menit'} / {text}{status?.last_success_at && ` / Berhasil terakhir ${dateTime(status.last_success_at)} WIB`}</small>;
 }
 
 export default function Admin() {
     const props=usePage<any>().props; const {page,data,offices,branches,isAdmin,canManageLeaveTypes,canManageUsers,canViewAudit,filters,auth,flash,errors,serverDate}=props;
     usePoll(5000, () => ({only: ['requests', 'claims', 'overtime'].includes(page) ? ['requestNotifications', 'data'] : ['requestNotifications']}), {background: 'pause', mode: 'rest'});
-    const {start: startDirectoryPolling, stop: stopDirectoryPolling} = usePoll(30000, {only: ['data']}, {autoStart: false, background: 'pause', mode: 'rest'});
+    const directoryInterval = data.simpegSource === 'api-live' ? data.simpegLiveInterval * 1000 : 30000;
     useEffect(() => {
-        if (page === 'employees' || page === 'settings') {
-            startDirectoryPolling();
-        } else {
-            stopDirectoryPolling();
-        }
-        return stopDirectoryPolling;
-    }, [page, startDirectoryPolling, stopDirectoryPolling]);
+        if (page !== 'employees' && page !== 'settings') return;
+
+        const interval = page === 'employees' ? directoryInterval : 30000;
+        const poll = router.poll(interval, {only: ['data']}, {background: 'pause', mode: 'rest'});
+        return () => poll.destroy();
+    }, [page, directoryInterval]);
     const notifications = props.requestNotifications || {total: 0, items: []};
     const [bulkLocationOpen,setBulkLocationOpen]=useState(false);
     const [employeeHistoryMode, setEmployeeHistoryMode] = useState<'locations' | 'placements' | null>(null);
@@ -186,7 +185,7 @@ export default function Admin() {
         {!['requests','claims','overtime'].includes(page)&&<a className="primary" href={exportUrl('xlsx')}><Download size={18}/> Ekspor Excel</a>}</div>}
     {page==='dashboard'&&<><DashboardOverview data={data}/>{data.total===0&&<div className="integration-banner"><div className="square-icon"><RefreshCw size={22}/></div><div><strong>Siapkan data pegawai dari SIMPEG</strong><p>Struktur 139 kantor sudah tersedia. Hubungkan SIMPEG untuk mulai mengelola kehadiran pegawai.</p></div>{isAdmin&&<Link href="/admin/settings" className="text-button">Atur integrasi <ArrowUpRight size={16}/></Link>}</div>}<div className="dashboard-grid"><section className="panel"><div className="panel-heading"><div><h2>Kehadiran per cabang</h2><p>Ringkasan penempatan pegawai pada tanggal terpilih</p></div><Building2 size={21} className="muted"/></div><BranchTable rows={data.branches}/></section><section className="panel review-panel"><div className="panel-heading"><div><h2>Perlu ditinjau</h2><p>Pengajuan menunggu persetujuan</p></div></div><div className="review-list">{[['cuti',CalendarDays],['sakit',Plus],['izin',ClipboardList],['koreksi',CheckCircle2],['lembur',Clock3],['klaim',Layers]].map(([key,Icon]:any)=><Link href={`/admin/${key==='klaim'?'claims':'requests'}?status=submitted${key==='koreksi'?'&request_type=koreksi':''}`} className="review-item" key={key}><Icon size={21}/><span>{labels[key]}</span><span className="review-count">{data.pending[key]||0}</span></Link>)}</div><Link href="/admin/requests?status=submitted" className="secondary full">Lihat pengajuan <ChevronRight size={17}/></Link></section></div><section className="panel activity-panel"><div className="panel-heading"><div><h2>Aktivitas kehadiran terbaru</h2><p>Transaksi masuk sesuai periode dan cakupan terpilih</p></div><Link className="text-button" href="/admin/attendance">Lihat semua <ChevronRight size={16}/></Link></div><DataTable headers={['Nama pegawai','Kantor','Waktu absen (WIB)','Status','Verifikasi']} empty={!data.activity.length}>{data.activity.map((s:any)=><tr key={s.id}><td><div className="person-cell"><div className="mini-avatar">{s.employee_snapshot.name[0]}</div><strong>{s.employee_snapshot.name}</strong></div></td><td>{s.employee_snapshot.office_name}</td><td>{dateTime(s.check_in_at)}</td><td><Badge value={s.status}/></td><td><span className="valid"><CheckCircle2 size={17}/> Lokasi & wajah valid</span></td></tr>)}</DataTable></section></>}
     {page==='offices'&&<OfficePage key={props.editingOfficeId ?? 'directory'} editingOfficeId={props.editingOfficeId} {...{data,offices,branches,isAdmin,open,officeOptions,branchOptions}}/>}
-    {page==='employees'&&<><div className="section-toolbar employee-source-toolbar flex-wrap gap-4"><div><strong>{data.rows.total.toLocaleString('id-ID')} pegawai</strong><small className="cell-sub">Sumber SIMPEG / {data.activeCount.toLocaleString('id-ID')} pegawai aktif dalam cakupan{data.lastSyncedAt&&` / Terakhir sinkron ${dateTime(data.lastSyncedAt)} WIB`}</small><SimpegSyncStatus status={data.simpegSync}/></div><div className="flex flex-wrap items-center gap-2">
+    {page==='employees'&&<><div className="section-toolbar employee-source-toolbar flex-wrap gap-4"><div><strong>{data.rows.total.toLocaleString('id-ID')} pegawai</strong><small className="cell-sub">Sumber SIMPEG / {data.activeCount.toLocaleString('id-ID')} pegawai aktif dalam cakupan{data.lastSyncedAt&&` / Terakhir sinkron ${dateTime(data.lastSyncedAt)} WIB`}</small><SimpegSyncStatus status={data.simpegSync} liveInterval={data.simpegSource === 'api-live' ? data.simpegLiveInterval : undefined}/></div><div className="flex flex-wrap items-center gap-2">
         {data.faceRegistrationCounts&&<div className="muted flex flex-wrap items-center gap-x-3 gap-y-1 pr-2 text-xs" role="group" aria-label="Pendaftaran wajah sesuai filter">
             <span className="whitespace-nowrap"><strong className="tabular-nums">{data.faceRegistrationCounts.registered.toLocaleString('id-ID')}</strong> Wajah terdaftar</span>
             <span className="whitespace-nowrap"><strong className="tabular-nums">{data.faceRegistrationCounts.missing.toLocaleString('id-ID')}</strong> Belum terdaftar</span>
@@ -505,6 +504,7 @@ function RequestsPage({data,offices,filters,update}:any) {
 
 function SimpegSourceSettings({data}: {data: {
     simpegSource: string;
+    simpegLiveInterval: number;
     simpegSources: Record<string, boolean>;
     simpegSync: any;
     canConfigureApplication: boolean;
@@ -512,6 +512,7 @@ function SimpegSourceSettings({data}: {data: {
     const sources = [
         {value: 'mysql', label: 'Database SIMPEG (baca-saja)'},
         {value: 'api', label: 'API SIMPEG (daftar pegawai aktif)'},
+        {value: 'api-live', label: 'API SIMPEG (langsung, tanpa cron)'},
     ].map(option => ({...option, disabled: !data.simpegSources[option.value]}));
     const current = sources.find(source => source.value === data.simpegSource);
     const form = useForm({driver: current?.value ?? ''});
@@ -519,7 +520,7 @@ function SimpegSourceSettings({data}: {data: {
     return <section className="panel">
         <div className="panel-heading"><div><h2>Integrasi SIMPEG</h2><p>Sumber data induk pegawai</p></div></div>
         <div className="settings-content">
-            <p>Sumber aktif <strong>{current?.label ?? 'HTTP lama'}</strong>. Cron memeriksa data setiap menit.</p>
+            <p>Sumber aktif <strong>{current?.label ?? 'HTTP lama'}</strong>. {data.simpegSource === 'api-live' ? 'Data dicek saat halaman Pegawai dibuka dan diperbarui otomatis selama halaman aktif.' : 'Cron memeriksa data setiap menit.'}</p>
             {data.canConfigureApplication && <form className="flex flex-col gap-3" onSubmit={event => {
                 event.preventDefault();
                 if (data.simpegSources[form.data.driver]) {
@@ -536,7 +537,7 @@ function SimpegSourceSettings({data}: {data: {
                     {form.processing ? 'Menyimpan…' : 'Simpan sumber SIMPEG'}
                 </button></div>
             </form>}
-            <SimpegSyncStatus status={data.simpegSync}/>
+            <SimpegSyncStatus status={data.simpegSync} liveInterval={data.simpegSource === 'api-live' ? data.simpegLiveInterval : undefined}/>
         </div>
     </section>;
 }

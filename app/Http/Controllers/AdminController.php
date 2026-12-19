@@ -97,7 +97,18 @@ class AdminController extends Controller
         $data = match ($page) {
             'dashboard' => $reports->dashboard($user, $filters),
             'offices' => ['mapConfig' => ['apiKey' => config('hadir.google_maps_browser_key'), 'mapId' => config('hadir.google_maps_map_id')], 'locations' => AttendanceLocation::whereIn('office_id', $ids)->where('assignment_only', false)->get(), 'assignments' => LocationAssignment::whereIn('attendance_location_id', AttendanceLocation::whereIn('office_id', $ids)->select('id'))->get()],
-            'employees' => app(EmployeeDirectory::class)->data($user, $filters),
+            'employees' => function () use ($user, $filters): array {
+                $simpeg = app(SimpegService::class);
+                $driver = $simpeg->driver();
+                if ($driver === SimpegService::LIVE_DRIVER) {
+                    $simpeg->refreshLive();
+                }
+
+                return [...app(EmployeeDirectory::class)->data($user, $filters),
+                    'simpegSource' => $driver,
+                    'simpegLiveInterval' => SimpegService::LIVE_INTERVAL_SECONDS,
+                ];
+            },
             'attendance' => [
                 'rows' => fn () => in_array($filters['view'] ?? null, ['recap', 'breakdown'], true) ? $reports->paginateAttendanceRecap($user, $filters) : $reports->paginateAttendance($user, $filters),
                 ...(($filters['view'] ?? null) === 'breakdown' ? ['breakdown' => [
@@ -447,20 +458,22 @@ class AdminController extends Controller
         Access::manage($r->user());
         $simpeg = app(SimpegService::class);
 
-        return ['applicationSettings' => app(ApplicationSettings::class)->values(), 'canConfigureApplication' => Access::global($r->user()), 'users' => User::query()->when($r->user()->role !== 'super_admin', fn ($q) => $q->where('id', $r->user()->id))->get(['id', 'name', 'email', 'role', 'active', 'all_offices']), 'userOffices' => DB::table('user_offices')->when($r->user()->role !== 'super_admin', fn ($q) => $q->where('user_id', $r->user()->id))->get(), 'audit' => AuditLog::whereNotIn('action', FailedAccessAudit::ACTIONS)->when(! Access::global($r->user()), fn ($q) => $q->where('user_id', $r->user()->id))->orderByDesc('id')->limit(100)->get(), 'simpegSync' => $simpeg->status(), 'simpegSource' => $simpeg->driver(), 'simpegSources' => $simpeg->availableSources(), 'face_configured' => (bool) config('hadir.face_url')];
+        return ['applicationSettings' => app(ApplicationSettings::class)->values(), 'canConfigureApplication' => Access::global($r->user()), 'users' => User::query()->when($r->user()->role !== 'super_admin', fn ($q) => $q->where('id', $r->user()->id))->get(['id', 'name', 'email', 'role', 'active', 'all_offices']), 'userOffices' => DB::table('user_offices')->when($r->user()->role !== 'super_admin', fn ($q) => $q->where('user_id', $r->user()->id))->get(), 'audit' => AuditLog::whereNotIn('action', FailedAccessAudit::ACTIONS)->when(! Access::global($r->user()), fn ($q) => $q->where('user_id', $r->user()->id))->orderByDesc('id')->limit(100)->get(), 'simpegSync' => $simpeg->status(), 'simpegSource' => $simpeg->driver(), 'simpegLiveInterval' => SimpegService::LIVE_INTERVAL_SECONDS, 'simpegSources' => $simpeg->availableSources(), 'face_configured' => (bool) config('hadir.face_url')];
     }
 
     public function updateSimpegSource(Request $request, SimpegService $simpeg): RedirectResponse
     {
         Access::manage($request->user());
         abort_unless(Access::global($request->user()), 403);
-        $data = $request->validate(['driver' => ['required', Rule::in(['mysql', 'api'])]]);
+        $data = $request->validate(['driver' => ['required', Rule::in(array_keys($simpeg->availableSources()))]]);
         if (! $simpeg->availableSources()[$data['driver']]) {
             throw ValidationException::withMessages(['driver' => 'Lengkapi konfigurasi sumber SIMPEG di server sebelum mengaktifkannya.']);
         }
         $simpeg->saveDriver($request->user(), $data['driver']);
 
-        return back()->with('success', 'Sumber SIMPEG disimpan dan akan digunakan pada sinkronisasi berikutnya.');
+        return back()->with('success', $data['driver'] === SimpegService::LIVE_DRIVER
+            ? 'Mode langsung aktif. Buka halaman Pegawai untuk memperbarui data dari SIMPEG.'
+            : 'Sumber SIMPEG disimpan dan akan digunakan pada sinkronisasi berikutnya.');
     }
 
     public function updateApplicationSettings(Request $request, ApplicationSettings $settings): RedirectResponse

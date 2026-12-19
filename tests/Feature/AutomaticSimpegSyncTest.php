@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Http\Middleware\HandleInertiaRequests;
 use App\Models\AttendanceLocation;
 use App\Models\Employee;
 use App\Models\Office;
@@ -11,10 +12,12 @@ use App\Services\ReadOnlySimpegSource;
 use App\Services\SimpegService;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
+use Inertia\Testing\AssertableInertia as Assert;
 use RuntimeException;
 use Tests\TestCase;
 
@@ -30,6 +33,56 @@ class AutomaticSimpegSyncTest extends TestCase
         $this->assertSame('* * * * *', $event->expression);
         $this->assertTrue($event->withoutOverlapping);
         $this->assertTrue($event->runInBackground);
+    }
+
+    public function test_live_api_refreshes_directory_without_a_scheduled_sync(): void
+    {
+        $this->withoutVite();
+        $this->freezeTime();
+        $url = 'https://simpeg.test/api/simpeg/list-pegawai-aktif';
+        config(['hadir.simpeg_api' => ['url' => $url, 'app' => 'test', 'token' => 'test']]);
+        $employee = Employee::factory()->create();
+        $office = Office::findOrFail($employee->office_id);
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $monitor = User::factory()->create(['role' => 'admin', 'all_offices' => false]);
+        DB::table('user_offices')->insert(['user_id' => $monitor->id, 'office_id' => $office->id]);
+        $row = ['employee_id' => $employee->nip, 'kode_kantor_detail' => $office->code, 'full_name' => 'Profil dari API'];
+        Http::fake([$url => Http::sequence()
+            ->push(['status' => 200, 'data' => [$row]])
+            ->pushStatus(503)
+            ->push(['status' => 200, 'data' => [[...$row, 'full_name' => 'Profil terbaru']]])]);
+
+        $this->actingAs($admin)->from('/admin/settings')
+            ->put(route('settings.simpeg-source.update'), ['driver' => SimpegService::LIVE_DRIVER])
+            ->assertRedirect('/admin/settings')->assertSessionHasNoErrors();
+        $this->artisan('simpeg:sync', ['--scheduled' => true])->assertSuccessful();
+        $this->get('/admin/settings')->assertOk();
+        $this->actingAs($monitor)->get('/admin/employees', [
+            'X-Inertia' => 'true',
+            'X-Inertia-Version' => app(HandleInertiaRequests::class)->version(Request::create('/admin/employees')) ?? '',
+            'X-Inertia-Partial-Component' => 'Admin',
+            'X-Inertia-Partial-Data' => 'requestNotifications',
+        ])->assertOk();
+        Http::assertNothingSent();
+
+        $this->get('/admin/employees')->assertInertia(fn (Assert $page) => $page
+            ->where('data.simpegSource', SimpegService::LIVE_DRIVER)
+            ->where('data.rows.data.0.name', 'Profil dari API'));
+        $this->actingAs($admin)->get('/admin/employees')->assertOk();
+        Http::assertSentCount(1);
+
+        $this->travel(SimpegService::LIVE_INTERVAL_SECONDS)->seconds();
+        $this->get('/admin/employees')->assertInertia(fn (Assert $page) => $page
+            ->where('data.simpegSync.state', 'failed')
+            ->where('data.rows.data.0.name', 'Profil dari API'));
+        $this->get('/admin/employees')->assertOk();
+        Http::assertSentCount(2);
+
+        $this->travel(60)->seconds();
+        $this->get('/admin/employees')->assertInertia(fn (Assert $page) => $page
+            ->where('data.simpegSync.state', 'success')
+            ->where('data.rows.data.0.name', 'Profil terbaru'));
+        Http::assertSentCount(3);
     }
 
     public function test_failed_sync_retains_last_success_and_employee_profile(): void

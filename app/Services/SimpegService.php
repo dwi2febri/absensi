@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Employee;
 use App\Models\Office;
 use App\Models\User;
+use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Client\ConnectionException;
@@ -21,6 +22,10 @@ use Throwable;
 
 class SimpegService
 {
+    public const LIVE_DRIVER = 'api-live';
+
+    public const LIVE_INTERVAL_SECONDS = 15;
+
     private const INCOMPLETE_ACTIVE_ROSTER = 'Daftar aktif SIMPEG tampak tidak lengkap. Status pegawai belum diubah.';
 
     private const BIRTH_DATE_FIELDS = ['birth_date', 'date_of_birth', 'tanggal_lahir', 'tgl_lahir', 'tgl_lhr', 'dob'];
@@ -52,10 +57,13 @@ class SimpegService
 
     public function availableSources(): array
     {
+        $apiConfigured = parse_url((string) config('hadir.simpeg_api.url'), PHP_URL_SCHEME) === 'https'
+            && filled(config('hadir.simpeg_api.app')) && filled(config('hadir.simpeg_api.token'));
+
         return [
             'mysql' => filled(config('hadir.simpeg_db.database')) && filled(config('hadir.simpeg_db.username')),
-            'api' => parse_url((string) config('hadir.simpeg_api.url'), PHP_URL_SCHEME) === 'https'
-                && filled(config('hadir.simpeg_api.app')) && filled(config('hadir.simpeg_api.token')),
+            'api' => $apiConfigured,
+            self::LIVE_DRIVER => $apiConfigured,
         ];
     }
 
@@ -69,42 +77,74 @@ class SimpegService
         });
     }
 
-    public function sync(): int
+    public function sync(bool $scheduled = false): ?int
     {
-        return Cache::lock('hadir:simpeg-sync', 1800)->block(3, function (): int {
-            $status = array_replace($this->status(), ['state' => 'running', 'started_at' => now()->toIso8601String(), 'finished_at' => null, 'failure' => null]);
-            $this->saveStatus($status);
+        if ($scheduled && $this->driver() === self::LIVE_DRIVER) {
+            return null;
+        }
 
-            try {
-                $count = $this->synchronize();
-                $this->saveStatus(array_replace($status, [
-                    'state' => 'success', 'finished_at' => now()->toIso8601String(),
-                    'last_success_at' => now()->toIso8601String(), 'count' => $count,
-                ]));
+        return Cache::lock('hadir:simpeg-sync', 1800)->block(3, function () use ($scheduled): ?int {
+            $driver = $this->driver();
 
-                return $count;
-            } catch (Throwable $exception) {
-                $failure = self::failureMessage($exception);
-                $this->saveStatus(array_replace($status, ['state' => 'failed', 'finished_at' => now()->toIso8601String(), 'failure' => $failure]));
-                Log::warning('Sinkronisasi SIMPEG gagal.', ['exception_type' => $exception::class, 'failure' => $failure]);
-
-                throw $exception;
-            }
+            return $scheduled && $driver === self::LIVE_DRIVER ? null : $this->runSync($driver, $this->status());
         });
     }
 
-    /** @return array{state: string, started_at: ?string, finished_at: ?string, last_success_at: ?string, count: int, failure: ?string} */
+    public function refreshLive(): void
+    {
+        Cache::lock('hadir:simpeg-sync', 1800)->get(function (): void {
+            if ($this->driver() !== self::LIVE_DRIVER) {
+                return;
+            }
+
+            $status = $this->status();
+            $lastAttempt = $status['started_at'];
+            $interval = $status['state'] === 'failed' ? 60 : self::LIVE_INTERVAL_SECONDS;
+            if ($status['driver'] === self::LIVE_DRIVER && $lastAttempt && CarbonImmutable::parse($lastAttempt)->addSeconds($interval)->isFuture()) {
+                return;
+            }
+
+            rescue(fn () => $this->runSync(self::LIVE_DRIVER, $status), report: false);
+        });
+    }
+
+    private function runSync(string $driver, array $status): int
+    {
+        $status = array_replace($status, [
+            'driver' => $driver, 'state' => 'running', 'started_at' => now()->toIso8601String(),
+            'finished_at' => null, 'failure' => null,
+        ]);
+        $this->saveStatus($status);
+
+        try {
+            $count = $this->synchronize($driver === self::LIVE_DRIVER ? 'api' : $driver);
+            $this->saveStatus(array_replace($status, [
+                'state' => 'success', 'finished_at' => now()->toIso8601String(),
+                'last_success_at' => now()->toIso8601String(), 'count' => $count,
+            ]));
+
+            return $count;
+        } catch (Throwable $exception) {
+            $failure = self::failureMessage($exception);
+            $this->saveStatus(array_replace($status, ['state' => 'failed', 'finished_at' => now()->toIso8601String(), 'failure' => $failure]));
+            Log::warning('Sinkronisasi SIMPEG gagal.', ['exception_type' => $exception::class, 'failure' => $failure]);
+
+            throw $exception;
+        }
+    }
+
+    /** @return array{driver: ?string, state: string, started_at: ?string, finished_at: ?string, last_success_at: ?string, count: int, failure: ?string} */
     public function status(): array
     {
         $value = DB::table('application_settings')->where('key', 'simpeg_sync_status')->value('value');
 
         return array_replace([
-            'state' => 'waiting', 'started_at' => null, 'finished_at' => null,
+            'driver' => null, 'state' => 'waiting', 'started_at' => null, 'finished_at' => null,
             'last_success_at' => null, 'count' => 0, 'failure' => null,
         ], $value ? json_decode($value, true, 512, JSON_THROW_ON_ERROR) : []);
     }
 
-    /** @param array{state: string, started_at: ?string, finished_at: ?string, last_success_at: ?string, count: int, failure: ?string} $status */
+    /** @param array{driver: ?string, state: string, started_at: ?string, finished_at: ?string, last_success_at: ?string, count: int, failure: ?string} $status */
     private function saveStatus(array $status): void
     {
         DB::table('application_settings')->upsert([
@@ -128,9 +168,8 @@ class SimpegService
         };
     }
 
-    private function synchronize(): int
+    private function synchronize(string $driver): int
     {
-        $driver = $this->driver();
         if ($driver === 'mysql') {
             $response = ['data' => app(ReadOnlySimpegSource::class)->fetch()];
         } elseif ($driver === 'api') {

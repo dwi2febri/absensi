@@ -38,9 +38,10 @@ Artisan::command('hadir:admin {email} {--name=Admin SDM} {--local-setup}', funct
     }
     $this->info('Admin dibuat.'.($this->option('local-setup') ? ' Kredensial: storage/app/private/setup-account.txt' : ''));
 });
-Artisan::command('simpeg:sync', function (SimpegService $service) {
+Artisan::command('simpeg:sync {--scheduled : Lewati jika mode API langsung aktif}', function (SimpegService $service) {
     try {
-        $this->info($service->sync().' pegawai disinkronkan.');
+        $count = $service->sync(scheduled: $this->option('scheduled'));
+        $this->info($count === null ? 'Mode API langsung aktif. Sinkronisasi terjadwal dilewati.' : $count.' pegawai disinkronkan.');
     } catch (Throwable $e) {
         $this->error('Sinkronisasi gagal. Periksa koneksi SIMPEG dan kesesuaian kode kantor.');
         $this->line(SimpegService::failureMessage($e));
@@ -48,7 +49,7 @@ Artisan::command('simpeg:sync', function (SimpegService $service) {
         return 1;
     }
 });
-Schedule::command('simpeg:sync')->everyMinute()->withoutOverlapping(30)->runInBackground();
+Schedule::command('simpeg:sync --scheduled')->everyMinute()->withoutOverlapping(30)->runInBackground();
 
 Schedule::command('sanctum:prune-expired --hours=24')->daily();
 Schedule::call(function () {
