@@ -144,7 +144,7 @@ class RequestService
                 $balance = collect($balances[$year][$item->employee_id] ?? [])->firstWhere('leave_type_id', $type);
                 $key = $item->employee_id.':'.$year.':'.$type;
                 $used = $reserved[$key] ?? 0;
-                if ($used + $item->duration > ($balance['remaining_days'] ?? 0)) {
+                if (empty($balance['unlimited']) && $used + $item->duration > ($balance['remaining_days'] ?? 0)) {
                     continue;
                 }
                 $reserved[$key] = $used + $item->duration;
@@ -191,10 +191,13 @@ class RequestService
                     (int) substr($request->start_date, 0, 4),
                     (int) ($request->details['leave_type_id'] ?? AnnualLeaveService::ANNUAL_TYPE_ID),
                 );
-                if (! $balance || $balance->days < $request->duration) {
+                if (! $balance->unlimited && $balance->days < $request->duration) {
                     ApiError::fail('LEAVE_BALANCE_INSUFFICIENT', 'Saldo cuti tidak mencukupi.');
                 }
-                DB::table('leave_balances')->where('id', $balance->id)->decrement('days', $request->duration);
+                DB::table('leave_balances')->where('id', $balance->id)->update([
+                    'days' => max(0, $balance->days - $request->duration),
+                    'updated_at' => now(),
+                ]);
                 DB::table('leave_ledger')->insert(['leave_balance_id' => $balance->id, 'employee_request_id' => $request->id, 'change' => -$request->duration, 'created_at' => now(), 'updated_at' => now()]);
             }
             if ($decision === 'approved' && $request->type === 'koreksi') {

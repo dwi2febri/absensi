@@ -5,7 +5,7 @@ import { DataTable } from './components';
 import { NumberControl, SelectControl } from './controls';
 
 export type LeaveSummary = {
-    year: number; granted_days: number; used_days: number; remaining_days: number; pending_days: number;
+    year: number; granted_days: number; used_days: number; remaining_days: number; pending_days: number; unlimited?: boolean;
 };
 
 type LeaveTypeSummary = LeaveSummary & { leave_type_id: number; name: string; active: boolean };
@@ -51,7 +51,7 @@ export default function LeaveBalanceDialog({ employee, initial, years, onClose }
     }, [employee.id, form.data.year, reload]);
     const summary = summaries.find(item => item.leave_type_id === form.data.leave_type_id);
     const available = !loading && !loadError && summary?.year === form.data.year;
-    const changed = available && form.data.days !== summary?.granted_days;
+    const changed = available && !summary?.unlimited && form.data.days !== summary?.granted_days;
     return <div className="modal-shade"><section ref={ref} className="modal modal-wide leave-dialog" role="dialog" aria-modal="true" aria-labelledby="leave-dialog-title" aria-describedby="leave-dialog-description"
         onKeyDown={event => {
             if (event.key !== 'Tab') return;
@@ -62,7 +62,7 @@ export default function LeaveBalanceDialog({ employee, initial, years, onClose }
         }}>
         <header><div className="leave-dialog-heading"><span className="leave-heading-icon"><CalendarDays size={22}/></span><div><h2 id="leave-dialog-title">Saldo cuti pegawai</h2><p>{employee.name}<span className="leave-employee-id">ID {employee.nip}</span></p></div></div>
             <button type="button" className="icon-button" disabled={form.processing} onClick={onClose} aria-label="Tutup saldo cuti"><X size={19}/></button></header>
-        <form onSubmit={event => { event.preventDefault(); if (!available) return; form.put(`/admin/employees/${employee.id}/leave-balance`, { preserveScroll: true, onSuccess: onClose }); }}>
+        <form onSubmit={event => { event.preventDefault(); if (!changed) return; form.put(`/admin/employees/${employee.id}/leave-balance`, { preserveScroll: true, onSuccess: onClose }); }}>
             <p id="leave-dialog-description" className="leave-policy-note">Saldo dihitung per jenis cuti dan tahun. Jatah mengikuti master cuti atau pengaturan khusus pegawai.</p>
             <div className="leave-year-field"><label>Tahun cuti<SelectControl label="Tahun cuti" value={form.data.year} disabled={form.processing} required options={years.map(year=>({value:year,label:String(year)}))}
                 onChange={value=>{form.clearErrors();form.setData('year',Number(value));}}/></label><span>1 Januari – 31 Desember {form.data.year}</span></div>
@@ -70,7 +70,7 @@ export default function LeaveBalanceDialog({ employee, initial, years, onClose }
                 <DataTable headers={['Jenis cuti', 'Jatah (hari)', 'Dipakai (hari)', 'Sisa (hari)']} scrollLabel="Saldo per jenis cuti">
                     {summaries.map(item => <tr key={item.leave_type_id}>
                         <td>{item.name}{!item.active && <small className="cell-sub">Nonaktif</small>}</td>
-                        <td>{item.granted_days}</td><td>{item.used_days}</td><td><strong>{item.remaining_days}</strong></td>
+                        <td>{item.unlimited ? 'Tanpa batas' : item.granted_days}</td><td>{item.used_days}</td><td><strong>{item.unlimited ? 'Tanpa batas' : item.remaining_days}</strong></td>
                     </tr>)}
                 </DataTable>
             </div>}
@@ -86,9 +86,9 @@ export default function LeaveBalanceDialog({ employee, initial, years, onClose }
                         form.setData(values => ({ ...values, leave_type_id: selected.leave_type_id, days: selected.granted_days }));
                     }}/></label>
                 {summary.pending_days > 0 && <div className="leave-pending-note"><Info size={16}/><span>{summary.pending_days} hari sedang menunggu persetujuan dan belum mengurangi saldo.</span></div>}
-                <label className="leave-grant-field">Jatah khusus pegawai tahun ini (hari)<NumberControl label="Jatah khusus pegawai tahun ini" min={summary.used_days} max={366} required disabled={form.processing} value={form.data.days} onChange={value=>form.setData('days',Number(value))}/>
+                {summary.unlimited ? <p>Jenis cuti ini tidak memiliki batas kuota.</p> : <label className="leave-grant-field">Jatah khusus pegawai tahun ini (hari)<NumberControl label="Jatah khusus pegawai tahun ini" min={summary.used_days} max={366} required disabled={form.processing} value={form.data.days} onChange={value=>form.setData('days',Number(value))}/>
                     {changed && <span className="leave-field-help">Sisa setelah perubahan {Math.max(0, form.data.days - summary.used_days)} hari.</span>}
-                    {form.errors.days&&<span className="field-error">{form.errors.days}</span>}</label>
+                    {form.errors.days&&<span className="field-error">{form.errors.days}</span>}</label>}
             </>}
             {form.errors.leave_type_id&&<div className="error">{form.errors.leave_type_id}</div>}
             {form.errors.year&&<div className="error">{form.errors.year}</div>}

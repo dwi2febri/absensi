@@ -49,6 +49,28 @@ class AnnualLeaveTest extends TestCase
         $this->assertDatabaseHas('leave_ledger', ['employee_request_id' => $request->id, 'change' => -3]);
     }
 
+    public function test_unlimited_leave_is_eligible_for_approval_and_keeps_usage_when_the_limit_returns(): void
+    {
+        $employee = Employee::factory()->create();
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $request = $this->leaveRequest($employee, $admin, 2026, 12);
+        $type = ['name' => 'Cuti tahunan', 'active' => true];
+
+        $this->actingAs($admin)->put('/admin/leave-types/1', [...$type, 'unlimited' => true])->assertSessionHasNoErrors();
+        $this->assertSame([$request->id], app(RequestService::class)->bulkApprovalCandidates($admin, collect([$request])));
+        $this->post('/admin/requests/'.$request->id.'/decision', ['decision' => 'approved'])->assertRedirect();
+        $this->getJson('/admin/employees/'.$employee->id.'/leave-balance?year=2026&by_type=1')
+            ->assertOk()->assertJsonPath('data.0.unlimited', true)->assertJsonPath('data.0.used_days', 12);
+        $this->assertDatabaseHas('leave_ledger', ['employee_request_id' => $request->id, 'change' => -12]);
+        $this->assertDatabaseHas('leave_balances', ['employee_id' => $employee->id, 'days' => 0, 'granted_days' => 10]);
+
+        $this->put('/admin/leave-types/1', [...$type, 'unlimited' => false])->assertSessionHasNoErrors();
+        $next = $this->leaveRequest($employee, $admin, 2026, 1);
+        $this->assertSame([], app(RequestService::class)->bulkApprovalCandidates($admin, collect([$next])));
+        $this->postJson('/admin/requests/'.$next->id.'/decision', ['decision' => 'approved'])
+            ->assertUnprocessable()->assertJsonPath('error.code', 'LEAVE_BALANCE_INSUFFICIENT');
+    }
+
     public function test_initializing_again_does_not_restore_used_leave(): void
     {
         $employee = Employee::factory()->create();

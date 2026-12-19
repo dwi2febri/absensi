@@ -86,6 +86,7 @@ class AnnualLeaveService
                     'year' => $year, 'granted_days' => $grant, 'used_days' => $spent,
                     'remaining_days' => $this->remaining($balance, $grant, $spent),
                     'pending_days' => $usage[$id][$type->id]['submitted'] ?? 0,
+                    ...($type->unlimited ? ['unlimited' => true] : []),
                 ];
                 $result[$id][$type->id] = $typeId === null
                     ? ['leave_type_id' => (int) $type->id, 'name' => $type->name, 'active' => (bool) $type->active, ...$summary]
@@ -121,8 +122,10 @@ class AnnualLeaveService
                 $id = DB::table('leave_balances')->insertGetId([...$key, ...$values, 'created_at' => now()]);
             }
 
-            return (object) ['id' => $id, ...$values];
+            return (object) ['id' => $id, 'unlimited' => (bool) $type->unlimited, ...$values];
         }
+
+        $balance->unlimited = (bool) $type->unlimited;
 
         return $balance;
     }
@@ -131,6 +134,9 @@ class AnnualLeaveService
     {
         DB::transaction(function () use ($actor, $employee, $year, $days, $typeId) {
             $balance = $this->lockedBalance($employee->id, $year, $typeId);
+            if ($balance->unlimited) {
+                throw ValidationException::withMessages(['days' => 'Jenis cuti ini tidak memiliki batas kuota.']);
+            }
             $used = $this->usage([$employee->id], $year)[$employee->id][$typeId]['approved'] ?? 0;
             if ($days < $used) {
                 throw ValidationException::withMessages(['days' => 'Jatah tidak boleh kurang dari '.$used.' hari cuti yang sudah digunakan.']);

@@ -268,6 +268,7 @@ class AdminController extends Controller
             'breakdown_code' => ['sometimes', 'nullable', 'string', 'regex:/^[A-Z][A-Z0-9]{0,11}$/D', Rule::notIn(['H', 'A', 'LI', 'NCI', 'NCO', 'EI', 'EO']), Rule::unique('leave_types')->ignore($id)],
             'active' => 'required|boolean',
             'default_days' => 'sometimes|required|integer|between:0,366',
+            'unlimited' => 'sometimes|required|boolean',
         ]);
 
         DB::transaction(function () use ($r, $id, $types, $data): void {
@@ -342,7 +343,7 @@ class AdminController extends Controller
             'bulkApprovalIds' => $onlyBlocked ? [] : $bulkApprovalIds,
             'bulkApprovalBlockedCount' => count($blockedIds),
             'editableLeaveTypes' => $page === 'requests' && Access::admin($actor)
-                ? DB::table('leave_types')->where('active', true)->orderBy('name')->get(['id', 'name', 'default_days'])
+                ? DB::table('leave_types')->where('active', true)->orderBy('name')->get(['id', 'name', 'default_days', 'unlimited'])
                 : [],
         ];
     }
