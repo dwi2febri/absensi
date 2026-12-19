@@ -153,7 +153,7 @@ class ReportService
         $to = $filters['to'];
         $breakdown = ($filters['view'] ?? null) === 'breakdown';
         $singleBreakdownCode = ($filters['breakdown_codes'] ?? null) === 'single';
-        $latestRegistrationDate = $breakdown || ($filters['view'] ?? null) === 'recap' || $detailMetric !== null ? '2026-10-31' : null;
+        $latestRegistrationDate = $breakdown || ($filters['view'] ?? null) === 'recap' || $detailMetric !== null ? AttendanceService::HISTORICAL_REGISTRATION_CUTOFF : null;
         $breakdownDates = $breakdown ? array_map(fn ($day) => $day->toDateString(), iterator_to_array(CarbonPeriod::create($from, $to))) : [];
         $leaveTypesById = $breakdown ? DB::table('leave_types')->get(['id', 'name', 'breakdown_code'])->keyBy('id')->all() : [];
         $holidays = $breakdown ? DB::table('holidays')->whereBetween('date', [$from, $to])->pluck('date')->flip() : collect();
@@ -214,9 +214,6 @@ class ReportService
                     $counts['work_days']++;
                     $leave = $date <= $today ? $employeeLeave->first(fn (EmployeeRequest $item): bool => $item->start_date <= $date && $item->end_date >= $date) : null;
                     $metrics = AttendanceService::workdayMetrics($employee, $day, $session, $leave?->type, $now, $latestRegistrationDate);
-                    if ($breakdownDates !== [] && $metrics[0] === 'absent') {
-                        $metrics = ['absent'];
-                    }
                     foreach ($metrics as $metric) {
                         $counts[$metric]++;
                     }

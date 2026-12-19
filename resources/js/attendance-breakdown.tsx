@@ -34,16 +34,22 @@ export default function AttendanceBreakdown({data, rows, from, to, cutoff, singl
 
         const headers = Array.from(table.querySelectorAll('thead [data-breakdown-column]')).slice(0, pinnedCount);
         const updateOffsets = () => {
+            const cssWidth = Number.parseFloat(getComputedStyle(table).width);
+            const renderedWidth = table.getBoundingClientRect().width;
+            if (!(cssWidth > 0 && renderedWidth > 0)) return;
+
+            const cssScale = cssWidth / renderedWidth;
+            const widths = headers.map(header => header.getBoundingClientRect().width);
             let left = 0;
-            headers.forEach((header, index) => {
-                table.style.setProperty(`--breakdown-left-${index}`, `${left}px`);
-                left += header.getBoundingClientRect().width;
+            widths.forEach((width, index) => {
+                table.style.setProperty(`--breakdown-left-${index}`, `${left * cssScale}px`);
+                left += width;
             });
         };
 
         updateOffsets();
         const observer = new ResizeObserver(updateOffsets);
-        headers.forEach(header => observer.observe(header));
+        headers.forEach(header => observer.observe(header, {box: 'border-box'}));
         return () => observer.disconnect();
     }, [data.identity, pinnedCount]);
 
@@ -84,7 +90,7 @@ export default function AttendanceBreakdown({data, rows, from, to, cutoff, singl
             </fieldset>
         </div>
         <div className="table-scroll [container-type:inline-size]" role="region" tabIndex={0} aria-label="Rekap kehadiran per tanggal">
-            <table ref={tableRef} className="whitespace-nowrap">
+            <table ref={tableRef} className="border-separate! border-spacing-0 whitespace-nowrap">
                 <thead>
                     <tr>
                         {columns.map(([key, label], index) => <th key={key} rowSpan={2} scope="col" data-breakdown-column {...pinnedProps(index, true)}>{columnText(label, index)}</th>)}

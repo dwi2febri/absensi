@@ -205,13 +205,13 @@ class HadirTest extends TestCase
         }
 
         $this->withToken($token)->getJson('/api/v1/attendance/summary?from=2026-11-01&to=2026-11-30')->assertOk()->assertExactJson([
-            'data' => ['absent' => 1, 'late_clock_in' => 1, 'early_clock_out' => 1, 'no_clock_in' => 1, 'no_clock_out' => 1],
+            'data' => ['absent' => 1, 'late_clock_in' => 1, 'early_clock_out' => 1, 'no_clock_in' => 0, 'no_clock_out' => 1],
         ]);
         $this->getJson('/api/v1/attendance/summary?from=2026-11-01&to=2026-11-30&include_dates=1')->assertOk()
             ->assertJsonPath('dates.absent', ['2026-11-24'])
             ->assertJsonPath('dates.late_clock_in', ['2026-11-26'])
             ->assertJsonPath('dates.early_clock_out', ['2026-11-26'])
-            ->assertJsonPath('dates.no_clock_in', ['2026-11-24'])
+            ->assertJsonPath('dates.no_clock_in', [])
             ->assertJsonPath('dates.no_clock_out', ['2026-11-27'])
             ->assertJsonPath('day_statuses.2026-11-24', 'absent')
             ->assertJsonPath('day_statuses.2026-11-25', 'izin')
@@ -220,10 +220,52 @@ class HadirTest extends TestCase
             ->assertJsonPath('day_statuses.2026-11-30', 'unrecorded');
         $recap = app(ReportService::class)->attendanceRecap($approver, ['from' => '2026-11-01', 'to' => '2026-11-30', 'employee_id' => $employee->id])->sole();
         $this->assertSame(
-            ['absent' => 1, 'late_clock_in' => 1, 'early_clock_out' => 1, 'no_clock_in' => 1, 'no_clock_out' => 1],
+            ['absent' => 1, 'late_clock_in' => 1, 'early_clock_out' => 1, 'no_clock_in' => 0, 'no_clock_out' => 1],
             array_intersect_key($recap, array_flip(['absent', 'late_clock_in', 'early_clock_out', 'no_clock_in', 'no_clock_out'])),
         );
         $this->getJson('/api/v1/attendance/summary?from=2026-12-01&to=2026-12-31')->assertOk()->assertJsonPath('data.absent', 0);
+    }
+
+    public function test_mobile_absent_matches_recap_for_both_ends_of_the_cutoff_period(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-12-19 08:00:00', 'Asia/Jakarta'));
+        $employee = Employee::factory()->create();
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $shift = Shift::create(['name' => 'Reguler', 'start_time' => '07:45', 'end_time' => '16:00', 'grace_minutes' => 0]);
+        foreach (['2026-11-20', '2026-11-21', '2026-11-23', '2026-12-19', '2026-12-20', '2026-12-21'] as $date) {
+            WorkSchedule::create(['employee_id' => $employee->id, 'shift_id' => $shift->id, 'work_date' => $date]);
+        }
+        AttendanceSession::create([
+            'employee_id' => $employee->id, 'work_date' => '2026-11-23',
+            'status' => 'hadir', 'check_out_at' => '2026-11-23 09:00:00',
+            'employee_snapshot' => ['office_id' => $employee->office_id], 'schedule_snapshot' => [],
+        ]);
+        EmployeeRequest::create([
+            'employee_id' => $employee->id, 'office_id' => $employee->office_id, 'approver_id' => $admin->id,
+            'type' => 'izin', 'status' => 'approved', 'duration' => 1, 'reason' => 'Pengujian cutoff',
+            'start_date' => '2026-12-19', 'end_date' => '2026-12-19',
+        ]);
+        $this->travelTo(CarbonImmutable::parse('2026-12-22 08:00:00', 'Asia/Jakarta'));
+        $token = User::findOrFail($employee->user_id)->createToken('history cutoff', ['mobile'], now()->addDay())->plainTextToken;
+        $period = $this->withToken($token)->getJson('/api/v1/attendance/period?period_month=2026-12')->assertOk()
+            ->assertJsonPath('data.from', '2026-11-21')->assertJsonPath('data.to', '2026-12-20')->json('data');
+        $this->getJson('/api/v1/attendance/summary?'.http_build_query([
+            'from' => $period['from'], 'to' => $period['to'], 'include_dates' => 1,
+        ]))->assertOk()
+            ->assertJsonPath('data.absent', 2)
+            ->assertJsonPath('dates.absent', ['2026-11-21', '2026-12-20'])
+            ->assertJsonPath('data.no_clock_in', 1)
+            ->assertJsonPath('dates.no_clock_in', ['2026-11-23'])
+            ->assertJsonPath('day_statuses.2026-12-19', 'izin')
+            ->assertJsonPath('day_statuses.2026-11-22', 'off_schedule')
+            ->assertJsonMissingPath('day_statuses.2026-11-20')
+            ->assertJsonMissingPath('day_statuses.2026-12-21');
+
+        $recap = app(ReportService::class)->attendanceRecap($admin, [
+            ...$period, 'view' => 'recap', 'employee_id' => $employee->id,
+        ])->sole();
+        $this->assertSame(2, $recap['absent']);
+        $this->assertSame(1, $recap['no_clock_in']);
     }
 
     public function test_sql_import_preserves_codes_and_office_structure(): void

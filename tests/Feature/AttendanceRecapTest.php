@@ -283,7 +283,7 @@ class AttendanceRecapTest extends TestCase
         $this->assertSame(0, $reports->attendanceSummary($admin, $filters)['absent']);
         $this->travelTo(CarbonImmutable::parse('2026-12-01 00:00:00', 'Asia/Jakarta'));
         $this->assertSame(25, $reports->attendanceSummary($admin, $filters)['absent']);
-        $this->assertSame(25, $reports->attendanceSummary($admin, $filters)['no_clock_in']);
+        $this->assertSame(0, $reports->attendanceSummary($admin, $filters)['no_clock_in']);
     }
 
     public function test_recap_breakdown_matches_the_count_and_returns_only_in_scope_attendance_and_requests(): void

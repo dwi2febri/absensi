@@ -14,6 +14,8 @@ class AttendanceService
 {
     public const OVERNIGHT_POSITION = 'satpam';
 
+    public const HISTORICAL_REGISTRATION_CUTOFF = '2026-10-31';
+
     public function __construct(private FaceVerificationProvider $faces, private FacePhotoMatcher $photoMatcher, private FaceEnrollmentService $enrollments, private AttendancePhotoStore $photos) {}
 
     public function schedule(Employee $employee, string $action): array
@@ -170,7 +172,7 @@ class AttendanceService
         foreach ($schedules as $schedule) {
             $date = $schedule['work_date'];
             $leave = $excused->first(fn (EmployeeRequest $request): bool => $request->start_date <= $date && $request->end_date >= $date);
-            $metrics = self::workdayMetrics($employee, $schedule, $sessions->get($date), $leave?->type, $now);
+            $metrics = self::workdayMetrics($employee, $schedule, $sessions->get($date), $leave?->type, $now, self::HISTORICAL_REGISTRATION_CUTOFF);
             $dayStatuses[$date] = $metrics[0];
             foreach ($metrics as $metric) {
                 if (isset($dates[$metric])) {
@@ -235,7 +237,7 @@ class AttendanceService
         }
         if ($date < $today && ($session?->status === 'alpha'
             || ($employee->active && ($registered === null || $registered <= $date) && empty($schedule['flexible'])))) {
-            return ['absent', 'no_clock_in'];
+            return ['absent'];
         }
 
         return ['unrecorded'];
