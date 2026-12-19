@@ -203,26 +203,22 @@ class AttendanceService
         }
         if ($session && $session->status !== 'alpha' && ($session->check_in_at || $session->check_out_at
             || ($session->schedule_snapshot['source'] ?? null) === 'import_presence')) {
+            $scheduledShift = app(WorkCalendarService::class)->snapshot($schedule);
+            [$late, $early] = self::timingMinutes($scheduledShift, $session->check_in_at, $session->check_out_at);
             $metrics = ['attendance_days'];
-            if ($session->late_minutes > 0) {
+            if ($late > 0) {
                 $metrics[] = 'late_clock_in';
             }
-            if ($session->check_out_at !== null && $session->early_minutes > 0) {
+            if ($early > 0) {
                 $metrics[] = 'early_clock_out';
             }
             if ($session->check_in_at === null && $session->check_out_at !== null) {
                 $metrics[] = 'no_clock_in';
             }
             if ($session->check_in_at !== null && $session->check_out_at === null) {
-                $overnight = $session->schedule_snapshot['overnight_checkout'] ?? $schedule['overnight_checkout'] ?? false;
-                if ($overnight) {
-                    $deadline = Carbon::instance($session->check_in_at)->addHours(24);
-                } else {
-                    $deadline = Carbon::parse($session->schedule_snapshot['end'] ?? $date.' '.$schedule['end_time'], 'Asia/Jakarta');
-                    if (! isset($session->schedule_snapshot['end']) && $schedule['end_time'] <= $schedule['start_time']) {
-                        $deadline = $deadline->addDay();
-                    }
-                }
+                $deadline = ($scheduledShift['overnight_checkout'] ?? false)
+                    ? Carbon::instance($session->check_in_at)->addHours(24)
+                    : Carbon::parse($scheduledShift['end']);
                 if ($now->gte($deadline)) {
                     $metrics[] = 'no_clock_out';
                 }

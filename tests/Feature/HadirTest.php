@@ -255,6 +255,7 @@ class HadirTest extends TestCase
         $this->getJson('/api/v1/attendance/summary?'.http_build_query([
             'from' => $period['from'], 'to' => $period['to'], 'include_dates' => 1,
         ]))->assertOk()
+            ->assertHeader('Cache-Control', 'no-store, private')
             ->assertJsonPath('data.absent', 6)
             ->assertJsonPath('dates.absent', ['2026-11-21', '2026-11-23', '2026-11-24', '2026-11-25', '2026-11-26', '2026-12-20'])
             ->assertJsonPath('data.no_clock_in', 1)
@@ -269,6 +270,48 @@ class HadirTest extends TestCase
         ])->sole();
         $this->assertSame(6, $recap['absent']);
         $this->assertSame(1, $recap['no_clock_in']);
+    }
+
+    public function test_cutoff_summary_and_history_use_saturday_hours_from_the_work_calendar(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-11-21 08:00:00', 'Asia/Jakarta'));
+        $employee = Employee::factory()->create();
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $shift = Shift::create([
+            'name' => 'Senin sampai Sabtu', 'start_time' => '07:45', 'end_time' => '16:00', 'grace_minutes' => 0,
+            'weekdays' => [1, 2, 3, 4, 5, 6],
+            'daily_times' => [6 => ['start_time' => '07:45', 'end_time' => '12:00', 'grace_minutes' => 0]],
+        ]);
+        app(WorkCalendarService::class)->activate($admin, $shift);
+        foreach ([
+            ['work_date' => '2026-11-28', 'check_in_at' => '2026-11-28 00:39:00', 'check_out_at' => null],
+            ['work_date' => '2026-11-29', 'check_in_at' => '2026-11-29 00:45:00', 'check_out_at' => null],
+            ['work_date' => '2026-12-05', 'check_in_at' => '2026-12-05 00:50:00', 'check_out_at' => '2026-12-05 04:50:00'],
+        ] as $record) {
+            AttendanceSession::create([
+                'employee_id' => $employee->id, 'status' => 'hadir', 'late_minutes' => 0, 'early_minutes' => 0,
+                'employee_snapshot' => ['office_id' => $employee->office_id],
+                'schedule_snapshot' => ['end' => $record['work_date'].'T09:00:00Z'],
+                ...$record,
+            ]);
+        }
+        DB::table('holidays')->insert(['date' => '2026-12-12', 'name' => 'Libur uji']);
+        $this->travelTo(CarbonImmutable::parse('2026-12-19 12:30:00', 'Asia/Jakarta'));
+        $token = User::findOrFail($employee->user_id)->createToken('history schedule', ['mobile'], now()->addDay())->plainTextToken;
+        $range = 'from=2026-11-21&to=2026-12-20';
+
+        $this->withToken($token)->getJson('/api/v1/attendance/summary?'.$range.'&include_dates=1')->assertOk()
+            ->assertJsonPath('data.no_clock_out', 1)->assertJsonPath('dates.no_clock_out', ['2026-11-28'])
+            ->assertJsonPath('dates.late_clock_in', ['2026-12-05'])
+            ->assertJsonPath('dates.early_clock_out', ['2026-12-05'])
+            ->assertJsonPath('day_statuses.2026-11-29', 'off_schedule')
+            ->assertJsonPath('day_statuses.2026-12-12', 'off_schedule')
+            ->assertJsonPath('day_statuses.2026-12-19', 'unrecorded');
+        $this->getJson('/api/v1/attendance/history?'.$range)->assertOk()
+            ->assertJsonPath('data.0.work_date', '2026-12-05')
+            ->assertJsonPath('data.0.late_minutes', 5)
+            ->assertJsonPath('data.0.early_minutes', 10);
+        $this->assertDatabaseHas('attendance_sessions', ['employee_id' => $employee->id, 'work_date' => '2026-12-05', 'late_minutes' => 0, 'early_minutes' => 0]);
     }
 
     public function test_sql_import_preserves_codes_and_office_structure(): void

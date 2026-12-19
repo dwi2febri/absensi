@@ -237,10 +237,13 @@ class ReportService
                         $request = $leave?->type === $status ? $leave : $employeeLeave->first(
                             fn (EmployeeRequest $item): bool => $item->type === $status && $item->start_date <= $date && $item->end_date >= $date
                         );
+                        [$late, $early] = $status === 'attendance_days' && $session
+                            ? AttendanceService::timingMinutes($this->calendar->snapshot($day), $session->check_in_at, $session->check_out_at)
+                            : [0, 0];
                         $recapDays[] = [
                             'date' => $date, 'office' => $officeName, 'status' => $status,
                             'session_id' => $session?->id, 'check_in_at' => $session?->check_in_at, 'check_out_at' => $session?->check_out_at,
-                            'late_minutes' => $session?->late_minutes ?? 0, 'early_minutes' => $session?->early_minutes ?? 0,
+                            'late_minutes' => $late, 'early_minutes' => $early,
                             'request' => $request ? [
                                 'id' => $request->id, 'type' => $request->type, 'label' => $request->details['leave_type_name'] ?? null,
                                 'start_date' => $request->start_date, 'end_date' => $request->end_date,

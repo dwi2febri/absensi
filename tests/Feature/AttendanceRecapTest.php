@@ -228,7 +228,7 @@ class AttendanceRecapTest extends TestCase
         foreach ([[$staff[1], true], [$staff[2], false]] as [$employee, $complete]) {
             AttendanceSession::create([
                 'employee_id' => $employee->id, 'work_date' => '2026-11-30', 'status' => $complete ? 'terlambat' : 'hadir',
-                'check_in_at' => now(), 'check_out_at' => $complete ? now()->addHours(7) : null,
+                'check_in_at' => $complete ? '2026-11-30 00:55:00' : now(), 'check_out_at' => $complete ? '2026-11-30 08:40:00' : null,
                 'late_minutes' => $complete ? 10 : 0, 'early_minutes' => $complete ? 20 : 0,
                 'schedule_snapshot' => [], 'employee_snapshot' => ['office_id' => $office->id],
             ]);

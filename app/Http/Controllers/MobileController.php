@@ -30,6 +30,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Contracts\Pagination\Paginator;
 use Illuminate\Http\Exceptions\HttpResponseException;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
@@ -285,11 +286,29 @@ class MobileController extends Controller
         return ['data' => AttendanceBreakdown::period($filters)];
     }
 
-    public function history(Request $r): LengthAwarePaginator
+    public function history(Request $r, WorkCalendarService $calendar): LengthAwarePaginator
     {
         $data = $r->validate(['from' => 'nullable|date_format:Y-m-d', 'to' => 'nullable|date_format:Y-m-d|after_or_equal:from']);
 
-        return AttendanceSession::where('employee_id', $this->employee($r)->id)->when($data['from'] ?? null, fn ($q, $from) => $q->where('work_date', '>=', $from))->when($data['to'] ?? null, fn ($q, $to) => $q->where('work_date', '<=', $to))->orderByDesc('work_date')->paginate(31);
+        $employee = $this->employee($r);
+        $rows = AttendanceSession::where('employee_id', $employee->id)->when($data['from'] ?? null, fn ($q, $from) => $q->where('work_date', '>=', $from))->when($data['to'] ?? null, fn ($q, $to) => $q->where('work_date', '<=', $to))->orderByDesc('work_date')->paginate(31);
+        if ($rows->isEmpty() || ! isset($data['from'], $data['to'])
+            || CarbonImmutable::parse($data['from'])->addDays(30)->toDateString() < $data['to']) {
+            return $rows;
+        }
+
+        $schedule = collect($calendar->ranges(collect([$employee]), $data['from'], $data['to'], useCurrentWeeklyFallback: true)->current())->keyBy('work_date');
+
+        return $rows->through(function (AttendanceSession $session) use ($calendar, $schedule): AttendanceSession {
+            $day = $schedule->get($session->work_date);
+            if ($day !== null) {
+                [$session->late_minutes, $session->early_minutes] = AttendanceService::timingMinutes(
+                    $calendar->snapshot($day), $session->check_in_at, $session->check_out_at,
+                );
+            }
+
+            return $session;
+        });
     }
 
     public function employeeDirectory(Request $r, EmployeePhotos $photos): Paginator
@@ -358,7 +377,7 @@ class MobileController extends Controller
         return $photos->response($employee, $r->query('size') === 'avatar');
     }
 
-    public function attendanceSummary(Request $r, AttendanceService $attendance): array
+    public function attendanceSummary(Request $r, AttendanceService $attendance): JsonResponse
     {
         $period = $r->validate(['from' => 'required|date_format:Y-m-d', 'to' => 'required|date_format:Y-m-d|after_or_equal:from']);
         if (CarbonImmutable::parse($period['from'])->addDays(30)->toDateString() < $period['to']) {
@@ -367,7 +386,8 @@ class MobileController extends Controller
 
         $summary = $attendance->summary($this->employee($r), $period['from'], $period['to']);
 
-        return $r->boolean('include_dates') ? $summary : ['data' => $summary['data']];
+        return response()->json($r->boolean('include_dates') ? $summary : ['data' => $summary['data']])
+            ->header('Cache-Control', 'private, no-store');
     }
 
     public function transaction(Request $r, AttendanceEvent $event): array
