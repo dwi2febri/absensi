@@ -23,6 +23,26 @@ class SimpegService
 {
     private const INCOMPLETE_ACTIVE_ROSTER = 'Daftar aktif SIMPEG tampak tidak lengkap. Status pegawai belum diubah.';
 
+    private const BIRTH_DATE_FIELDS = ['birth_date', 'date_of_birth', 'tanggal_lahir', 'tgl_lahir', 'tgl_lhr', 'dob'];
+
+    private const PROFILE_FIELDS = [
+        'email' => 'email',
+        'phone' => 'phone',
+        'jabatan' => 'position',
+        'work_unit' => 'work_unit',
+        'job_level' => 'job_level',
+        'job_group' => 'job_group',
+    ];
+
+    private const API_PROFILE_FIELDS = [
+        'email' => 'email',
+        'telp' => 'phone',
+        'job_position' => 'jabatan',
+        'unit_kerja' => 'work_unit',
+        'level' => 'job_level',
+        'group_jabatan' => 'job_group',
+    ];
+
     public function driver(): string
     {
         $stored = DB::table('application_settings')->where('key', 'simpeg_source')->value('value');
@@ -128,11 +148,29 @@ class SimpegService
                 if (! is_array($row)) {
                     return $row;
                 }
-                foreach (['birth_date', 'date_of_birth', 'tanggal_lahir', 'tgl_lahir', 'tgl_lhr', 'dob'] as $key) {
+                foreach (self::BIRTH_DATE_FIELDS as $key) {
                     if (array_key_exists($key, $row)) {
                         $row['birth_date'] = $row[$key];
 
                         break;
+                    }
+                }
+
+                foreach (['email', 'phone'] as $field) {
+                    if (! array_key_exists($field, $row)) {
+                        continue;
+                    }
+                    $value = $row[$field];
+                    if ($value === null || (is_string($value) && trim($value) === '')) {
+                        $row[$field] = null;
+
+                        continue;
+                    }
+                    $normalized = $field === 'email' ? $this->email($value) : $this->phone($value);
+                    if ($normalized === null) {
+                        unset($row[$field]);
+                    } else {
+                        $row[$field] = $normalized;
                     }
                 }
 
@@ -147,6 +185,8 @@ class SimpegService
         ])->validate()['data'];
 
         return DB::transaction(function () use ($data, $driver): int {
+            $officeIdsByCode = Office::whereIn('code', array_values(array_unique(array_column($data, 'kode_kantor_detail'))))
+                ->pluck('id', 'code');
             $employeeIds = [];
             foreach ($data as $index => $row) {
                 $employee = Employee::where($driver === 'api' ? 'nip' : 'simpeg_id', $driver === 'api' ? $row['nip'] : $row['id'])->lockForUpdate()->first();
@@ -154,15 +194,30 @@ class SimpegService
                     $employee = Employee::where('nip', $row['nip'])->where('simpeg_id', 'api:'.$row['nip'])->lockForUpdate()->first();
                 }
                 $oldOffice = $employee?->office_id;
-                $officeId = $driver === 'api' ? $oldOffice : null;
-                $officeId ??= Office::where('code', $row['kode_kantor_detail'])->value('id');
+                $officeId = $officeIdsByCode->get($row['kode_kantor_detail']) ?? ($driver === 'api' ? $oldOffice : null);
                 if ($officeId === null) {
                     throw ValidationException::withMessages(['data.'.$index.'.kode_kantor_detail' => 'Kode kantor belum terdaftar.']);
                 }
                 $employee ??= new Employee;
-                $employee->fill(['simpeg_id' => $driver === 'api' ? ($employee->simpeg_id ?? $row['id']) : $row['id'], 'nip' => $row['nip'], 'name' => $row['nama'], 'email' => $row['email'] ?? $employee->email, 'phone' => $row['phone'] ?? $employee->phone, 'position' => $row['jabatan'] ?? null, 'work_unit' => $row['work_unit'] ?? null, 'job_level' => $row['job_level'] ?? null, 'job_group' => $row['job_group'] ?? null, 'office_id' => $officeId, 'active' => $row['aktif'], 'synced_at' => now()]);
+                $employee->fill([
+                    'simpeg_id' => $driver === 'api' ? ($employee->simpeg_id ?? $row['id']) : $row['id'],
+                    'nip' => $row['nip'],
+                    'name' => $row['nama'],
+                    'office_id' => $officeId,
+                    'active' => $row['aktif'],
+                    'synced_at' => now(),
+                ]);
+                foreach (self::PROFILE_FIELDS as $source => $field) {
+                    if (array_key_exists($source, $row)) {
+                        $employee->{$field} = is_string($row[$source]) ? trim($row[$source]) : $row[$source];
+                    }
+                }
                 if (array_key_exists('birth_date', $row)) {
-                    $employee->birthday_month_day = $this->birthdayMonthDay($row['birth_date']);
+                    $birthDate = $row['birth_date'];
+                    $birthday = $this->birthdayMonthDay($birthDate);
+                    if ($birthday !== null || $birthDate === null || (is_string($birthDate) && trim($birthDate) === '')) {
+                        $employee->birthday_month_day = $birthday;
+                    }
                 }
                 $employee->save();
                 $employeeIds[] = $employee->id;
@@ -223,14 +278,20 @@ class SimpegService
             throw new RuntimeException(self::INCOMPLETE_ACTIVE_ROSTER);
         }
 
-        return array_map(fn (array $row) => [
-            'id' => 'api:'.trim($row['employee_id']), 'nip' => trim($row['employee_id']), 'nama' => trim($row['full_name']),
-            'kode_kantor_detail' => str_pad($row['kode_kantor_detail'], 6, '0', STR_PAD_LEFT), 'aktif' => true,
-            'email' => $this->email($row['email'] ?? null), 'phone' => $this->phone($row['telp'] ?? null),
-            'jabatan' => $row['job_position'] ?? null, 'work_unit' => $row['unit_kerja'] ?? null,
-            'job_level' => $row['level'] ?? null, 'job_group' => $row['group_jabatan'] ?? null,
-            ...array_intersect_key($row, array_flip(['birth_date', 'date_of_birth', 'tanggal_lahir', 'tgl_lahir', 'tgl_lhr', 'dob'])),
-        ], $data);
+        return array_map(function (array $row): array {
+            $profile = [
+                'id' => 'api:'.trim($row['employee_id']), 'nip' => trim($row['employee_id']), 'nama' => trim($row['full_name']),
+                'kode_kantor_detail' => str_pad($row['kode_kantor_detail'], 6, '0', STR_PAD_LEFT), 'aktif' => true,
+                ...array_intersect_key($row, array_flip(self::BIRTH_DATE_FIELDS)),
+            ];
+            foreach (self::API_PROFILE_FIELDS as $source => $field) {
+                if (array_key_exists($source, $row)) {
+                    $profile[$field] = $row[$source];
+                }
+            }
+
+            return $profile;
+        }, $data);
     }
 
     private function birthdayMonthDay(mixed $value): ?int

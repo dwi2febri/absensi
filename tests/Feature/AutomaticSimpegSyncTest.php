@@ -6,6 +6,7 @@ use App\Models\AttendanceLocation;
 use App\Models\Employee;
 use App\Models\Office;
 use App\Models\User;
+use App\Services\EmployeeLocationService;
 use App\Services\ReadOnlySimpegSource;
 use App\Services\SimpegService;
 use Illuminate\Console\Scheduling\Schedule;
@@ -35,12 +36,21 @@ class AutomaticSimpegSyncTest extends TestCase
     {
         $office = Office::factory()->create();
         $user = User::factory()->create(['password' => 'custom-password-123']);
-        $employee = Employee::factory()->create(['user_id' => $user->id, 'office_id' => $office->id]);
+        $employee = Employee::factory()->create([
+            'user_id' => $user->id, 'office_id' => $office->id, 'position' => 'Jabatan Lama',
+            'work_unit' => 'Unit Lama', 'job_level' => 'Level Lama', 'job_group' => 'Grup Lama',
+            'email' => 'old@example.test', 'phone' => '08111111111', 'birthday_month_day' => 101,
+        ]);
         $originalHash = $user->password;
         config(['hadir.simpeg_driver' => 'mysql']);
         $source = $this->mock(ReadOnlySimpegSource::class);
         $source->shouldReceive('fetch')->once()->andReturn([
-            ['id' => $employee->simpeg_id, 'nip' => $employee->nip, 'nama' => 'Nama Terbaru', 'kode_kantor_detail' => $office->code, 'aktif' => true],
+            [
+                'id' => $employee->simpeg_id, 'nip' => $employee->nip, 'nama' => 'Nama Terbaru',
+                'kode_kantor_detail' => $office->code, 'aktif' => true, 'jabatan' => 'Analis',
+                'work_unit' => 'Operasional', 'job_level' => 'Staf', 'job_group' => 'Layanan',
+                'email' => ' latest@example.test ', 'phone' => '+62 812-3456-7890', 'birth_date' => '1996-05-21',
+            ],
         ]);
         $service = app(SimpegService::class);
         $this->assertSame(1, $service->sync());
@@ -56,7 +66,11 @@ class AutomaticSimpegSyncTest extends TestCase
         $this->assertSame('failed', $status['state']);
         $this->assertSame($successfulStatus['last_success_at'], $status['last_success_at']);
         $this->assertStringNotContainsString('private connection details', json_encode($status));
-        $this->assertDatabaseHas('employees', ['id' => $employee->id, 'name' => 'Nama Terbaru']);
+        $this->assertDatabaseHas('employees', [
+            'id' => $employee->id, 'name' => 'Nama Terbaru', 'position' => 'Analis',
+            'work_unit' => 'Operasional', 'job_level' => 'Staf', 'job_group' => 'Layanan',
+            'email' => 'latest@example.test', 'phone' => '+6281234567890', 'birthday_month_day' => 521,
+        ]);
         $this->assertSame($originalHash, $user->fresh()->password);
     }
 
@@ -158,6 +172,71 @@ class AutomaticSimpegSyncTest extends TestCase
 
         $this->artisan('simpeg:sync')->assertSuccessful();
         $this->assertDatabaseHas('employees', ['id' => $missing->id, 'active' => true, 'user_id' => $account->id]);
+    }
+
+    public function test_api_sync_distinguishes_omitted_profile_values_from_explicit_removals(): void
+    {
+        $url = 'https://simpeg.test/api/simpeg/list-pegawai-aktif';
+        config(['hadir.simpeg_driver' => 'api', 'hadir.simpeg_api' => ['url' => $url, 'app' => 'test', 'token' => 'test']]);
+        $office = Office::factory()->create();
+        $previous = [
+            'email' => 'previous@example.test', 'phone' => '081234567890', 'birthday_month_day' => 102,
+            'position' => 'Analis', 'work_unit' => 'Operasional', 'job_level' => 'Staf', 'job_group' => 'Layanan',
+        ];
+        $employee = Employee::factory()->create([...$previous, 'office_id' => $office->id]);
+        $row = ['employee_id' => $employee->nip, 'full_name' => $employee->name, 'kode_kantor_detail' => $office->code];
+        Http::fake([$url => Http::sequence()
+            ->push(['status' => 200, 'data' => [[...$row, 'email' => 'invalid', 'telp' => 'invalid', 'tgl_lhr' => '0000-00-00']]])
+            ->push(['status' => 200, 'data' => [[
+                ...$row, 'email' => null, 'telp' => ' ', 'tgl_lhr' => null, 'job_position' => null,
+                'unit_kerja' => 'Divisi SDM', 'level' => 'Supervisor', 'group_jabatan' => 'Manajemen',
+            ]]])]);
+
+        $this->artisan('simpeg:sync')->assertSuccessful();
+        $this->assertDatabaseHas('employees', ['id' => $employee->id, ...$previous]);
+
+        $this->artisan('simpeg:sync')->assertSuccessful();
+        $this->assertDatabaseHas('employees', [
+            'id' => $employee->id, 'email' => null, 'phone' => null, 'birthday_month_day' => null, 'position' => null,
+            'work_unit' => 'Divisi SDM', 'job_level' => 'Supervisor', 'job_group' => 'Manajemen',
+        ]);
+    }
+
+    public function test_api_sync_applies_a_registered_office_transfer_once(): void
+    {
+        $this->travelTo(now()->setDate(2026, 12, 19)->setTime(4, 0));
+        $url = 'https://simpeg.test/api/simpeg/list-pegawai-aktif';
+        config(['hadir.simpeg_driver' => 'api', 'hadir.simpeg_api' => ['url' => $url, 'app' => 'test', 'token' => 'test']]);
+        $previousOffice = Office::factory()->create(['code' => '000000']);
+        $newOffice = Office::factory()->create(['code' => '002000']);
+        $employee = Employee::factory()->create(['office_id' => $previousOffice->id, 'synced_at' => now()->subDay()]);
+        $previousPoint = AttendanceLocation::factory()->create(['office_id' => $previousOffice->id]);
+        $newPoint = AttendanceLocation::factory()->create(['office_id' => $newOffice->id]);
+        $previousPlacement = [
+            'employee_id' => $employee->id, 'office_id' => $previousOffice->id,
+            'valid_from' => '2026-12-01', 'valid_until' => null,
+        ];
+        DB::table('employee_assignments')->insert($previousPlacement);
+        Http::fake([$url => Http::response(['status' => 200, 'data' => [[
+            'employee_id' => $employee->nip, 'full_name' => $employee->name,
+            'kode_kantor_detail' => '2000',
+        ]]])]);
+
+        $this->artisan('simpeg:sync')->assertSuccessful();
+        $this->artisan('simpeg:sync')->assertSuccessful();
+
+        $this->assertDatabaseHas('employees', ['id' => $employee->id, 'user_id' => $employee->user_id, 'office_id' => $newOffice->id]);
+        $this->assertDatabaseHas('employee_assignments', [...$previousPlacement, 'valid_until' => '2026-12-19']);
+        $this->assertDatabaseHas('employee_assignments', [
+            'employee_id' => $employee->id, 'office_id' => $newOffice->id,
+            'valid_from' => '2026-12-19', 'valid_until' => null,
+        ]);
+        $this->assertDatabaseCount('employee_assignments', 2);
+
+        $locations = app(EmployeeLocationService::class)->forEmployee($employee->fresh());
+        $this->assertSame($newOffice->id, $locations['default_office']['office_id']);
+        $this->assertSame([$newPoint->id], array_column($locations['office_locations'], 'id'));
+        $this->assertNotContains($previousPoint->id, array_column($locations['office_locations'], 'id'));
     }
 
     public function test_api_sync_keeps_existing_statuses_when_the_active_roster_is_incomplete(): void
