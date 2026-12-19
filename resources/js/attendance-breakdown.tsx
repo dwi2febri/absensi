@@ -66,15 +66,15 @@ export default function AttendanceBreakdown({data, rows, from, to, cutoff, singl
             <h3>Periode absensi</h3>
             <p className="mt-1 text-sm font-medium">{periodLabel}</p>
             <p className="muted mt-1 text-xs">Cutoff tanggal {cutoff} setiap bulan</p>
-            <details open className="mt-4 border-t border-slate-200 pt-3">
-                <summary className="cursor-pointer text-sm font-semibold">Legenda kode</summary>
-                <dl className="mt-3 grid max-h-72 grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-2 overflow-y-auto pr-1 text-xs">
+            <div className="mt-4 border-t border-slate-200 pt-3">
+                <h3 className="text-sm!">Legenda kode</h3>
+                <dl className="mt-3 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-2 text-xs">
                     {Object.entries(data.legend).map(([code, label]) => <div className="contents" key={code}>
-                        <dt className="self-start rounded bg-slate-100 px-1.5 py-0.5 font-semibold text-slate-700">{code}</dt>
-                        <dd className="self-center">{label}</dd>
+                        <dt className="self-start justify-self-start rounded bg-slate-100 px-1.5 py-0.5 font-semibold text-slate-700">{code}</dt>
+                        <dd className="self-center leading-snug">{label}</dd>
                     </div>)}
                 </dl>
-            </details>
+            </div>
         </aside>
     </div>;
 }

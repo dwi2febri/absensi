@@ -487,6 +487,7 @@ label > .custom-control { margin-top: 7px; }
     .attendance-filter-bar { flex-direction: row; align-items: flex-end; gap: 12px; }
     .attendance-filter-bar > .filter-group { display: grid; flex: 1; min-width: 0; grid-template-columns: repeat(5, minmax(0, 1fr)) minmax(190px, 1.35fr); gap: 12px; }
     .attendance-filter-recap > .filter-group { grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(190px, 1.35fr); }
+    .attendance-filter-breakdown > .filter-group { grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(190px, 1.35fr); }
     .attendance-filter-bar .filter-field, .attendance-filter-bar .filter-field.date-filter { width: auto; min-width: 0; }
     .attendance-filter-bar > .primary { flex: 0 0 auto; white-space: nowrap; }
 }

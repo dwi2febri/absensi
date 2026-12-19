@@ -175,28 +175,33 @@ const localISO = (date: Date) => `${date.getFullYear()}-${String(date.getMonth()
 const parseISO = (value: string) => { const [year, month, day] = value.split('-').map(Number); return new Date(year, month - 1, day, 12); };
 const todayISO = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 
-export function DateControl({ value = '', onChange, label, min, max, required = false, disabled = false }: {
-    value?: string; onChange: (value: string) => void; label: string; min?: string; max?: string; required?: boolean; disabled?: boolean;
+export function DateControl({ value = '', onChange, label, min, max, required = false, disabled = false, monthOnly = false }: {
+    value?: string; onChange: (value: string) => void; label: string; min?: string; max?: string; required?: boolean; disabled?: boolean; monthOnly?: boolean;
 }) {
     const root = useRef<HTMLSpanElement>(null);
     const anchor = useRef<HTMLButtonElement>(null);
     const id = useId();
     const today = todayISO();
-    const seed = value || today;
-    const initial = min && seed < min ? min : max && seed > max ? max : seed;
+    const dateValue = (date: string) => monthOnly ? date.slice(0, 7) : date;
+    const seed = value || dateValue(today);
+    const bounded = min && seed < min ? min : max && seed > max ? max : seed;
+    const initial = monthOnly ? bounded + '-01' : bounded;
+    const initialView = monthOnly ? 'months' : 'days';
+    const displayValue = value ? parseISO(monthOnly ? value + '-01' : value).toLocaleDateString('id-ID',
+        monthOnly ? { month: 'long', year: 'numeric' } : { day: '2-digit', month: 'short', year: 'numeric' }) : '';
     const [open, setOpen] = useState(false);
     const [month, setMonth] = useState(() => parseISO(initial));
     const [cursor, setCursor] = useState(initial);
-    const [view, setView] = useState<'days' | 'months' | 'years'>('days');
+    const [view, setView] = useState<'days' | 'months' | 'years'>(initialView);
     const [invalid, setInvalid] = useState(false);
     useDismiss(root, open, () => setOpen(false));
-    const allowed = (date: string) => (!min || date >= min) && (!max || date <= max);
+    const allowed = (date: string) => (!min || dateValue(date) >= min) && (!max || dateValue(date) <= max);
     const choose = (date: string) => {
         if (!allowed(date)) return;
-        onChange(date); setInvalid(false); setOpen(false); anchor.current?.focus();
+        onChange(dateValue(date)); setInvalid(false); setOpen(false); anchor.current?.focus();
     };
     const show = () => {
-        setMonth(parseISO(initial)); setCursor(initial); setView('days'); setOpen(!open);
+        setMonth(parseISO(initial)); setCursor(initial); setView(initialView); setOpen(!open);
     };
     const year = month.getFullYear();
     const monthIndex = month.getMonth();
@@ -219,17 +224,17 @@ export function DateControl({ value = '', onChange, label, min, max, required = 
     };
     return <span ref={root} className="custom-control date-control">
         <button ref={anchor} type="button" className={`control-trigger ${invalid ? 'is-invalid' : ''}`} disabled={disabled}
-            aria-label={`${label}${value ? ': ' + parseISO(value).toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' }) : ''}`}
+            aria-label={displayValue ? label + ': ' + displayValue : label}
             aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? id : undefined} aria-invalid={invalid} onClick={show}>
-            <span className={!value ? 'control-placeholder' : ''}>{value ? parseISO(value).toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' }) : 'Pilih tanggal'}</span><CalendarDays size={17}/>
+            <span className={!value ? 'control-placeholder' : ''}>{displayValue || (monthOnly ? 'Pilih bulan' : 'Pilih tanggal')}</span><CalendarDays size={17}/>
         </button>
-        <input type="date" className="control-validation" tabIndex={-1} aria-hidden="true" value={value} min={min} max={max} required={required} disabled={disabled}
+        <input type={monthOnly ? 'month' : 'date'} className="control-validation" tabIndex={-1} aria-hidden="true" value={value} min={min} max={max} required={required} disabled={disabled}
             onChange={() => {}} onFocus={() => anchor.current?.focus()} onInvalid={event => { event.preventDefault(); setInvalid(true); anchor.current?.focus(); }}/>
-        {invalid && <span className="control-field-error">Pilih tanggal yang sesuai.</span>}
+        {invalid && <span className="control-field-error">{monthOnly ? 'Pilih bulan yang sesuai.' : 'Pilih tanggal yang sesuai.'}</span>}
         {open && <ControlPopover anchor={anchor} className="calendar-popover" width={300}>
             <section id={id} role="dialog" aria-label={label} onKeyDown={keyDown}>
                 <div className="calendar-heading"><button type="button" aria-label={view === 'days' ? 'Bulan sebelumnya' : 'Tahun sebelumnya'} onClick={() => move(-1)}><ChevronLeft size={17}/></button>
-                    <button type="button" className="calendar-period" onClick={() => setView(view === 'days' ? 'months' : view === 'months' ? 'years' : 'days')}>{view === 'days' ? `${months[monthIndex]} ${year}` : view === 'months' ? year : `${yearStart}–${yearStart + 11}`}<ChevronDown size={13}/></button>
+                    <button type="button" className="calendar-period" onClick={() => setView(view === 'days' ? 'months' : view === 'months' ? 'years' : initialView)}>{view === 'days' ? `${months[monthIndex]} ${year}` : view === 'months' ? year : `${yearStart}–${yearStart + 11}`}<ChevronDown size={13}/></button>
                     <button type="button" aria-label={view === 'days' ? 'Bulan berikutnya' : 'Tahun berikutnya'} onClick={() => move(1)}><ChevronRight size={17}/></button></div>
                 {view === 'days' ? <><div className="calendar-weekdays">{['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'].map(day => <span key={day}>{day}</span>)}</div>
                     <div className="calendar-days" role="group" aria-label={`${months[monthIndex]} ${year}`}>
@@ -243,9 +248,21 @@ export function DateControl({ value = '', onChange, label, min, max, required = 
                         })}
                     </div></> : <div className="calendar-period-grid">{Array.from({ length: 12 }, (_, index) => <button key={index} type="button"
                         className={(view === 'months' ? monthIndex === index : year === yearStart + index) ? 'is-current-period' : ''}
-                        onClick={() => { const next = new Date(view === 'months' ? year : yearStart + index, view === 'months' ? index : monthIndex, 1, 12); setMonth(next); setCursor(localISO(next)); setView(view === 'months' ? 'days' : 'months'); requestAnimationFrame(() => root.current?.querySelector<HTMLButtonElement>(view === 'months' ? `[data-date="${localISO(next)}"]:not(:disabled)` : '.calendar-period-grid .is-current-period')?.focus()); }}>
+                        disabled={monthOnly && view === 'months' && !allowed(localISO(new Date(year, index, 1, 12)))}
+                        aria-label={view === 'months' ? `${months[index]} ${year}` : String(yearStart + index)}
+                        aria-pressed={monthOnly && view === 'months' ? dateValue(localISO(new Date(year, index, 1, 12))) === value : undefined}
+                        data-control-autofocus={monthOnly && (view === 'months' ? monthIndex === index : year === yearStart + index) ? true : undefined}
+                        onClick={() => {
+                            const next = new Date(view === 'months' ? year : yearStart + index, view === 'months' ? index : monthIndex, 1, 12);
+                            if (monthOnly && view === 'months') {
+                                choose(localISO(next));
+                                return;
+                            }
+                            setMonth(next); setCursor(localISO(next)); setView(view === 'months' ? 'days' : 'months');
+                            requestAnimationFrame(() => root.current?.querySelector<HTMLButtonElement>(view === 'months' ? `[data-date="${localISO(next)}"]:not(:disabled)` : '.calendar-period-grid .is-current-period')?.focus());
+                        }}>
                         {view === 'months' ? months[index].slice(0, 3) : yearStart + index}</button>)}</div>}
-                <div className="calendar-footer"><button type="button" disabled={!allowed(today)} onClick={() => choose(today)}>Hari ini</button>
+                <div className="calendar-footer"><button type="button" disabled={!allowed(today)} onClick={() => choose(today)}>{monthOnly ? 'Bulan ini' : 'Hari ini'}</button>
                     {!required && value && <button type="button" onClick={() => { onChange(''); setOpen(false); anchor.current?.focus(); }}>Kosongkan</button>}
                     <span>WIB</span></div>
             </section>
