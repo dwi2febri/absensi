@@ -65,22 +65,40 @@ class HadirTest extends TestCase
             ->postJson('/api/v1/attendance/check-in', $payload)->assertUnprocessable()->assertJsonPath('error.code', 'OUTSIDE_RADIUS');
         $this->withToken($token)->postJson('/api/v1/attendance/check-in', [...$payload, 'latitude' => 91])->assertUnprocessable()->assertJsonValidationErrors('latitude');
 
+        $this->face(matched: false);
+        $checkout = $this->capture($token, 'check-out');
+        $this->withToken($token)->withHeader('Idempotency-Key', 'face-audit-test')
+            ->postJson('/api/v1/attendance/check-out', $checkout)->assertUnprocessable()->assertJsonPath('error.code', 'FACE_MISMATCH');
+        $this->withToken($token)->postJson('/api/v1/attendance/challenges', [
+            'device_id' => 'unknown',
+            'action' => 'check-in',
+        ])->assertForbidden();
+
         $this->assertDatabaseCount('attendance_events', 0);
-        $this->withToken('')->actingAs($admin)->get('/admin/audit-logs?audit_tab=failed')
+        $this->withToken('')->actingAs($admin)->get('/admin/audit-logs?audit_tab=failed&from=2026-11-30&to=2026-11-30')
             ->assertInertia(fn (Assert $page) => $page
-                ->where('data.rows.total', 3)
-                ->where('data.rows.data.0.changes.code', 'LOCATION_INPUT_INVALID')
-                ->where('data.rows.data.0.changes.latitude', 91)
-                ->where('data.rows.data.1.action', 'attendance.location_server_failed')
-                ->where('data.rows.data.1.changes.code', 'OUTSIDE_RADIUS')
-                ->where('data.rows.data.1.changes.latitude', -8)
+                ->where('data.tab', 'failed')
+                ->where('filters.audit_tab', 'failed')
+                ->where('data.rows.total', 5)
+                ->where('data.rows.data.0.action', 'attendance.failed')
+                ->where('data.rows.data.0.changes.code', 'CHALLENGE_DENIED')
+                ->where('data.rows.data.0.changes.attendance_action', 'check-in')
+                ->where('data.rows.data.1.action', 'attendance.failed')
+                ->where('data.rows.data.1.changes.code', 'FACE_MISMATCH')
+                ->where('data.rows.data.1.changes.attendance_action', 'check-out')
                 ->where('data.rows.data.1.changes.longitude', 110.4)
-                ->where('data.rows.data.1.changes.device_name', 'iPhone test')
                 ->missing('data.rows.data.1.changes.face_capture')
-                ->where('data.rows.data.2.action', 'attendance.location_device_failed')
-                ->where('data.rows.data.2.changes.attendance_action', 'check-out')
-                ->where('data.rows.data.2.changes.code', 'GPS_TIMEOUT')
-                ->where('data.rows.data.2.changes.latitude', null));
+                ->where('data.rows.data.2.changes.code', 'LOCATION_INPUT_INVALID')
+                ->where('data.rows.data.2.changes.latitude', 91)
+                ->where('data.rows.data.3.action', 'attendance.location_server_failed')
+                ->where('data.rows.data.3.changes.code', 'OUTSIDE_RADIUS')
+                ->where('data.rows.data.3.changes.latitude', -8)
+                ->where('data.rows.data.3.changes.longitude', 110.4)
+                ->where('data.rows.data.3.changes.device_name', 'iPhone test')
+                ->where('data.rows.data.4.action', 'attendance.location_device_failed')
+                ->where('data.rows.data.4.changes.attendance_action', 'check-out')
+                ->where('data.rows.data.4.changes.code', 'GPS_TIMEOUT')
+                ->where('data.rows.data.4.changes.latitude', null));
     }
 
     private function location(Employee $employee, User $admin, float $latitude = -7.0, array $extra = []): AttendanceLocation

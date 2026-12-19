@@ -164,7 +164,7 @@ class AdminController extends Controller
             ])
             ->orderByDesc('audit_logs.id')->paginate(25, $columns)->withQueryString();
 
-        return ['rows' => $rows, 'actions' => $actions];
+        return ['tab' => $failed ? 'failed' : 'activity', 'rows' => $rows, 'actions' => $actions];
     }
 
     public function updateAttendanceTimes(Request $r, AttendanceSession $attendance): RedirectResponse

@@ -1,12 +1,12 @@
 import React from 'react';
-import { Link, router, useForm } from '@inertiajs/react';
+import { router, useForm } from '@inertiajs/react';
 import { Plus, Search, ShieldCheck, Pencil, KeyRound } from 'lucide-react';
 import { Badge, DataTable, Field, FormSpec, Pagination, dateTime, labels } from './components';
 import { DateControl, SelectControl } from './controls';
 
 type UserRow = {id: number; name: string; username: string | null; email: string; role: string; active: boolean; all_offices: boolean};
 type Rows<T> = {data: T[]; total: number};
-type Filters = {q?: string; from: string; to: string; audit_action?: string; audit_tab?: 'activity' | 'failed'};
+type Filters = {q?: string; from: string; to: string; audit_action?: string};
 
 export function UserManagement({data, filters, open, auth}: {data: {rows: Rows<UserRow>}; filters: Filters; open: (form: FormSpec) => void; auth: {user: {id: number; role: string}}}) {
     const search = useForm({q: filters.q || ''});
@@ -87,8 +87,9 @@ type FailedAccessDetails = {
 type AuditRow = {id: number; action: string; subject: string; created_at: string; user_name: string | null; changes?: FailedAccessDetails};
 const failureSources: Record<string, string> = {
     'auth.login_failed': 'Login akun',
-    'attendance.location_device_failed': 'Lokasi di perangkat',
+    'attendance.location_device_failed': 'Kegagalan di perangkat',
     'attendance.location_server_failed': 'Validasi lokasi di server',
+    'attendance.failed': 'Absensi ditolak server',
 };
 const failureReasons: Record<string, string> = {
     INVALID_CREDENTIALS: 'Akun atau kata sandi tidak sesuai, atau akun nonaktif',
@@ -107,18 +108,43 @@ const failureReasons: Record<string, string> = {
     LOCATION_INSECURE: 'Browser memerlukan HTTPS untuk membaca lokasi',
     LOCATION_NOT_ALLOWED: 'Lokasi tidak diizinkan untuk absensi ini',
     OUTSIDE_RADIUS: 'Posisi berada di luar radius absensi',
+    LOGIN_INPUT_INVALID: 'Data login tidak lengkap atau tidak valid',
+    LOGIN_DENIED: 'Akses akun atau perangkat ditolak',
+    ATTENDANCE_INPUT_INVALID: 'Data absensi tidak lengkap atau tidak valid',
+    ATTENDANCE_DENIED: 'Akses absensi ditolak',
+    CHALLENGE_DENIED: 'Persiapan absensi ditolak server',
+    CHALLENGE_EXPIRED: 'Konfirmasi absensi kedaluwarsa atau tidak cocok',
+    DEVICE_NOT_ALLOWED: 'Perangkat tidak terdaftar atau aksesnya dicabut',
+    FACE_ENROLLMENT_REQUIRED: 'Wajah belum terdaftar',
+    FACE_CAPTURE_FAILED: 'Pengambilan atau verifikasi wajah di perangkat gagal',
+    FACE_MISMATCH: 'Wajah tidak cocok',
+    LIVENESS_FAILED: 'Verifikasi keaktifan wajah gagal',
+    FACE_PROVIDER_UNAVAILABLE: 'Layanan verifikasi wajah tidak tersedia',
+    FACE_QUALITY_FAILED: 'Kualitas foto wajah belum memenuhi syarat',
+    FACE_REFERENCE_INVALID: 'Foto referensi wajah perlu diperiksa',
+    FACE_PHOTO_INVALID: 'Foto wajah tidak dapat dibaca',
+    SCHEDULE_NOT_FOUND: 'Jadwal kerja belum tersedia',
+    PREVIOUS_SHIFT_OPEN: 'Shift sebelumnya belum ditutup',
+    PREVIOUS_SHIFT_EXPIRED: 'Batas waktu Clock Out shift sebelumnya sudah lewat',
+    PREVIOUS_SHIFT_OVERNIGHT_DISABLED: 'Clock Out lintas hari tidak aktif untuk shift sebelumnya',
+    IDEMPOTENCY_KEY_REQUIRED: 'Identitas permintaan absensi tidak lengkap',
+    IDEMPOTENCY_CONFLICT: 'Permintaan sebelumnya memakai identitas yang sama',
+    SESSION_INVALID: 'Sesi berakhir atau tidak valid',
+    RATE_LIMITED: 'Batas percobaan tercapai',
+    SERVER_ERROR: 'Server gagal memproses permintaan',
 };
-export function AuditLogs({data, filters}: {data: {rows: Rows<AuditRow>; actions: string[]}; filters: Filters}) {
-    const failed = filters.audit_tab === 'failed';
+export function AuditLogs({data, filters}: {data: {tab: 'activity' | 'failed'; rows: Rows<AuditRow>; actions: string[]}; filters: Filters}) {
+    const failed = data.tab === 'failed';
     const form = useForm({q: filters.q || '', from: filters.from, to: filters.to, audit_action: filters.audit_action || '', audit_tab: failed ? 'failed' : 'activity'});
     const auditUrl = '/admin/audit-logs';
-    const period = {q: filters.q, from: filters.from, to: filters.to};
+    const period = new URLSearchParams({from: filters.from, to: filters.to});
+    if (filters.q) period.set('q', filters.q);
 
     return <>
         <nav className="section-toolbar" aria-label="Tampilan audit">
             <div className="flex flex-wrap gap-2">
-                <Link className={failed ? 'secondary' : 'primary'} href={auditUrl} data={period} aria-current={!failed ? 'page' : undefined}>Audit Logs</Link>
-                <Link className={failed ? 'primary' : 'secondary'} href={auditUrl} data={{...period, audit_tab: 'failed'}} aria-current={failed ? 'page' : undefined}>Gagal login</Link>
+                <a className={failed ? 'secondary' : 'primary'} href={`${auditUrl}?${period}`} aria-current={!failed ? 'page' : undefined}>Audit Logs</a>
+                <a className={failed ? 'primary' : 'secondary'} href={`${auditUrl}?audit_tab=failed&${period}`} aria-current={failed ? 'page' : undefined}>Gagal</a>
             </div>
         </nav>
         <form className="filter-bar" onSubmit={event => {event.preventDefault(); form.get(auditUrl, {preserveState: true});}}>
@@ -146,7 +172,7 @@ export function AuditLogs({data, filters}: {data: {rows: Rows<AuditRow>; actions
                         <td className="whitespace-nowrap">{dateTime(row.created_at)}</td>
                         <td><strong>{row.user_name || 'Akun tidak dikenali'}</strong>{row.subject && <small className="cell-sub">{row.subject}</small>}</td>
                         <td>{isLogin ? 'Login' : details?.attendance_action === 'check-out' ? 'Clock Out' : 'Clock In'}</td>
-                        <td><strong>{failureSources[row.action]}</strong><small className="cell-sub">{details && (failureReasons[details.code] || details.code)}</small></td>
+                        <td><strong>{row.action === 'attendance.location_device_failed' ? (details?.code.startsWith('FACE_') ? 'Verifikasi wajah di perangkat' : 'Lokasi di perangkat') : failureSources[row.action]}</strong><small className="cell-sub">{details && (failureReasons[details.code] || details.code)}</small></td>
                         <td className="whitespace-nowrap">{coordinates}{details?.accuracy_m != null && <small className="cell-sub">Akurasi ±{details.accuracy_m.toFixed(1)} m</small>}</td>
                         <td title={details?.browser || undefined}>{device}{details?.device_name && details.platform && <small className="cell-sub">{details.platform}</small>}</td>
                     </tr>;

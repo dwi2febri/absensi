@@ -60,6 +60,8 @@ class AdminManagementTest extends TestCase
             ])->assertUnauthorized();
         }
 
+        $this->postJson('/api/v1/auth/login', ['login' => $employee->nip])->assertUnprocessable();
+
         $this->assertStringNotContainsString('wrong-credential-for-test', DB::table('audit_logs')->where('action', 'auth.login_failed')->pluck('changes')->implode(' '));
         $this->actingAs($admin)->get('/admin/audit-logs')->assertInertia(fn (Assert $page) => $page->where('data.rows.total', 0));
         $this->get('/admin/audit-logs?audit_tab=failed')->assertInertia(fn (Assert $page) => $page
@@ -69,7 +71,10 @@ class AdminManagementTest extends TestCase
             ->where('data.rows.data.0.changes.device_name', 'Android test')
             ->where('data.rows.data.0.changes.platform', 'android'));
         $this->actingAs(User::factory()->create(['role' => 'super_admin']))
-            ->get('/admin/audit-logs?audit_tab=failed')->assertInertia(fn (Assert $page) => $page->where('data.rows.total', 3));
+            ->get('/admin/audit-logs?audit_tab=failed')->assertInertia(fn (Assert $page) => $page
+            ->where('data.tab', 'failed')
+            ->where('data.rows.total', 4)
+            ->where('data.rows.data.0.changes.code', 'LOGIN_INPUT_INVALID'));
     }
 
     public function test_scoped_admin_cannot_grant_more_offices_or_manage_another_admins_accounts(): void
