@@ -154,14 +154,14 @@ class ReportService
         $breakdown = ($filters['view'] ?? null) === 'breakdown';
         $latestRegistrationDate = $breakdown || ($filters['view'] ?? null) === 'recap' || $detailMetric !== null ? '2026-10-31' : null;
         $breakdownDates = $breakdown ? array_map(fn ($day) => $day->toDateString(), iterator_to_array(CarbonPeriod::create($from, $to))) : [];
-        $leaveTypes = $breakdown ? DB::table('leave_types')->get(['id', 'name', 'breakdown_code'])->keyBy('id')->all() : [];
+        $leaveTypesById = $breakdown ? DB::table('leave_types')->get(['id', 'name', 'breakdown_code'])->keyBy('id')->all() : [];
         $holidays = $breakdown ? DB::table('holidays')->whereBetween('date', [$from, $to])->pluck('date')->flip() : collect();
         $placements = DB::table('employee_assignments')->where('valid_from', '<=', $to)
             ->where(fn (Query $query) => $query->whereNull('valid_until')->orWhere('valid_until', '>=', $from));
         $sessions = $this->sessions($user, $filters);
-        $leaveTypes = ['cuti', 'sakit', 'izin'];
+        $leaveCategories = ['cuti', 'sakit', 'izin'];
         $approved = EmployeeRequest::whereIntegerInRaw('office_id', $officeIds)->where('status', 'approved')
-            ->whereIn('type', $leaveTypes)->where('start_date', '<=', $to)->where('end_date', '>=', $from);
+            ->whereIn('type', $leaveCategories)->where('start_date', '<=', $to)->where('end_date', '>=', $from);
         $staff = Employee::query()->select('id', 'office_id', 'active', 'name', 'nip', 'position', 'created_at')
             ->when($breakdown, fn (Builder $query) => $query->addSelect('work_unit', 'job_level'))
             ->when(trim($filters['q'] ?? ''), fn (Builder $query, string $search) => $query->whereLike('name', '%'.$search.'%'))
@@ -176,7 +176,7 @@ class ReportService
         $now = CarbonImmutable::now('Asia/Jakarta');
         $today = $now->toDateString();
         $rows = collect();
-        $staff->chunkById(150, function (Collection $employees) use ($rows, $offices, $placements, $sessions, $approved, $today, $now, $from, $to, $detailMetric, $breakdownDates, $holidays, $latestRegistrationDate, $leaveTypes): void {
+        $staff->chunkById(150, function (Collection $employees) use ($rows, $offices, $placements, $sessions, $approved, $today, $now, $from, $to, $detailMetric, $breakdownDates, $holidays, $latestRegistrationDate, $leaveTypesById, $leaveCategories): void {
             $employees = $employees->keyBy('id');
             $ids = $employees->keys()->all();
             $history = (clone $placements)->whereIntegerInRaw('employee_id', $ids)
@@ -218,11 +218,11 @@ class ReportService
                     }
                     if ($breakdownDates !== [] && $metrics[0] !== 'unrecorded') {
                         $status = $metrics[0];
-                        if (in_array($status, ['cuti', 'sakit', 'izin'], true)) {
+                        if (in_array($status, $leaveCategories, true)) {
                             $request = $leave?->type === $status ? $leave : $employeeLeave->first(
                                 fn (EmployeeRequest $item): bool => $item->type === $status && $item->start_date <= $date && $item->end_date >= $date
                             );
-                            $code = AttendanceBreakdown::requestCode($status, $request, $leaveTypes);
+                            $code = AttendanceBreakdown::requestCode($status, $request, $leaveTypesById);
                             if ($code !== null) {
                                 $dailyCodes[$date] = $code;
                             }
