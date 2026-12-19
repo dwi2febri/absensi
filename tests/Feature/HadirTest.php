@@ -111,6 +111,20 @@ class HadirTest extends TestCase
         $this->getJson('/api/v1/directory/employees/'.$inactive->id.'/photo')->assertNotFound();
     }
 
+    public function test_mobile_attendance_period_uses_the_shared_cutoff_and_rolls_to_next_year(): void
+    {
+        [, $user] = $this->staff();
+        $this->travelTo(CarbonImmutable::parse('2026-12-21 08:00:00', 'Asia/Jakarta'));
+        $token = $user->createToken('cutoff-test', ['mobile'], now()->addDay())->plainTextToken;
+
+        $this->withToken($token)->getJson('/api/v1/attendance/period')
+            ->assertOk()->assertJsonPath('data.period_month', '2027-01')
+            ->assertJsonPath('data.from', '2026-12-21')->assertJsonPath('data.to', '2027-01-20');
+        $this->getJson('/api/v1/attendance/period?period_month=2026-12')
+            ->assertOk()->assertJsonPath('data.from', '2026-11-21')->assertJsonPath('data.to', '2026-12-20');
+        $this->getJson('/api/v1/attendance/period?period_month=2026-13')->assertUnprocessable();
+    }
+
     public function test_attendance_summary_separates_missing_times_and_excludes_approved_leave_and_future_dates(): void
     {
         [$employee, , $approver, $token] = $this->staff();

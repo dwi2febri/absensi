@@ -14,6 +14,7 @@ use App\Models\EmployeeRequest;
 use App\Services\AnnualLeaveService;
 use App\Services\ApiError;
 use App\Services\ApplicationSettings;
+use App\Services\AttendanceBreakdown;
 use App\Services\AttendancePhotoStore;
 use App\Services\AttendanceService;
 use App\Services\EmployeeLocationService;
@@ -256,6 +257,14 @@ class MobileController extends Controller
             }
             throw $exception;
         }
+    }
+
+    public function attendancePeriod(Request $r): array
+    {
+        $this->employee($r);
+        $filters = $r->validate(['period_month' => 'nullable|date_format:Y-m']);
+
+        return ['data' => AttendanceBreakdown::period($filters)];
     }
 
     public function history(Request $r): LengthAwarePaginator

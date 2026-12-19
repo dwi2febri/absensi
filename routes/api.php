@@ -47,6 +47,7 @@ Route::prefix('v1')->group(function () {
         Route::post('attendance/challenges', [MobileController::class, 'challenge']);
         Route::post('attendance/{action}', [MobileController::class, 'attendance'])->whereIn('action', ['check-in', 'check-out']);
         Route::get('attendance/history', [MobileController::class, 'history']);
+        Route::get('attendance/period', [MobileController::class, 'attendancePeriod']);
         Route::get('attendance/summary', [MobileController::class, 'attendanceSummary']);
         Route::get('attendance/history/{session}/evidence', [MobileController::class, 'attendanceEvidence']);
         Route::get('attendance/transactions/{event}', [MobileController::class, 'transaction']);
