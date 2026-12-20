@@ -112,6 +112,7 @@ class ReportWriter
             }
             foreach ($rows as $index => $employee) {
                 $rowNumber = $index + 6;
+                $sheet->getRowDimension($rowNumber)->setRowHeight(38);
                 $sheet->getStyle('A'.$rowNumber.':'.$lastColumn.$rowNumber)->getFill()->setFillType('solid')
                     ->getStartColor()->setRGB(substr(AttendanceBreakdown::COLORS[$index % 2 ? 'even' : 'odd'], 1));
                 $colorRanges = [];
@@ -145,8 +146,8 @@ class ReportWriter
                 }
             }
             $sheet->getStyle('A4:'.$lastColumn.'5')->applyFromArray([
-                'font' => ['bold' => true, 'color' => ['rgb' => '24415F']],
-                'fill' => ['fillType' => 'solid', 'startColor' => ['rgb' => 'DCE6F1']],
+                'font' => ['bold' => true, 'color' => ['rgb' => 'FFFFFF']],
+                'fill' => ['fillType' => 'solid', 'startColor' => ['rgb' => '31869B']],
                 'alignment' => ['horizontal' => 'center', 'vertical' => 'center', 'wrapText' => true],
             ]);
             $sheet->getStyle('A1')->getFont()->setBold(true)->setSize(15);
