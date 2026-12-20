@@ -195,6 +195,8 @@ class HadirTest extends TestCase
         }
         EmployeeRequest::create(['employee_id' => $employee->id, 'office_id' => $employee->office_id, 'approver_id' => $approver->id, 'type' => 'izin', 'status' => 'approved',
             'start_date' => '2026-11-25', 'end_date' => '2026-11-25', 'duration' => 1, 'reason' => 'Izin disetujui']);
+        EmployeeRequest::create(['employee_id' => $employee->id, 'office_id' => $employee->office_id, 'approver_id' => $approver->id, 'type' => 'sakit', 'status' => 'approved',
+            'start_date' => '2026-11-30', 'end_date' => '2026-11-30', 'duration' => 1, 'reason' => 'Pemulihan', 'details' => ['leave_type_name' => 'Sakit dengan surat']]);
         foreach ([
             ['work_date' => '2026-11-25', 'check_in_at' => '2026-11-25 01:00:00'],
             ['work_date' => '2026-11-26', 'check_in_at' => '2026-11-26 01:01:00', 'check_out_at' => '2026-11-26 09:00:00', 'late_minutes' => 1, 'early_minutes' => 60],
@@ -217,7 +219,9 @@ class HadirTest extends TestCase
             ->assertJsonPath('day_statuses.2026-11-25', 'izin')
             ->assertJsonPath('day_statuses.2026-11-27', 'attendance_days')
             ->assertJsonPath('day_statuses.2026-11-28', 'off_schedule')
-            ->assertJsonPath('day_statuses.2026-11-30', 'unrecorded');
+            ->assertJsonPath('day_statuses.2026-11-30', 'sakit')
+            ->assertJsonPath('day_requests.2026-11-30', ['label' => 'Sakit dengan surat', 'reason' => 'Pemulihan'])
+            ->assertJsonMissingPath('day_requests.2026-11-24');
         $recap = app(ReportService::class)->attendanceRecap($approver, ['from' => '2026-11-01', 'to' => '2026-11-30', 'employee_id' => $employee->id])->sole();
         $this->assertSame(
             ['absent' => 1, 'late_clock_in' => 1, 'early_clock_out' => 1, 'no_clock_in' => 0, 'no_clock_out' => 1],

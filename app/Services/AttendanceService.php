@@ -158,6 +158,7 @@ class AttendanceService
         $now = Carbon::now('Asia/Jakarta');
         $today = $now->toDateString();
         $dayStatuses = [];
+        $dayRequests = [];
         for ($day = Carbon::parse($from, 'Asia/Jakarta'); $day->toDateString() <= $to; $day = $day->addDay()) {
             $dayStatuses[$day->toDateString()] = 'off_schedule';
         }
@@ -168,12 +169,20 @@ class AttendanceService
         $sessions = AttendanceSession::where('employee_id', $employee->id)->whereBetween('work_date', [$from, $lastRecordedDay])->get()->keyBy('work_date');
         $excused = EmployeeRequest::where('employee_id', $employee->id)->where('status', 'approved')
             ->whereIn('type', ['cuti', 'sakit', 'izin'])->where('start_date', '<=', $lastRecordedDay)->where('end_date', '>=', $from)
-            ->orderByDesc('id')->get(['type', 'start_date', 'end_date']);
+            ->orderByDesc('id')->get(['type', 'start_date', 'end_date', 'details', 'reason']);
         foreach ($schedules as $schedule) {
             $date = $schedule['work_date'];
             $leave = $excused->first(fn (EmployeeRequest $request): bool => $request->start_date <= $date && $request->end_date >= $date);
             $metrics = self::workdayMetrics($employee, $schedule, $sessions->get($date), $leave?->type, $now, self::HISTORICAL_REGISTRATION_CUTOFF);
-            $dayStatuses[$date] = $metrics[0];
+            $status = $dayStatuses[$date] = $metrics[0];
+            if (in_array($status, ['cuti', 'sakit'], true)) {
+                $request = $leave?->type === $status ? $leave : $excused->first(
+                    fn (EmployeeRequest $request): bool => $request->type === $status && $request->start_date <= $date && $request->end_date >= $date,
+                );
+                if ($request !== null) {
+                    $dayRequests[$date] = ['label' => $request->details['leave_type_name'] ?? null, 'reason' => $request->reason];
+                }
+            }
             foreach ($metrics as $metric) {
                 if (isset($dates[$metric])) {
                     $dates[$metric][] = $date;
@@ -181,7 +190,7 @@ class AttendanceService
             }
         }
 
-        return ['data' => array_map('count', $dates), 'dates' => $dates, 'day_statuses' => $dayStatuses];
+        return ['data' => array_map('count', $dates), 'dates' => $dates, 'day_statuses' => $dayStatuses, 'day_requests' => $dayRequests];
     }
 
     /** @param array{work_date: string, end_time: string, start_time: string, flexible?: bool, overnight_checkout?: bool} $schedule
