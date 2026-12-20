@@ -128,6 +128,7 @@ class AdminController extends Controller
                             'to' => $filters['to'] ?? null,
                             'created_at' => $export->created_at,
                             'download_url' => URL::temporarySignedRoute('reports.download', Carbon::parse($export->expires_at), ['id' => $export->id]),
+                            'delete_url' => route('reports.destroy', ['id' => $export->id]),
                         ];
                     }),
             ],

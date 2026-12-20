@@ -113,5 +113,6 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::post('/admin/simpeg/sync', [AdminController::class, 'sync'])->middleware('throttle:2,1');
     Route::get('/reports/export', [ReportController::class, 'export']);
     Route::get('/reports/exports/{id}/download', [ReportController::class, 'download'])->middleware('signed')->name('reports.download');
+    Route::delete('/reports/exports/{id}', [ReportController::class, 'destroy'])->name('reports.destroy');
     Route::get('/docs/openapi', fn () => response()->file(base_path('docs/openapi.json')));
 });

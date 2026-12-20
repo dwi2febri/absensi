@@ -1110,12 +1110,13 @@ class HadirTest extends TestCase
         $this->assertDatabaseCount('personal_access_tokens', 0);
     }
 
-    public function test_report_job_writes_private_file_and_download_requires_owner_and_valid_signature(): void
+    public function test_report_job_writes_private_file_and_only_owner_can_download_and_delete_it(): void
     {
         Storage::fake('local');
         $owner = User::factory()->create(['role' => 'super_admin']);
         $other = User::factory()->create(['role' => 'super_admin']);
         $id = DB::table('report_exports')->insertGetId(['user_id' => $owner->id, 'format' => 'csv', 'status' => 'pending', 'filters' => json_encode(['from' => '2026-11-30', 'to' => '2026-11-30']), 'office_ids' => '[]', 'expires_at' => now()->addDay(), 'created_at' => now(), 'updated_at' => now()]);
+        $this->actingAs($owner)->delete(route('reports.destroy', $id))->assertNotFound();
 
         (new GenerateReport($id))->handle(app(ReportWriter::class));
         $url = URL::temporarySignedRoute('reports.download', now()->addHour(), ['id' => $id]);
@@ -1125,6 +1126,17 @@ class HadirTest extends TestCase
 
         Storage::disk('local')->assertExists('reports/'.$id.'.csv');
         $this->assertDatabaseHas('report_exports', ['id' => $id, 'status' => 'ready']);
+
+        $this->actingAs($other)->delete(route('reports.destroy', $id))->assertNotFound();
+        Storage::disk('local')->assertExists('reports/'.$id.'.csv');
+        $this->assertDatabaseHas('report_exports', ['id' => $id]);
+        $this->actingAs($owner)->from('/admin/attendance?view=breakdown')->delete(route('reports.destroy', $id))
+            ->assertRedirect('/admin/attendance?view=breakdown')->assertSessionHas('success');
+
+        Storage::disk('local')->assertMissing('reports/'.$id.'.csv');
+        $this->assertDatabaseMissing('report_exports', ['id' => $id]);
+        $this->assertDatabaseHas('audit_logs', ['user_id' => $owner->id, 'action' => 'report.delete']);
+        $this->get($url)->assertNotFound();
     }
 
     public function test_correction_approval_changes_session_and_keeps_original_event(): void

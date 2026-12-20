@@ -11,6 +11,7 @@ use App\Services\AttendanceBreakdown;
 use App\Services\EmployeeDirectory;
 use App\Services\ReportService;
 use App\Services\ReportWriter;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -141,6 +142,22 @@ class ReportController extends Controller
         abort_unless($disk->exists($export->path), 404);
 
         return $disk->download($export->path, $this->downloadName(json_decode($export->filters, true), $export->format), ['Cache-Control' => 'private, no-store']);
+    }
+
+    public function destroy(Request $request, int $id): RedirectResponse
+    {
+        abort_if($request->user()->role === 'pegawai', 403);
+        $export = DB::table('report_exports')->where('id', $id)->where('user_id', $request->user()->id)->where('status', 'ready')->first();
+        abort_unless($export, 404);
+        if ($export->path) {
+            abort_unless(Storage::disk('local')->delete($export->path), 500, 'File laporan gagal dihapus. Silakan coba lagi.');
+        }
+        DB::transaction(function () use ($request, $export): void {
+            DB::table('report_exports')->where('id', $export->id)->where('user_id', $request->user()->id)->delete();
+            Access::audit($request->user(), 'report.delete', (string) $export->id, ['format' => $export->format]);
+        });
+
+        return back()->with('success', 'Riwayat unduhan laporan berhasil dihapus.');
     }
 
     private function downloadName(array $filters, string $format): string
