@@ -9,6 +9,7 @@ use Illuminate\Support\Collection;
 use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 use PhpOffice\PhpSpreadsheet\Cell\DataType;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\Worksheet\PageSetup;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use RuntimeException;
 
@@ -76,7 +77,10 @@ class ReportWriter
         $lastColumn = Coordinate::stringFromColumnIndex($firstTotal + count($totals) - 1);
         $spreadsheet = new Spreadsheet;
         try {
+            $spreadsheet->getDefaultStyle()->getFont()->setName('Calibri')->setSize(11)->getColor()->setRGB('24415F');
             $sheet = $spreadsheet->getActiveSheet()->setTitle('Rekap Breakdown');
+            $sheet->setShowGridlines(false);
+            $sheet->getDefaultRowDimension()->setRowHeight(38);
             $sheet->mergeCells('A1:'.$lastColumn.'1')->setCellValue('A1', 'SEMAR BKK Jateng - Rekap Breakdown Kehadiran');
             $sheet->mergeCells('A2:'.$lastColumn.'2')->setCellValue('A2', $filters['from'].' s.d. '.$filters['to'].' | Cutoff tanggal '.$filters['cutoff_day']);
             $legend = AttendanceBreakdown::legend();
@@ -85,7 +89,7 @@ class ReportWriter
             foreach (['No', ...array_values($identity)] as $index => $label) {
                 $column = Coordinate::stringFromColumnIndex($index + 1);
                 $sheet->mergeCells($column.'4:'.$column.'5')->setCellValue($column.'4', $label);
-                $sheet->getColumnDimension($column)->setWidth([6, 15, 32, 26, 25, 25, 16, 17][$index]);
+                $sheet->getColumnDimension($column)->setWidth([6, 15, 38, 28, 26, 32, 23, 18][$index]);
             }
             $column = $firstDate;
             foreach (collect($dates)->groupBy('month') as $month => $days) {
@@ -141,12 +145,24 @@ class ReportWriter
                 }
             }
             $sheet->getStyle('A4:'.$lastColumn.'5')->applyFromArray([
-                'font' => ['bold' => true, 'color' => ['rgb' => 'FFFFFF']],
-                'fill' => ['fillType' => 'solid', 'startColor' => ['rgb' => '087D81']],
+                'font' => ['bold' => true, 'color' => ['rgb' => '24415F']],
+                'fill' => ['fillType' => 'solid', 'startColor' => ['rgb' => 'DCE6F1']],
                 'alignment' => ['horizontal' => 'center', 'vertical' => 'center', 'wrapText' => true],
             ]);
             $sheet->getStyle('A1')->getFont()->setBold(true)->setSize(15);
-            $sheet->getRowDimension(5)->setRowHeight(33);
+            $sheet->getRowDimension(1)->setRowHeight(28);
+            $sheet->getRowDimension(2)->setRowHeight(22);
+            $sheet->getRowDimension(3)->setRowHeight(26);
+            $sheet->getStyle('A3')->getFont()->setSize(9);
+            $sheet->getRowDimension(4)->setRowHeight(26);
+            $sheet->getRowDimension(5)->setRowHeight(42);
+            $lastRow = max(6, $rows->count() + 5);
+            $sheet->getStyle('A6:'.$lastColumn.$lastRow)->getAlignment()->setVertical('center')->setHorizontal('center');
+            $sheet->getStyle('C6:F'.$lastRow)->getAlignment()->setHorizontal('left');
+            $sheet->getStyle('C6:H'.$lastRow)->getAlignment()->setWrapText(true);
+            $sheet->setAutoFilter('A5:'.$lastColumn.($rows->count() + 5));
+            $sheet->getPageSetup()->setOrientation(PageSetup::ORIENTATION_LANDSCAPE)->setPaperSize(PageSetup::PAPERSIZE_A3)->setFitToWidth(1)->setFitToHeight(0)
+                ->setRowsToRepeatAtTopByStartAndEnd(4, 5)->setPrintArea('A1:'.$lastColumn.$lastRow);
             foreach (array_values($dates) as $index => $date) {
                 if ($date['highlight'] === null) {
                     continue;
