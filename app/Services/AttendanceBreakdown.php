@@ -26,6 +26,20 @@ class AttendanceBreakdown
         'CL' => 'Cuti Melahirkan', 'CIM' => 'Cuti Istri Melahirkan/Keguguran',
     ];
 
+    public static function reportingRequest(EmployeeRequest $request, array $types): EmployeeRequest
+    {
+        $details = $request->details ?? [];
+        $type = $types[(int) ($details['leave_type_id'] ?? 0)] ?? null;
+        $name = $type?->name ?? $details['leave_type_name'] ?? '';
+        if ($request->type === 'cuti' && (self::defaultRequestCode($name) === 'SDS'
+            || strtoupper((string) ($details['ruang_hadir_type'] ?? '')) === 'SDS')) {
+            $request = clone $request;
+            $request->type = 'sakit';
+        }
+
+        return $request;
+    }
+
     public static function requestCode(string $status, ?EmployeeRequest $request, array $types): ?string
     {
         $details = $request?->details ?? [];

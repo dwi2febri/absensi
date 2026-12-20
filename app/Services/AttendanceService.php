@@ -167,9 +167,11 @@ class AttendanceService
         $schedules = $calendar->ranges(collect([$employee]), $from, $to, useCurrentWeeklyFallback: true)->current();
         $lastRecordedDay = min($to, $today);
         $sessions = AttendanceSession::where('employee_id', $employee->id)->whereBetween('work_date', [$from, $lastRecordedDay])->get()->keyBy('work_date');
+        $leaveTypes = DB::table('leave_types')->get(['id', 'name'])->keyBy('id')->all();
         $excused = EmployeeRequest::where('employee_id', $employee->id)->where('status', 'approved')
             ->whereIn('type', ['cuti', 'sakit', 'izin'])->where('start_date', '<=', $lastRecordedDay)->where('end_date', '>=', $from)
-            ->orderByDesc('id')->get(['type', 'start_date', 'end_date', 'details', 'reason']);
+            ->orderByDesc('id')->get(['type', 'start_date', 'end_date', 'details', 'reason'])
+            ->map(fn (EmployeeRequest $request): EmployeeRequest => AttendanceBreakdown::reportingRequest($request, $leaveTypes));
         foreach ($schedules as $schedule) {
             $date = $schedule['work_date'];
             $leave = $excused->first(fn (EmployeeRequest $request): bool => $request->start_date <= $date && $request->end_date >= $date);
@@ -205,7 +207,7 @@ class AttendanceService
         }
 
         if (in_array($session?->status, ['cuti', 'sakit', 'izin'], true)) {
-            return [$session->status];
+            return [$session->status === 'cuti' && $approvedLeave === 'sakit' ? 'sakit' : $session->status];
         }
         if ($approvedLeave !== null) {
             return [$approvedLeave];

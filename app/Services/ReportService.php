@@ -155,7 +155,7 @@ class ReportService
         $singleBreakdownCode = ($filters['breakdown_codes'] ?? null) === 'single';
         $latestRegistrationDate = $breakdown || ($filters['view'] ?? null) === 'recap' || $detailMetric !== null ? AttendanceService::HISTORICAL_REGISTRATION_CUTOFF : null;
         $breakdownDates = $breakdown ? array_map(fn ($day) => $day->toDateString(), iterator_to_array(CarbonPeriod::create($from, $to))) : [];
-        $leaveTypesById = $breakdown ? DB::table('leave_types')->get(['id', 'name', 'breakdown_code'])->keyBy('id')->all() : [];
+        $leaveTypesById = DB::table('leave_types')->get(['id', 'name', 'breakdown_code'])->keyBy('id')->all();
         $holidays = $breakdown ? DB::table('holidays')->whereBetween('date', [$from, $to])->pluck('date')->flip() : collect();
         $placements = DB::table('employee_assignments')->where('valid_from', '<=', $to)
             ->where(fn (Query $query) => $query->whereNull('valid_until')->orWhere('valid_until', '>=', $from));
@@ -183,12 +183,13 @@ class ReportService
             $history = (clone $placements)->whereIntegerInRaw('employee_id', $ids)
                 ->orderByDesc('valid_from')->orderByDesc('id')->get()->groupBy('employee_id');
             $sessionColumns = ['employee_id', 'work_date', 'status', 'check_in_at', 'check_out_at', 'late_minutes', 'early_minutes', 'employee_snapshot', 'schedule_snapshot'];
-            $leaveColumns = ['employee_id', 'type', 'start_date', 'end_date'];
+            $leaveColumns = ['employee_id', 'type', 'start_date', 'end_date', 'details'];
             $dailySessions = (clone $sessions)->whereIntegerInRaw('employee_id', $ids)
                 ->get($detailMetric === null ? $sessionColumns : ['id', ...$sessionColumns])
                 ->groupBy('employee_id')->map(fn (Collection $days) => $days->keyBy('work_date'));
             $leaveByEmployee = (clone $approved)->whereIntegerInRaw('employee_id', $ids)
-                ->orderByDesc('id')->get($detailMetric === null && $breakdownDates === [] ? $leaveColumns : ['id', 'details', ...$leaveColumns])->groupBy('employee_id');
+                ->orderByDesc('id')->get($detailMetric === null && $breakdownDates === [] ? $leaveColumns : ['id', ...$leaveColumns])
+                ->map(fn (EmployeeRequest $request): EmployeeRequest => AttendanceBreakdown::reportingRequest($request, $leaveTypesById))->groupBy('employee_id');
             foreach ($this->calendar->ranges($employees, $from, $to, useCurrentWeeklyFallback: true) as $id => $schedule) {
                 $employee = $employees[$id];
                 $officeName = $offices->get($employee->office_id);
