@@ -257,7 +257,7 @@ class ReportService
                 }
                 $breakdown = [];
                 if ($breakdownDates !== []) {
-                    $counts += ['days_off' => 0, 'holidays' => 0, 'off_attendance' => 0];
+                    $counts += ['days_off' => 0, 'holidays' => 0];
                     foreach ($breakdownDates as $date) {
                         if (isset($scheduledDates[$date])) {
                             continue;
@@ -272,7 +272,6 @@ class ReportService
                         $counts[$metric]++;
                         if ($date <= $today && in_array($session?->status, ['hadir', 'terlambat'], true)
                             && ($session->check_in_at || $session->check_out_at || ($session->schedule_snapshot['source'] ?? null) === 'import_presence')) {
-                            $counts['off_attendance']++;
                             $dailyCodes[$date] = AttendanceBreakdown::CODES['attendance_days'];
                         }
                     }
