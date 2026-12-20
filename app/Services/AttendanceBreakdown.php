@@ -9,6 +9,21 @@ use Illuminate\Support\Facades\DB;
 
 class AttendanceBreakdown
 {
+    public const COLORS = ['present' => '#DCFCE7', 'absent' => '#FEE2E2', 'late' => '#FEF3C7', 'other' => '#E2E8F0', 'empty' => '#F3F4F6', 'even' => '#F6F8FB', 'odd' => '#FFFFFF'];
+
+    public static function codeColor(?string $code): string
+    {
+        $codes = explode('/', $code ?? '');
+
+        return self::COLORS[match (true) {
+            in_array('A', $codes, true) => 'absent',
+            in_array('LI', $codes, true) => 'late',
+            in_array('H', $codes, true) => 'present',
+            trim($code ?? '') === '' => 'empty',
+            default => 'other',
+        }];
+    }
+
     public const IDENTITY = ['nip' => 'NIP', 'name' => 'Pegawai', 'work_unit' => 'Unit kerja', 'office_name' => 'Kantor', 'position' => 'Jabatan', 'job_level' => 'Level', 'employee_status' => 'Status pegawai'];
 
     public const TOTALS = ['work_days' => 'Hari kerja', 'attendance_days' => 'Kehadiran', 'off_attendance' => 'Hadir di luar hari kerja', 'days_off' => 'Hari tanpa jadwal', 'holidays' => 'Hari libur', 'absent' => 'Absent', 'sakit' => 'Sakit', 'cuti' => 'Cuti', 'izin' => 'Izin', 'late_clock_in' => 'Late Clock In', 'early_clock_out' => 'Early Clock Out', 'no_clock_in' => 'No Clock In', 'no_clock_out' => 'No Clock Out'];

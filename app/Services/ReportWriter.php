@@ -107,12 +107,25 @@ class ReportWriter
                 $sheet->getColumnDimensionByColumn($firstTotal + $index)->setWidth(18);
             }
             foreach ($rows as $index => $employee) {
+                $rowNumber = $index + 6;
+                $sheet->getStyle('A'.$rowNumber.':'.$lastColumn.$rowNumber)->getFill()->setFillType('solid')
+                    ->getStartColor()->setRGB(substr(AttendanceBreakdown::COLORS[$index % 2 ? 'even' : 'odd'], 1));
+                $colorRanges = [];
                 $cells = [$index + 1];
                 foreach (array_keys($identity) as $field) {
                     $cells[] = $employee[$field] ?? '';
                 }
                 foreach (array_keys($dates) as $date) {
-                    $cells[] = $employee['daily_codes'][$date] ?? '';
+                    $code = $employee['daily_codes'][$date] ?? '';
+                    $color = AttendanceBreakdown::codeColor($code);
+                    $column = count($cells) + 1;
+                    $lastRange = array_key_last($colorRanges);
+                    if ($lastRange !== null && $colorRanges[$lastRange]['color'] === $color) {
+                        $colorRanges[$lastRange]['end'] = $column;
+                    } else {
+                        $colorRanges[] = ['start' => $column, 'end' => $column, 'color' => $color];
+                    }
+                    $cells[] = $code;
                 }
                 foreach (array_keys($totals) as $metric) {
                     $cells[] = $employee[$metric];
@@ -121,6 +134,10 @@ class ReportWriter
                     if ($value !== '') {
                         $sheet->setCellValueExplicit([$indexInRow + 1, $index + 6], $value, is_int($value) ? DataType::TYPE_NUMERIC : DataType::TYPE_STRING);
                     }
+                }
+                foreach ($colorRanges as $range) {
+                    $sheet->getStyle(Coordinate::stringFromColumnIndex($range['start']).$rowNumber.':'.Coordinate::stringFromColumnIndex($range['end']).$rowNumber)
+                        ->getFill()->setFillType('solid')->getStartColor()->setRGB(substr($range['color'], 1));
                 }
             }
             $sheet->getStyle('A4:'.$lastColumn.'5')->applyFromArray([
@@ -135,7 +152,7 @@ class ReportWriter
                     continue;
                 }
                 $column = Coordinate::stringFromColumnIndex($firstDate + $index);
-                $sheet->getStyle($column.'5:'.$column.($rows->count() + 5))->getFill()->setFillType('solid')
+                $sheet->getStyle($column.'5')->getFill()->setFillType('solid')
                     ->getStartColor()->setRGB(substr($date['highlight'], 1));
                 $sheet->getStyle($column.'5')->getFont()->getColor()->setRGB('18263A');
             }

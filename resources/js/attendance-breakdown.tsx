@@ -8,6 +8,7 @@ type Breakdown = {
     identity: Record<string, string>;
     totals: Record<string, string>;
     legend: Record<string, string>;
+    colors: Record<'present' | 'absent' | 'late' | 'other' | 'empty' | 'even' | 'odd', string>;
 };
 
 export default function AttendanceBreakdown({data, rows, from, to, cutoff, singleCode, onCodeModeChange}: {
@@ -59,7 +60,7 @@ export default function AttendanceBreakdown({data, rows, from, to, cutoff, singl
         return {
             className: [
                 'sticky z-10 px-2!',
-                heading ? 'bg-slate-100!' : 'bg-white! group-hover:bg-slate-50!',
+                heading ? 'bg-slate-100!' : 'bg-[var(--breakdown-row)]!',
                 index === pinnedCount - 1 ? 'shadow-[2px_0_4px_#0f172a24]' : '',
             ].join(' '),
             style: {left: `var(--breakdown-left-${index}, 0px)`},
@@ -103,14 +104,16 @@ export default function AttendanceBreakdown({data, rows, from, to, cutoff, singl
                     </tr>
                 </thead>
                 <tbody>
-                    {rows.data.map((employee, index) => <tr key={employee.employee_id} className="group">
+                    {rows.data.map((employee, index) => <tr key={employee.employee_id} className="group" style={{'--breakdown-row': index % 2 ? data.colors.even : data.colors.odd, backgroundColor: index % 2 ? data.colors.even : data.colors.odd} as React.CSSProperties}>
                         {columns.map(([key], columnIndex) => {
                             const text = key === 'number' ? (rows.from ?? 1) + index : String(employee[key] || '—');
                             return <td key={key} {...pinnedProps(columnIndex, false)}>{columnText(text, columnIndex)}</td>;
                         })}
-                        {dates.map(([date, item]) => {
+                        {dates.map(([date]) => {
                             const code = employee.daily_codes[date];
-                            return <td key={date} className="text-center!" style={{backgroundColor: item.highlight ?? undefined}} title={code?.split('/').map(value => data.legend[value]).join(' · ')}>{code ?? '—'}</td>;
+                            const codes = code?.split('/') ?? [];
+                            const color = codes.includes('A') ? 'absent' : codes.includes('LI') ? 'late' : codes.includes('H') ? 'present' : code ? 'other' : 'empty';
+                            return <td key={date} className="text-center!" style={{backgroundColor: data.colors[color]}} title={codes.map(value => data.legend[value]).join(' · ')}>{code ?? '—'}</td>;
                         })}
                         {totals.map(([key]) => <td key={key} className="text-center!">{Number(employee[key])}</td>)}
                     </tr>)}

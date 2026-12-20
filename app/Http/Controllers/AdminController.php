@@ -113,7 +113,7 @@ class AdminController extends Controller
                 'rows' => fn () => in_array($filters['view'] ?? null, ['recap', 'breakdown'], true) ? $reports->paginateAttendanceRecap($user, $filters) : $reports->paginateAttendance($user, $filters),
                 ...(($filters['view'] ?? null) === 'breakdown' ? ['breakdown' => [
                     'dates' => AttendanceBreakdown::dates($filters), 'identity' => AttendanceBreakdown::IDENTITY,
-                    'totals' => AttendanceBreakdown::TOTALS, 'legend' => AttendanceBreakdown::legend(),
+                    'totals' => AttendanceBreakdown::TOTALS, 'legend' => AttendanceBreakdown::legend(), 'colors' => AttendanceBreakdown::COLORS,
                 ]] : []),
                 'exports' => fn () => DB::table('report_exports')->where('user_id', $user->id)
                     ->where('status', 'ready')->whereNotNull('path')->where('expires_at', '>', now())

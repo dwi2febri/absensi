@@ -126,9 +126,13 @@ class AttendanceRecapTest extends TestCase
         $this->assertSame('H/NCI', $sheet->getCell('N6')->getValue());
         $this->assertSame('H/NCO', $sheet->getCell('O6')->getValue());
         $this->assertSame('E5F0FF', $sheet->getStyle('I5')->getFill()->getStartColor()->getRGB());
-        $this->assertSame('E5F0FF', $sheet->getStyle('I6')->getFill()->getStartColor()->getRGB());
-        $this->assertSame('FCE8EA', $sheet->getStyle('J6')->getFill()->getStartColor()->getRGB());
-        $this->assertSame('FCE8EA', $sheet->getStyle('K6')->getFill()->getStartColor()->getRGB());
+        $this->assertSame('F3F4F6', $sheet->getStyle('I6')->getFill()->getStartColor()->getRGB());
+        $this->assertSame('F3F4F6', $sheet->getStyle('J6')->getFill()->getStartColor()->getRGB());
+        $this->assertSame('F3F4F6', $sheet->getStyle('K6')->getFill()->getStartColor()->getRGB());
+        $this->assertSame('FEF3C7', $sheet->getStyle('L6')->getFill()->getStartColor()->getRGB());
+        $this->assertSame('FEE2E2', $sheet->getStyle('M6')->getFill()->getStartColor()->getRGB());
+        $this->assertSame('DCFCE7', $sheet->getStyle('N6')->getFill()->getStartColor()->getRGB());
+        $this->assertSame('DCFCE7', $sheet->getStyle('O6')->getFill()->getStartColor()->getRGB());
         $workbook->disconnectWorksheets();
 
         $singleFilters = 'view=breakdown&period_month=2026-12&breakdown_codes=single&office_id='.$office->id;
@@ -141,6 +145,7 @@ class AttendanceRecapTest extends TestCase
         $workbook = IOFactory::load($singleExport->baseResponse->getFile()->getPathname());
         $this->assertSame('H', $workbook->getActiveSheet()->getCell('L6')->getValue());
         $this->assertSame('A', $workbook->getActiveSheet()->getCell('M6')->getValue());
+        $this->assertSame('DCFCE7', $workbook->getActiveSheet()->getStyle('L6')->getFill()->getStartColor()->getRGB());
         $workbook->disconnectWorksheets();
 
         $this->get('/admin/attendance?view=breakdown&period_month=2027-01')
