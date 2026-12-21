@@ -7,10 +7,12 @@ use App\Http\Requests\EmployeeRequestSubmission;
 use App\Models\Announcement;
 use App\Models\AttendanceEvent;
 use App\Models\AttendanceSession;
+use App\Models\Branch;
 use App\Models\Document;
 use App\Models\Employee;
 use App\Models\EmployeeDevice;
 use App\Models\EmployeeRequest;
+use App\Models\Office;
 use App\Services\AnnualLeaveService;
 use App\Services\ApiError;
 use App\Services\ApplicationSettings;
@@ -314,7 +316,7 @@ class MobileController extends Controller
     public function employeeDirectory(Request $r, EmployeePhotos $photos): Paginator
     {
         $this->employee($r);
-        $filters = $r->validate(['q' => 'nullable|string|max:100', 'office_id' => 'nullable|integer|exists:offices,id', 'position' => 'nullable|string|max:255']);
+        $filters = $r->validate(['q' => 'nullable|string|max:100', 'branch_id' => 'nullable|integer', 'office_id' => 'nullable|integer|exists:offices,id', 'work_unit' => 'nullable|string|max:255', 'position' => 'nullable|string|max:255']);
         $query = Employee::where('employees.active', true)->leftJoin('offices', 'offices.id', '=', 'employees.office_id')
             ->select('employees.id', 'employees.name', 'employees.nip', 'employees.position', 'offices.name as office_name');
         if (! empty($filters['q'])) {
@@ -322,7 +324,10 @@ class MobileController extends Controller
             $query->where(fn ($match) => $match->whereLike('employees.name', $term)->orWhereLike('employees.nip', $term));
         }
 
-        return $query->when($filters['office_id'] ?? null, fn ($q, $office) => $q->where('employees.office_id', $office))
+        return $query->when($filters['branch_id'] ?? null, fn ($q, $branch) => $q->whereIn('employees.office_id', Office::query()
+            ->when((int) $branch < 0, fn ($offices) => $offices->whereKey(abs((int) $branch))->whereIn('type', ['KP', 'KW']), fn ($offices) => $offices->where('branch_id', $branch))->select('id')))
+            ->when($filters['work_unit'] ?? null, fn ($q, $unit) => $q->where('employees.work_unit', $unit))
+            ->when($filters['office_id'] ?? null, fn ($q, $office) => $q->where('employees.office_id', $office))
             ->when($filters['position'] ?? null, fn ($q, $position) => $q->where('employees.position', $position))
             ->orderBy('employees.name')->orderBy('employees.id')->simplePaginate(25)
             ->through(fn (Employee $employee): array => [
@@ -365,7 +370,12 @@ class MobileController extends Controller
         $this->employee($r);
         $staff = Employee::where('active', true);
 
-        return ['offices' => DB::table('offices')->whereIn('id', (clone $staff)->select('office_id'))->orderBy('name')->get(['id', 'name']),
+        $offices = Office::where('active', true)->where('code', '!=', '000005')->orderBy('code')->get(['id', 'code', 'name', 'type', 'branch_id', 'active']);
+
+        return ['offices' => $offices,
+            'branches' => $offices->whereIn('type', ['KP', 'KW'])->map(fn (Office $office): array => ['id' => -$office->id, 'code' => $office->code, 'name' => $office->name])->values()
+                ->concat(Branch::whereIn('id', $offices->pluck('branch_id')->filter())->where('code', '!=', '000005')->orderBy('code')->get(['id', 'code', 'name'])),
+            'work_units' => (clone $staff)->whereNotNull('work_unit')->where('work_unit', '!=', '')->distinct()->orderBy('work_unit')->pluck('work_unit'),
             'positions' => $staff->whereNotNull('position')->where('position', '!=', '')->distinct()->orderBy('position')->pluck('position')];
     }
 

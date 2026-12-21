@@ -161,6 +161,31 @@ class HadirTest extends TestCase
         $this->getJson('/api/v1/directory/employees/'.$inactive->id.'/photo')->assertNotFound();
     }
 
+    public function test_mobile_directory_filters_branch_cash_office_and_head_office_work_unit(): void
+    {
+        [, , , $token] = $this->staff();
+        $branch = DB::table('branches')->insertGetId(['code' => '991', 'name' => 'Cabang Uji']);
+        $main = Office::factory()->create(['branch_id' => $branch, 'type' => 'KC']);
+        $cash = Office::factory()->create(['branch_id' => $branch, 'type' => 'KK']);
+        $head = Office::factory()->create(['type' => 'KP', 'code' => '000000', 'name' => 'Kantor Pusat Uji']);
+        $first = Employee::factory()->create(['office_id' => $main->id]);
+        $second = Employee::factory()->create(['office_id' => $cash->id]);
+        $third = Employee::factory()->create(['office_id' => $head->id, 'work_unit' => 'Divisi TI']);
+        Employee::factory()->create(['office_id' => $head->id, 'work_unit' => 'Divisi Lain']);
+
+        $this->withToken($token)->getJson('/api/v1/directory/filters')->assertOk()
+            ->assertJsonFragment(['id' => $branch, 'code' => '991', 'name' => 'Cabang Uji'])
+            ->assertJsonFragment(['id' => -$head->id, 'code' => '000000', 'name' => 'Kantor Pusat Uji'])
+            ->assertJsonPath('work_units', fn (array $units): bool => in_array('Divisi TI', $units, true));
+        $url = '/api/v1/directory/employees?branch_id='.$branch;
+        $this->getJson($url)->assertOk()->assertJsonCount(2, 'data')
+            ->assertJsonFragment(['id' => $first->id])->assertJsonFragment(['id' => $second->id]);
+        $this->getJson($url.'&office_id='.$cash->id)->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $second->id);
+        $this->getJson('/api/v1/directory/employees?'.http_build_query(['branch_id' => -$head->id, 'work_unit' => 'Divisi TI']))
+            ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $third->id);
+        $this->getJson($url.'&office_id='.$head->id)->assertOk()->assertJsonCount(0, 'data');
+    }
+
     public function test_mobile_calendar_marks_verified_collective_leave(): void
     {
         [, , , $token] = $this->staff();
