@@ -129462,7 +129462,7 @@ i=J.al(j)
 h=A.i(i.h(j,"id"))
 g=A.bx("^00000[0-4]$",!0,!1)
 f=A.i(i.h(j,a1))
-m.push(new A.kB(h,g.b.test(f)?A.i(i.h(j,a2)):A.i(i.h(j,a1))+" ? "+A.i(i.h(j,a2)),a0))}o=a.a
+m.push(new A.kB(h,g.b.test(f)?A.i(i.h(j,a2)):A.i(i.h(j,a1))+" \xb7 "+A.i(i.h(j,a2)),a0))}o=a.a
 l=A.fs(new A.aX(n,new A.aPC(o),A.a4(n).i("aX<1>")))
 e=l==null?a0:J.V(l,"type")
 l=A.b([],p)
@@ -129485,7 +129485,7 @@ i=J.al(b)
 h=!1
 if(J.c(i.h(b,"type"),"KK"))if(!J.c(i.h(b,"active"),!1)){g=A.bx("\\(\\s*(off|nonaktif)\\s*\\)",!1,!1)
 f=A.i(i.h(b,a2))
-if(!g.b.test(f))h=o.a.length===0||A.i(i.h(b,"branch_id"))===o.a}if(h)l.push(new A.kB("office:"+A.i(i.h(b,"id")),A.i(i.h(b,a1))+" ? "+A.i(i.h(b,a2)),a0))}k=A.b([new A.kB("",l.length===0?"Tidak ada pilihan":"Semua unit / kantor kas",a0)],p)
+if(!g.b.test(f))h=o.a.length===0||A.i(i.h(b,"branch_id"))===o.a}if(h)l.push(new A.kB("office:"+A.i(i.h(b,"id")),A.i(i.h(b,a1))+" \xb7 "+A.i(i.h(b,a2)),a0))}k=A.b([new A.kB("",l.length===0?"Tidak ada pilihan":"Semua unit / kantor kas",a0)],p)
 B.b.J(k,l)
 p=A.b([B.ajW],p)
 s=q.a(r.h(s,"positions"))
