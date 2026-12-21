@@ -25,7 +25,7 @@ class EmployeeDirectoryDetailsTest extends TestCase
         $viewer = Employee::factory()->create();
         $staffWithLeave = Employee::factory()->create(['name' => 'Cuti']);
         $absent = Employee::factory()->create();
-        $sick = Employee::factory()->create();
+        $sick = Employee::factory()->create(['name' => 'Sakit']);
         $pending = Employee::factory()->create();
         $inactive = Employee::factory()->create(['active' => false]);
         $approver = User::factory()->create(['role' => 'super_admin']);
@@ -40,6 +40,7 @@ class EmployeeDirectoryDetailsTest extends TestCase
                 'employee_id' => $employee->id, 'office_id' => $employee->office_id, 'approver_id' => $approver->id,
                 'type' => $type, 'status' => $status, 'start_date' => '2026-12-14', 'end_date' => '2026-12-15',
                 'reason' => 'Alasan pribadi',
+                'details' => ['leave_type_name' => $type === 'cuti' ? 'Cuti Tahunan' : 'Sakit Dengan Surat Dokter'],
             ]);
         }
 
@@ -47,7 +48,10 @@ class EmployeeDirectoryDetailsTest extends TestCase
         Storage::fake('local');
         $this->getJson($url)->assertUnauthorized();
         $this->withToken($this->token($viewer))->getJson($url)->assertOk()->assertExactJson([
-            'data' => [['id' => $staffWithLeave->id, 'name' => 'Cuti', 'photo_path' => null]],
+            'data' => [
+                ['id' => $staffWithLeave->id, 'name' => 'Cuti', 'photo_path' => null, 'absence' => ['type' => 'cuti', 'label' => 'Cuti Tahunan', 'start_date' => '2026-12-14', 'end_date' => '2026-12-15']],
+                ['id' => $sick->id, 'name' => 'Sakit', 'photo_path' => null, 'absence' => ['type' => 'sakit', 'label' => 'Sakit Dengan Surat Dokter', 'start_date' => '2026-12-14', 'end_date' => '2026-12-15']],
+            ],
         ]);
     }
 

@@ -340,16 +340,24 @@ class MobileController extends Controller
     {
         $this->employee($r);
         $today = today('Asia/Jakarta')->toDateString();
-        $onLeave = EmployeeRequest::query()->where('status', 'approved')->where('type', 'cuti')
+        $types = DB::table('leave_types')->get(['id', 'name'])->keyBy('id')->all();
+        $onLeave = EmployeeRequest::query()->where('status', 'approved')->whereIn('type', ['cuti', 'sakit'])
             ->where('start_date', '<=', $today)->where('end_date', '>=', $today)
-            ->select('employee_id');
+            ->orderByDesc('id')->get(['employee_id', 'type', 'details', 'start_date', 'end_date'])
+            ->map(fn (EmployeeRequest $request): EmployeeRequest => AttendanceBreakdown::reportingRequest($request, $types))->unique('employee_id')->keyBy('employee_id');
 
-        return ['data' => Employee::query()->where('active', true)->whereIn('id', $onLeave)
+        return ['data' => Employee::query()->where('active', true)->whereIn('id', $onLeave->keys())
             ->orderBy('name')->orderBy('id')->get(['id', 'name'])
             ->map(fn (Employee $employee): array => [
                 'id' => $employee->id,
                 'name' => $employee->name,
                 'photo_path' => $photos->directoryAvatarPath($employee->id),
+                'absence' => [
+                    'type' => $onLeave[$employee->id]->type,
+                    'label' => $types[(int) ($onLeave[$employee->id]->details['leave_type_id'] ?? 0)]->name
+                        ?? $onLeave[$employee->id]->details['leave_type_name'] ?? ($onLeave[$employee->id]->type === 'sakit' ? 'Sakit' : 'Cuti'),
+                    'start_date' => $onLeave[$employee->id]->start_date, 'end_date' => $onLeave[$employee->id]->end_date,
+                ],
             ])];
     }
 
