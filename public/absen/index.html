@@ -106,7 +106,7 @@
       <img id="semar-startup-icon" src="icons/SEMAR-192.png" alt="" width="88" height="88">
       <div id="semar-startup-dots" aria-hidden="true"><span></span><span></span><span></span></div>
       <p id="semar-startup-status" role="status">Memuat SEMAR&hellip;</p>
-      <button id="semar-reload" type="button" hidden>Muat ulang</button>
+      <button id="semar-reload" type="button" hidden>Coba lagi</button>
       <noscript>Aktifkan JavaScript di pengaturan browser untuk membuka SEMAR.</noscript>
     </div>
   </main>
@@ -118,7 +118,7 @@
     window.semarStartupFailed = (error) => {
       if (!startup.isConnected) return;
       if (error) console.error('SEMAR gagal memuat Flutter', error);
-      startupStatus.textContent = 'SEMAR belum bisa dimuat. Periksa koneksi, lalu coba lagi.';
+      startupStatus.textContent = 'Periksa koneksi jaringan Anda.';
       startup.setAttribute('data-failed', '');
       reload.hidden = false;
     };
