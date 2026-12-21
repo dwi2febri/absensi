@@ -34,9 +34,40 @@
   <meta name="theme-color" content="#22469A">
   <script>
     if ('serviceWorker' in navigator && window.isSecureContext) {
-      window.addEventListener('load', () => {
-        navigator.serviceWorker.register('/pwa-worker.js').catch(console.warn);
-      });
+      let updatingWorker = false;
+      let lastWorkerCheck = 0;
+      const updatePwaWorker = async (force = false) => {
+        if (updatingWorker || !navigator.onLine || document.visibilityState === 'hidden') return;
+        if (!force && Date.now() - lastWorkerCheck < 60000) return;
+        updatingWorker = true;
+        lastWorkerCheck = Date.now();
+        try {
+          const registration = await navigator.serviceWorker.register('/pwa/service-worker?v=offline-v2', {
+            scope: '/', updateViaCache: 'none',
+          });
+          await registration.update();
+          if (registration.waiting) registration.waiting.postMessage({type: 'SKIP_WAITING'});
+          for (const previous of await navigator.serviceWorker.getRegistrations()) {
+            const worker = previous.active || previous.waiting || previous.installing;
+            if (worker && new URL(previous.scope).pathname === '/absen/' &&
+                new URL(worker.scriptURL).pathname === '/absen/flutter_service_worker.js') {
+              await previous.unregister();
+            }
+          }
+          registration.active?.postMessage({type: 'CLAIM_CLIENTS'});
+          const installing = registration.installing;
+          installing?.addEventListener('statechange', () => {
+            if (installing.state === 'activated') installing.postMessage({type: 'CLAIM_CLIENTS'});
+          });
+        } catch (error) {
+          console.warn('Pembaruan halaman offline SEMAR belum tersedia.', error);
+        } finally {
+          updatingWorker = false;
+        }
+      };
+      updatePwaWorker(true);
+      window.addEventListener('online', () => updatePwaWorker(true));
+      document.addEventListener('visibilitychange', () => updatePwaWorker());
     }
   </script>
 </head>

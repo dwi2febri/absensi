@@ -4,6 +4,10 @@ const offlinePage = `<!doctype html><html lang="id"><head><meta charset="utf-8">
 
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim()));
+self.addEventListener('message', (event) => {
+  if (event.data?.type === 'SKIP_WAITING') event.waitUntil(self.skipWaiting());
+  if (event.data?.type === 'CLAIM_CLIENTS') event.waitUntil(self.clients.claim());
+});
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   if (event.request.mode !== 'navigate' || url.origin !== self.location.origin || !['/', '/absen', '/absen/'].includes(url.pathname)) {

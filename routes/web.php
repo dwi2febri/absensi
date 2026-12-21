@@ -30,6 +30,15 @@ Route::get('/', function () {
 })->name('employee.web');
 Route::redirect('/absen', '/');
 
+Route::get('/pwa/service-worker', function () {
+    return response(file_get_contents(public_path('pwa-worker.js')))->withHeaders([
+        'Content-Type' => 'application/javascript; charset=UTF-8',
+        'Cache-Control' => 'no-cache, no-store, must-revalidate',
+        'Service-Worker-Allowed' => '/',
+        'X-Content-Type-Options' => 'nosniff',
+    ]);
+})->name('employee.pwa.worker');
+
 Route::get('/apk', [ApkCatalogController::class, 'index'])->name('apk.catalog');
 Route::post('/apk', [ApkCatalogController::class, 'unlock'])->middleware('throttle:5,1')->name('apk.unlock');
 Route::post('/apk/lock', [ApkCatalogController::class, 'lock'])->name('apk.lock');
