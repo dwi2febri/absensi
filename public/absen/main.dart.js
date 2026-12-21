@@ -129476,7 +129476,7 @@ h=new A.fX(i,k.i("fX<1>"))
 k=k.c
 g=J.iY(e)
 while(h.A()){f=k.a(i.gU(i))
-if(o.a.length!==0)if(g.k(e,"KP")){d=A.bx("\\bkantor\\s+(wilayah|cabang)\\b",!1,!1)
+if(o.a.length!==0)if(g.k(e,"KP")){d=A.bx("\\b(?:kantor\\s+(?:wilayah|cabang|kas)|kankas)\\b",!1,!1)
 d=!d.b.test(f)}else d=!1
 else d=!0
 if(d)l.push(new A.kB("unit:"+f,f,a0))}l=A.a6(l,t.S9)
