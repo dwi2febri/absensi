@@ -1,7 +1,6 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { Empty, Pagination } from './components';
-import { SelectControl } from './controls';
 
 type BreakdownRow = {employee_id: number; daily_codes: Record<string, string>; [key: string]: string | number | Record<string, string>};
 type Breakdown = {
@@ -12,12 +11,11 @@ type Breakdown = {
     colors: Record<'present' | 'absent' | 'late' | 'other' | 'empty' | 'even' | 'odd', string>;
 };
 
-export default function AttendanceBreakdown({data, rows, from, to, cutoff, singleCode, onCodeModeChange, selectedCode, onCodeChange}: {
+export default function AttendanceBreakdown({data, rows, from, to, cutoff, singleCode, onCodeModeChange}: {
     data: Breakdown;
     rows: {data: BreakdownRow[]; from: number | null; total: number};
     from: string; to: string; cutoff: number;
     singleCode: boolean; onCodeModeChange: (single: boolean) => void;
-    selectedCode: string; onCodeChange: (code: string) => void;
 }) {
     const [legendCollapsed, setLegendCollapsed] = useState(false);
     const [pinnedCount, setPinnedCount] = useState(0);
@@ -77,10 +75,6 @@ export default function AttendanceBreakdown({data, rows, from, to, cutoff, singl
         <section className="panel min-w-0">
         <div className="panel-heading flex-wrap gap-3">
             <h2>Rekap breakdown</h2>
-            <label className="grid min-w-56 gap-1 text-xs">Kode kehadiran
-                <SelectControl label="Kode kehadiran" value={selectedCode} onChange={onCodeChange}
-                    options={[{value: '', label: 'Semua kode kehadiran'}, ...Object.entries(data.legend).map(([code, label]) => ({value: code, label: `${code} · ${label}`}))]}/>
-            </label>
             <div className="segmented" role="group" aria-label="Tampilan kode kehadiran">
                 <button type="button" className={singleCode ? 'selected' : ''} aria-pressed={singleCode} onClick={() => !singleCode && onCodeModeChange(true)}>Satu kode</button>
                 <button type="button" className={!singleCode ? 'selected' : ''} aria-pressed={!singleCode} onClick={() => singleCode && onCodeModeChange(false)}>Semua kode</button>
