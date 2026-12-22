@@ -61,7 +61,7 @@ class EmployeeDirectoryDetailsTest extends TestCase
         $office = Office::factory()->create(['name' => 'Kantor Contoh']);
         $coworker = Employee::factory()->create([
             'office_id' => $office->id, 'name' => 'Pegawai Contoh', 'position' => 'Analis',
-            'email' => 'pegawai@example.test', 'phone' => null, 'birthday_month_day' => 1214,
+            'email' => 'pegawai@example.test', 'phone' => '081234567890', 'birthday_month_day' => 1214,
         ]);
         $inactive = Employee::factory()->create(['active' => false]);
 
@@ -69,7 +69,7 @@ class EmployeeDirectoryDetailsTest extends TestCase
         $this->getJson($url.$coworker->id)->assertUnauthorized();
         $this->withToken($this->token($viewer))->getJson($url.$coworker->id)
             ->assertOk()->assertJsonPath('data.name', 'Pegawai Contoh')->assertJsonPath('data.office_name', 'Kantor Contoh')
-            ->assertJsonPath('data.email', 'pegawai@example.test')->assertJsonPath('data.phone', null)
+            ->assertJsonPath('data.email', 'pegawai@example.test')->assertJsonMissingPath('data.phone')
             ->assertJsonMissingPath('data.birthday_month_day')->assertJsonMissingPath('data.simpeg_id');
         $this->getJson($url.$inactive->id)->assertNotFound();
     }

@@ -367,7 +367,7 @@ class MobileController extends Controller
         abort_unless($employee->active, 404);
 
         return ['data' => [
-            ...$employee->only(['id', 'name', 'nip', 'position', 'work_unit', 'job_level', 'email', 'phone']),
+            ...$employee->only(['id', 'name', 'nip', 'position', 'work_unit', 'job_level', 'email']),
             'office_name' => DB::table('offices')->where('id', $employee->office_id)->value('name'),
             'photo_path' => $photos->directoryAvatarPath($employee->id),
         ]];
