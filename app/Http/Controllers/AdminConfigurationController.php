@@ -17,10 +17,18 @@ class AdminConfigurationController extends Controller
         $roles = ['admin', 'admin_sdm', ...DB::table('admin_roles')->pluck('id')->map(fn ($id) => 'custom:'.$id)->all()];
         $section = $request->validate(['section' => ['required', Rule::in(['menus', 'approvals'])]])['section'];
         if ($section === 'menus') {
+            if ($request->has('menu_matrix')) {
+                $data = $request->validate(['menu_matrix' => ['required', 'array:'.implode(',', $roles)], ...collect($roles)->mapWithKeys(fn ($role) => ['menu_matrix.'.$role => 'present|array|list', 'menu_matrix.'.$role.'.*' => ['required', 'distinct', Rule::in(array_keys(AdminAccessSettings::MENUS))]])->all()]);
+                $value = array_map(fn ($menus) => array_values(array_unique(['dashboard', ...$menus])), $data['menu_matrix']);
+                $settings->save('menus', $value);
+                Access::audit($request->user(), 'admin-settings.update', 'menus', $value);
+
+                return back()->with('success', 'Pengaturan menu berhasil disimpan.');
+            }
             $data = $request->validate(['role' => ['required', Rule::in($roles)], 'menus' => 'present|array|list', 'menus.*' => ['required', 'distinct', Rule::in(array_keys(AdminAccessSettings::MENUS))]]);
             $value = array_values(array_unique(['dashboard', ...$data['menus']]));
         } else {
-            $targets = ['admin_sdm', ...array_values(array_filter($roles, fn ($role) => str_starts_with($role, 'custom:')))];
+            $targets = ['admin_sdm'];
             $data = $request->validate(['approvals' => ['required', 'array:'.implode(',', array_keys(AdminAccessSettings::REQUESTS))], ...collect(AdminAccessSettings::REQUESTS)->mapWithKeys(fn ($label, $type) => ['approvals.'.$type => ['required', Rule::in($targets)]])->all()]);
             $value = $data['approvals'];
         }

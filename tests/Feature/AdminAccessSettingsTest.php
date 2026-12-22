@@ -32,6 +32,18 @@ class AdminAccessSettingsTest extends TestCase
         $this->put('/admin/user-settings', ['section' => 'menus', 'role' => 'admin', 'menus' => ['forged']])->assertSessionHasErrors('menus.0');
     }
 
+    public function test_menu_matrix_saves_all_roles_and_rejects_unknown_roles(): void
+    {
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $roleId = DB::table('admin_roles')->insertGetId(['name' => 'Kantor Cabang', 'base_role' => 'admin']);
+        $matrix = ['admin' => ['attendance'], 'admin_sdm' => ['requests'], 'custom:'.$roleId => []];
+        $this->actingAs($admin)->put('/admin/user-settings', ['section' => 'menus', 'menu_matrix' => $matrix])->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertSame(['dashboard'], app(AdminAccessSettings::class)->values()['menus']['custom:'.$roleId]);
+        $this->assertSame(['dashboard', 'requests'], app(AdminAccessSettings::class)->values()['menus']['admin_sdm']);
+        $matrix['super_admin'] = [];
+        $this->put('/admin/user-settings', ['section' => 'menus', 'menu_matrix' => $matrix])->assertSessionHasErrors('menu_matrix');
+    }
+
     public function test_settings_and_account_provisioning_are_super_admin_only(): void
     {
         foreach (['pegawai', 'admin', 'admin_sdm'] as $role) {
@@ -71,7 +83,7 @@ class AdminAccessSettingsTest extends TestCase
         $this->assertDatabaseHas('admin_roles', ['name' => 'Kantor Wilayah']);
     }
 
-    public function test_approval_defaults_to_active_sdm_and_custom_target_must_match_office(): void
+    public function test_inactive_office_flows_keep_all_new_requests_with_active_sdm(): void
     {
         $admin = User::factory()->create(['role' => 'super_admin']);
         User::factory()->create(['role' => 'admin_sdm', 'all_offices' => true, 'active' => false]);
@@ -85,11 +97,13 @@ class AdminAccessSettingsTest extends TestCase
         DB::table('user_offices')->insert(['user_id' => $target->id, 'office_id' => $employee->office_id]);
         $approvals = array_fill_keys(array_keys(AdminAccessSettings::REQUESTS), 'admin_sdm');
         $approvals['izin'] = 'custom:'.$roleId;
-        $this->actingAs($admin)->put('/admin/user-settings', ['section' => 'approvals', 'approvals' => $approvals])->assertRedirect()->assertSessionHasNoErrors();
+        $this->actingAs($admin)->put('/admin/user-settings', ['section' => 'approvals', 'approvals' => $approvals])->assertSessionHasErrors('approvals.izin');
+        app(AdminAccessSettings::class)->save('approvals', $approvals);
         $request = $service->submit($employee, ['type' => 'izin', 'start_date' => '2026-12-22', 'end_date' => '2026-12-22', 'reason' => 'Keperluan keluarga', 'details' => []]);
-        $this->assertSame($target->id, $request->approver_id);
+        $this->assertSame($sdm->id, $request->approver_id);
         $this->assertSame('submitted', $request->status);
-        $this->assertTrue($target->can('decide', $request));
+        $this->assertFalse($target->can('decide', $request));
+        $this->assertTrue($sdm->can('decide', $request));
         $this->assertFalse($other->can('decide', $request));
         $target->update(['active' => false]);
         $this->assertSame($sdm->id, $service->approver($employee, 'izin')->id);

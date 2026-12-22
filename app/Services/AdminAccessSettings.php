@@ -17,7 +17,7 @@ class AdminAccessSettings
     {
         $value = DB::table('application_settings')->where('key', 'admin_access')->value('value');
 
-        return array_replace(['menus' => [], 'approvals' => array_fill_keys(array_keys(self::REQUESTS), 'admin_sdm')], $value ? json_decode($value, true, 512, JSON_THROW_ON_ERROR) : []);
+        return array_replace(['menus' => []], $value ? json_decode($value, true, 512, JSON_THROW_ON_ERROR) : [], ['approvals' => array_fill_keys(array_keys(self::REQUESTS), 'admin_sdm')]);
     }
 
     public function save(string $section, array $value, ?string $role = null): void

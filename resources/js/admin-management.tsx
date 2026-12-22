@@ -73,7 +73,6 @@ export function UserManagement({data, filters, open, auth}: {data: {rows: Rows<U
         </DataTable></section>
     </>;
     return <>{tabs}
-        {isSuperAdmin && <div className="info-line mb-4 flex flex-wrap justify-between gap-3"><span>Akun kantor: kc001–kc028 dan kw001–kw004. Akun yang sudah ada dilewati.</span><button className="secondary" type="button" onClick={()=>open({title:'Buat akun kantor',description:'Buat akun 28 kantor cabang dan 4 kantor wilayah yang aktif, dengan password awal bkkjtg123 dan cakupan kantor masing-masing.',url:'/admin/office-admins',fields:[],submitLabel:'Buat akun kantor'})}><Plus size={16}/>Buat akun kantor</button></div>}
         <div className="section-toolbar">
             <form className="filter-group" onSubmit={event => {event.preventDefault(); search.get('/admin/users', {preserveState: true});}}>
                 <input aria-label="Cari pengguna" placeholder="Cari nama, username, atau email" value={search.data.q} onChange={event => search.setData('q', event.target.value)}/>
