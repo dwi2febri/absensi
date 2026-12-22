@@ -111,6 +111,8 @@ class AdminController extends Controller
                 ];
             },
             'attendance' => [
+                'workUnits' => Access::scope(Employee::query(), $user)->where('active', true)->whereNotNull('work_unit')->where('work_unit', '!=', '')
+                    ->distinct()->orderBy('work_unit')->pluck('work_unit')->map(fn (string $unit): array => ['value' => $unit, 'label' => $unit]),
                 'rows' => fn () => in_array($filters['view'] ?? null, ['recap', 'breakdown'], true) ? $reports->paginateAttendanceRecap($user, $filters) : $reports->paginateAttendance($user, $filters),
                 ...(($filters['view'] ?? null) === 'breakdown' ? ['breakdown' => [
                     'dates' => AttendanceBreakdown::dates($filters), 'identity' => AttendanceBreakdown::IDENTITY,
@@ -241,6 +243,7 @@ class AdminController extends Controller
             'office_id' => ['nullable', 'integer'],
             'q' => ['nullable', 'string', 'max:100'],
             'metric' => ['required', Rule::in(ReportService::RECAP_METRICS)],
+            'work_unit' => ['nullable', 'string', 'max:255'],
         ]);
         $metric = $filters['metric'];
         unset($filters['metric']);

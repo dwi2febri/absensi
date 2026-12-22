@@ -44,6 +44,9 @@ class ReportService
     public function sessions(User $user, array $filters): Builder
     {
         $query = AttendanceSession::whereIn('employee_snapshot->office_id', $this->offices($user, $filters))->whereBetween('work_date', [$filters['from'], $filters['to']]);
+        if (! empty($filters['work_unit'])) {
+            $query->whereIn('employee_id', Employee::where('work_unit', $filters['work_unit'])->select('id'));
+        }
         if (! empty($filters['status'])) {
             $query->where('status', $filters['status']);
         }
@@ -164,6 +167,7 @@ class ReportService
         $approved = EmployeeRequest::whereIntegerInRaw('office_id', $officeIds)->where('status', 'approved')
             ->whereIn('type', $leaveCategories)->where('start_date', '<=', $to)->where('end_date', '>=', $from);
         $staff = Employee::query()->select('id', 'office_id', 'active', 'name', 'nip', 'position', 'created_at')
+            ->when($filters['work_unit'] ?? null, fn (Builder $query, string $unit) => $query->where('work_unit', $unit))
             ->when($breakdown, fn (Builder $query) => $query->addSelect('work_unit', 'job_level'))
             ->when(trim($filters['q'] ?? ''), fn (Builder $query, string $search) => $query->whereLike('name', '%'.$search.'%'))
             ->when($filters['employee_id'] ?? null, fn (Builder $query, int $id) => $query->whereKey($id))
@@ -305,6 +309,7 @@ class ReportService
     {
         return EmployeeRequest::query()->join('employees', 'employees.id', '=', 'employee_requests.employee_id')
             ->whereIn('employee_requests.office_id', $officeIds)
+            ->when($filters['work_unit'] ?? null, fn ($query, $unit) => $query->where('employees.work_unit', $unit))
             ->when(trim($filters['q'] ?? ''), fn ($query, $search) => $query->where('employees.name', 'like', '%'.$search.'%'))
             ->where('employee_requests.status', 'approved')
             ->where('start_date', '<=', $date)->where('end_date', '>=', $date)
@@ -359,14 +364,14 @@ class ReportService
         foreach ($dates as $date) {
             $rows = $sessionRows->clone()->where('work_date', $date);
             if (array_key_exists($date, $alphaDates)) {
-                $rows->unionAll($this->alphaRows($date, $alphaDates[$date], $officeIds, array_keys($flexibleRules[$date]), $filters['employee_id'] ?? null, $filters['q'] ?? null));
+                $rows->unionAll($this->alphaRows($date, $alphaDates[$date], $officeIds, array_keys($flexibleRules[$date]), $filters['employee_id'] ?? null, $filters['q'] ?? null, $filters['work_unit'] ?? null));
             }
 
             yield DB::query()->fromSub($rows, 'attendance_rows')->orderBy('id', $direction)->orderBy('employee_id');
         }
     }
 
-    private function alphaRows(string $date, bool $weekly, array $officeIds, array $flexiblePositions, ?int $employeeId, ?string $search = null): Query
+    private function alphaRows(string $date, bool $weekly, array $officeIds, array $flexiblePositions, ?int $employeeId, ?string $search = null, ?string $workUnit = null): Query
     {
         $weekday = CarbonImmutable::parse($date, 'Asia/Jakarta')->isoWeekday();
         $flexibleCustom = $this->calendar->customSchedulesOn($date, 'employees.id')
@@ -376,6 +381,7 @@ class ReportService
             ->orderByDesc('valid_from')->orderByDesc('id')->limit(1);
         $dayEnd = CarbonImmutable::parse($date, 'Asia/Jakarta')->addDay()->utc();
         $staff = Employee::query()->select('employees.id', 'name', 'nip', 'office_id')->selectSub($placement, 'historical_office_id')
+            ->when($workUnit, fn ($query, $unit) => $query->where('employees.work_unit', $unit))
             ->where('active', true)->where(fn ($query) => $query->whereNull('created_at')->orWhere('created_at', '<', $dayEnd))
             ->when($employeeId, fn ($query) => $query->whereKey($employeeId))
             ->when(trim($search ?? ''), fn ($query, $name) => $query->where('employees.name', 'like', '%'.$name.'%'))

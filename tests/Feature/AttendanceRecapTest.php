@@ -27,6 +27,44 @@ class AttendanceRecapTest extends TestCase
 {
     use LazilyRefreshDatabase;
 
+    public function test_work_unit_filter_applies_to_attendance_absence_recap_and_breakdown_export(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-12-22 18:00', 'Asia/Jakarta'));
+        $this->withoutVite();
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $office = Office::factory()->create(['type' => 'KP']);
+        $employees = [];
+        foreach (['AA TI Hadir' => 'Divisi TI', 'AB TI Absent' => 'Divisi TI', 'BA Lain Hadir' => 'Divisi Lain', 'BB Lain Cuti' => 'Divisi Lain'] as $name => $unit) {
+            $employees[] = Employee::factory()->create(['office_id' => $office->id, 'name' => $name, 'work_unit' => $unit, 'created_at' => '2026-11-01']);
+        }
+        app(WorkCalendarService::class)->activate($admin, Shift::create(['name' => 'Reguler', 'start_time' => '07:45', 'end_time' => '16:00', 'grace_minutes' => 0, 'weekdays' => [1, 2, 3, 4, 5]]));
+        $shift = Shift::query()->where('name', 'Reguler')->firstOrFail();
+        foreach ($employees as $employee) {
+            WorkSchedule::create(['employee_id' => $employee->id, 'shift_id' => $shift->id, 'work_date' => '2026-12-21']);
+        }
+        foreach ([$employees[0], $employees[2]] as $employee) {
+            AttendanceSession::create(['employee_id' => $employee->id, 'work_date' => '2026-12-21', 'status' => 'hadir',
+                'check_in_at' => '2026-12-21 00:45:00', 'check_out_at' => '2026-12-21 09:00:00', 'schedule_snapshot' => [],
+                'employee_snapshot' => ['office_id' => $office->id, 'name' => $employee->name, 'nip' => $employee->nip]]);
+        }
+        EmployeeRequest::create(['employee_id' => $employees[3]->id, 'office_id' => $office->id, 'approver_id' => $admin->id,
+            'type' => 'cuti', 'status' => 'approved', 'start_date' => '2026-12-21', 'end_date' => '2026-12-21', 'reason' => 'Cuti uji']);
+        $filters = ['from' => '2026-12-21', 'to' => '2026-12-21', 'branch_id' => -$office->id, 'work_unit' => 'Divisi TI'];
+
+        $this->actingAs($admin)->get('/admin/attendance?'.http_build_query($filters))->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->where('data.rows.total', 2)->where('filters.work_unit', 'Divisi TI')
+            ->where('data.rows.data', fn ($rows) => collect($rows)->pluck('employee_id')->sort()->values()->all() === [$employees[0]->id, $employees[1]->id]));
+        $this->get('/admin/attendance?'.http_build_query([...$filters, 'view' => 'recap']))->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->where('data.rows.total', 2)->where('data.rows.data.0.name', 'AA TI Hadir')->where('data.rows.data.1.name', 'AB TI Absent'));
+        $disk = Storage::fake('local');
+        $download = $this->get('/reports/export?'.http_build_query([...$filters, 'view' => 'breakdown', 'period_month' => '2027-01', 'format' => 'xlsx']))->assertOk();
+        $book = IOFactory::load($download->baseResponse->getFile()->getPathname());
+        $this->assertSame('AA TI Hadir', $book->getActiveSheet()->getCell('C6')->getValue());
+        $this->assertSame('AB TI Absent', $book->getActiveSheet()->getCell('C7')->getValue());
+        $this->assertSame(7, $book->getActiveSheet()->getHighestRow());
+        $book->disconnectWorksheets();
+    }
+
     public function test_approved_partial_permissions_combine_with_attendance_in_summary_breakdown_and_excel(): void
     {
         $this->travelTo(CarbonImmutable::parse('2026-12-20 18:00', 'Asia/Jakarta'));
