@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\AdminConfigurationController;
 use App\Http\Controllers\AdminController;
 use App\Http\Controllers\AndroidReleaseController;
 use App\Http\Controllers\ApkCatalogController;
@@ -118,6 +119,8 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::post('/admin/users', [AdminController::class, 'user']);
     Route::put('/admin/users/{user}', [AdminController::class, 'updateUser'])->name('users.update');
     Route::put('/admin/users/{user}/password', [AdminController::class, 'updateUserPassword'])->name('users.password');
+    Route::put('/admin/user-settings', [AdminConfigurationController::class, 'update'])->name('admin.user-settings.update');
+    Route::post('/admin/office-admins', [AdminConfigurationController::class, 'provision'])->name('admin.office-admins.store');
     Route::post('/admin/roles', [AdminController::class, 'storeAdminRole'])->name('admin.roles.store');
     Route::patch('/admin/users/{user}/active', [AdminController::class, 'toggleUser']);
     Route::post('/admin/simpeg/sync', [AdminController::class, 'sync'])->middleware('throttle:2,1');

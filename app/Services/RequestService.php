@@ -16,16 +16,13 @@ use Illuminate\Validation\ValidationException;
 
 class RequestService
 {
-    public function approver(Employee $employee): ?User
+    public function approver(Employee $employee, string $type = 'cuti'): ?User
     {
         if (! $employee->office_id) {
             return null;
         }
-        $officeId = $employee->office_id;
-        $approver = User::where('active', true)->where('id', '!=', $employee->user_id)->whereIn('role', ['kepala_cabang', 'approver'])->whereIn('id', DB::table('user_offices')->where('office_id', $officeId)->select('user_id'))->orderBy('id')->first();
-        $approver ??= User::where('active', true)->where('id', '!=', $employee->user_id)->where(fn ($q) => $q->where('role', 'super_admin')->orWhere(fn ($q) => $q->where('role', 'admin_sdm')->where(fn ($q) => $q->where('all_offices', true)->orWhereIn('id', DB::table('user_offices')->where('office_id', $officeId)->select('user_id')))))->orderBy('id')->first();
 
-        return $approver;
+        return app(AdminAccessSettings::class)->approver($employee, $type);
     }
 
     public function submit(Employee $employee, array $data): EmployeeRequest
@@ -34,7 +31,7 @@ class RequestService
             ApiError::fail('OFFICE_REQUIRED', 'Pegawai belum memiliki penempatan.');
         }
         $officeId = $employee->office_id;
-        $approver = $this->approver($employee);
+        $approver = $this->approver($employee, $data['type']);
         if (! $approver) {
             ApiError::fail('APPROVER_NOT_CONFIGURED', 'Approver belum dikonfigurasi.');
         }

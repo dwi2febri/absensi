@@ -3,12 +3,13 @@ import { router, useForm } from '@inertiajs/react';
 import { Plus, Search, ShieldCheck, Pencil, KeyRound } from 'lucide-react';
 import { Badge, DataTable, Field, FormSpec, Pagination, dateTime, labels } from './components';
 import { DateControl, SelectControl } from './controls';
+import AdminConfiguration, { type AdminConfigurationData } from './admin-configuration';
 
 type UserRow = {id: number; name: string; username: string | null; email: string; role: string; admin_role_id: number | null; active: boolean; all_offices: boolean};
 type Rows<T> = {data: T[]; total: number};
-type Filters = {q?: string; from: string; to: string; audit_action?: string; users_tab?: 'roles' | 'users'};
+type Filters = {q?: string; from: string; to: string; audit_action?: string; users_tab?: 'roles' | 'users' | 'menus' | 'approvals'};
 
-export function UserManagement({data, filters, open, auth}: {data: {rows: Rows<UserRow>; roles?: {id: number; name: string; base_role: string}[]}; filters: Filters; open: (form: FormSpec) => void; auth: {user: {id: number; role: string}}}) {
+export function UserManagement({data, filters, open, auth}: {data: {rows: Rows<UserRow>} & AdminConfigurationData; filters: Filters; open: (form: FormSpec) => void; auth: {user: {id: number; role: string}}}) {
     const search = useForm({q: filters.q || ''});
     const roles = Array.isArray(data.roles) ? data.roles : [];
     const isSuperAdmin = auth.user.role === 'super_admin';
@@ -54,8 +55,11 @@ export function UserManagement({data, filters, open, auth}: {data: {rows: Rows<U
     });
     const tabs = <div className="segmented mb-5" role="group" aria-label="Manajemen akun dan role">
         <button type="button" className={filters.users_tab==='roles'?'selected':''} onClick={()=>router.get('/admin/users',{users_tab:'roles'},{preserveScroll:true})}>Role</button>
-        <button type="button" className={filters.users_tab!=='roles'?'selected':''} onClick={()=>router.get('/admin/users',{users_tab:'users'},{preserveScroll:true})}>Manajemen User</button>
+        <button type="button" className={!filters.users_tab || filters.users_tab==='users'?'selected':''} onClick={()=>router.get('/admin/users',{users_tab:'users'},{preserveScroll:true})}>Manajemen User</button>
+        <button type="button" className={filters.users_tab==='menus'?'selected':''} onClick={()=>router.get('/admin/users',{users_tab:'menus'},{preserveScroll:true})}>Settingan Menu</button>
+        <button type="button" className={filters.users_tab==='approvals'?'selected':''} onClick={()=>router.get('/admin/users',{users_tab:'approvals'},{preserveScroll:true})}>Alur Approval</button>
     </div>;
+    if (filters.users_tab === 'menus' || filters.users_tab === 'approvals') return <>{tabs}<AdminConfiguration key={filters.users_tab} data={data} tab={filters.users_tab} canEdit={isSuperAdmin}/></>;
     if (filters.users_tab === 'roles') return <>{tabs}
         <div className="section-toolbar"><p className="muted">Kelola role untuk akun web admin. Role baru mengikuti profil akses yang dipilih.</p>
             {isSuperAdmin && <button type="button" className="primary" onClick={()=>open({title:'Tambah role',url:'/admin/roles',initial:{name:'',base_role:'admin'},submitLabel:'Simpan role',fields:[
@@ -69,6 +73,7 @@ export function UserManagement({data, filters, open, auth}: {data: {rows: Rows<U
         </DataTable></section>
     </>;
     return <>{tabs}
+        {isSuperAdmin && <div className="info-line mb-4 flex flex-wrap justify-between gap-3"><span>Akun kantor: kc001–kc028 dan kw001–kw004. Akun yang sudah ada dilewati.</span><button className="secondary" type="button" onClick={()=>open({title:'Buat akun kantor',description:'Buat akun 28 kantor cabang dan 4 kantor wilayah yang aktif, dengan password awal bkkjtg123 dan cakupan kantor masing-masing.',url:'/admin/office-admins',fields:[],submitLabel:'Buat akun kantor'})}><Plus size={16}/>Buat akun kantor</button></div>}
         <div className="section-toolbar">
             <form className="filter-group" onSubmit={event => {event.preventDefault(); search.get('/admin/users', {preserveState: true});}}>
                 <input aria-label="Cari pengguna" placeholder="Cari nama, username, atau email" value={search.data.q} onChange={event => search.setData('q', event.target.value)}/>
