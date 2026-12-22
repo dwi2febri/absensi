@@ -17,6 +17,7 @@ use App\Services\WorkCalendarService;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\LazyCollection;
 use Inertia\Testing\AssertableInertia as Assert;
@@ -26,6 +27,48 @@ use Tests\TestCase;
 class AttendanceRecapTest extends TestCase
 {
     use LazilyRefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Http::fake();
+    }
+
+    public function test_breakdown_code_filter_matches_whole_codes_and_applies_before_pagination_and_export(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-12-22 18:00', 'Asia/Jakarta'));
+        $this->withoutVite();
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $office = Office::factory()->create();
+        app(WorkCalendarService::class)->activate($admin, Shift::create(['name' => 'Reguler', 'start_time' => '07:45', 'end_time' => '16:00', 'grace_minutes' => 0, 'weekdays' => [1, 2, 3, 4, 5]]));
+        foreach (['AA Hadir' => null, 'BB IPC' => 'Izin Pulang Cepat', 'CC IPCAB' => 'Izin Pulang Cepat After Break'] as $name => $leave) {
+            $employee = Employee::factory()->create(['name' => $name, 'office_id' => $office->id]);
+            AttendanceSession::create(['employee_id' => $employee->id, 'work_date' => '2026-12-21', 'status' => 'hadir',
+                'check_in_at' => '2026-12-21 00:45:00', 'check_out_at' => '2026-12-21 09:00:00', 'schedule_snapshot' => [], 'employee_snapshot' => ['office_id' => $office->id]]);
+            if ($leave !== null) {
+                EmployeeRequest::create(['employee_id' => $employee->id, 'office_id' => $office->id, 'approver_id' => $admin->id,
+                    'type' => 'cuti', 'status' => 'approved', 'start_date' => '2026-12-21', 'end_date' => '2026-12-21', 'reason' => 'Izin uji', 'details' => ['leave_type_name' => $leave]]);
+            }
+        }
+        $filters = ['view' => 'breakdown', 'period_month' => '2027-01', 'office_id' => $office->id];
+        $url = fn (array $extra) => '/admin/attendance?'.http_build_query([...$filters, ...$extra]);
+        $this->actingAs($admin)->get($url(['breakdown_code' => 'H']))->assertOk()->assertInertia(fn (Assert $page) => $page->where('data.rows.total', 3));
+        $this->get($url(['breakdown_code' => 'IPC']))->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->where('data.rows.total', 1)->where('data.rows.data.0.name', 'BB IPC')->where('data.rows.data.0.daily_codes.2026-12-21', 'H/IPC'));
+        $this->get($url(['breakdown_code' => 'IPCAB']))->assertOk()->assertInertia(fn (Assert $page) => $page->where('data.rows.total', 1)->where('data.rows.data.0.name', 'CC IPCAB'));
+        $this->get($url(['breakdown_code' => 'SDS']))->assertOk()->assertInertia(fn (Assert $page) => $page->where('data.rows.total', 0));
+        $this->get($url(['breakdown_code' => 'IPC', 'breakdown_codes' => 'single']))->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->where('data.rows.total', 1)->where('data.rows.data.0.name', 'BB IPC')->where('data.rows.data.0.daily_codes.2026-12-21', 'H'));
+        Storage::fake('local');
+        $download = $this->get('/reports/export?'.http_build_query([...$filters, 'breakdown_code' => 'IPC', 'format' => 'xlsx']))->assertOk();
+        $book = IOFactory::load($download->baseResponse->getFile()->getPathname());
+        $this->assertSame('BB IPC', $book->getActiveSheet()->getCell('C6')->getValue());
+        $this->assertSame(6, $book->getActiveSheet()->getHighestRow());
+        $book->disconnectWorksheets();
+        DB::table('leave_types')->insert(['name' => 'Izin Pulang Cepat', 'active' => true, 'breakdown_code' => 'PCUJI']);
+        $this->get($url(['breakdown_code' => 'PCUJI']))->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->where('data.rows.total', 1)->where('data.rows.data.0.daily_codes.2026-12-21', 'H/PCUJI'));
+    }
 
     public function test_work_unit_filter_applies_to_attendance_absence_recap_and_breakdown_export(): void
     {
