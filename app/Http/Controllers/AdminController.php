@@ -76,7 +76,7 @@ class AdminController extends Controller
         }
         $validated = $r->validate([...EmployeeDirectory::FILTER_RULES, 'from' => 'nullable|date_format:Y-m-d', 'to' => 'nullable|date_format:Y-m-d'.($r->filled('from') ? '|after_or_equal:from' : ''), 'similarity_range' => 'nullable|integer|in:0,25,50,75', 'status' => 'nullable|string|max:30', 'per_page' => 'nullable|integer|in:15,25,50,100', 'leave_year' => 'nullable|integer|between:2020,2100', 'calendar_year' => 'nullable|integer|between:2020,2100',
             'storage_tab' => 'nullable|in:documents,requests,registrations,recycle', 'storage_action' => 'nullable|in:check-in,check-out', 'view' => 'nullable|in:recap,breakdown', 'period_month' => 'nullable|date_format:Y-m', 'breakdown_codes' => 'nullable|in:single,all', 'breakdown_code' => ['nullable', 'string', 'max:12', 'regex:/^[A-Z][A-Z0-9]{0,11}$/D'],
-            'selected_request' => 'nullable|integer|min:1', 'request_type' => 'nullable|in:'.implode(',', self::BULK_APPROVAL_TYPES), 'approval_blocked' => 'nullable|boolean', 'audit_action' => 'nullable|string|max:100', 'audit_tab' => 'nullable|in:activity,failed',
+            'selected_request' => 'nullable|integer|min:1', 'request_type' => 'nullable|in:'.implode(',', self::BULK_APPROVAL_TYPES), 'approval_blocked' => 'nullable|boolean', 'audit_action' => 'nullable|string|max:100', 'audit_tab' => 'nullable|in:activity,failed', 'users_tab' => 'nullable|in:roles,users',
         ]);
         $filters = [...$validated, 'from' => $r->input('from') ?: today('Asia/Jakarta')->toDateString(), 'to' => $r->input('to') ?: ($r->input('from') ?: today('Asia/Jakarta')->toDateString())];
         if ($page === 'attendance' && ($filters['view'] ?? null) === 'breakdown') {
@@ -139,7 +139,7 @@ class AdminController extends Controller
             'requests', 'claims', 'overtime' => $this->requestData($r, $ids, $page, $filters),
             'schedules' => ['customSchedules' => DB::table('employee_custom_schedules')->whereNull('stopped_on')->whereIn('employee_id', Employee::whereIn('office_id', $ids)->select('id'))->orderByDesc('id')->paginate(15, ['*'], 'custom_page')->withQueryString(), 'shifts' => Shift::where('assignment_only', false)->orderBy('id')->get(), 'shiftNames' => Shift::withTrashed()->pluck('name', 'id'), 'rows' => WorkSchedule::whereIn('employee_id', Employee::whereIn('office_id', $ids)->select('id'))->orderByDesc('work_date')->paginate(20)->withQueryString(), 'employees' => Employee::whereIn('office_id', $ids)->orderBy('name')->get(['id', 'name', 'nip', 'office_id', 'position', 'active']), 'holidays' => DB::table('holidays')->whereYear('date', $filters['calendar_year'] ?? today('Asia/Jakarta')->year)->orderBy('date')->get(), 'calendarYear' => (int) ($filters['calendar_year'] ?? today('Asia/Jakarta')->year), 'holidaySync' => DB::table('holiday_syncs')->where('year', $filters['calendar_year'] ?? today('Asia/Jakarta')->year)->first(), 'activePattern' => DB::table('weekly_schedule_activations')->where('effective_from', '<=', today('Asia/Jakarta')->toDateString())->orderByDesc('effective_from')->first(), 'canActivateAll' => Access::global($user), 'employeeCount' => Employee::where('active', true)->whereIn('office_id', $ids)->count(), 'flexiblePositions' => Access::admin($user) && Access::global($user) ? app(WorkCalendarService::class)->flexiblePositionSettings() : null, 'assignmentPositions' => Access::admin($user) ? app(WorkCalendarService::class)->assignmentPositionOptions($user) : []],
             'documents' => ['rows' => Document::where(fn ($q) => $q->where(fn ($q) => $q->whereNull('employee_id')->where(fn ($q) => $q->whereNull('office_id')->orWhereIn('office_id', $ids)))->orWhereIn('employee_id', Employee::whereIn('office_id', $ids)->select('id')))->orderByDesc('id')->paginate(15), 'employees' => Employee::whereIn('office_id', $ids)->where('active', true)->orderBy('name')->get(['id', 'name']), 'announcements' => Announcement::where(fn ($q) => $q->whereNull('office_id')->orWhereIn('office_id', $ids))->orderByDesc('id')->get(), 'canDeleteCompanyContent' => Access::admin($user) && Access::global($user)],
-            'users' => ['rows' => User::whereIn('role', ['super_admin', 'admin_sdm', 'admin'])->when(! Access::global($user), fn ($q) => $q->where(fn ($q) => $q->whereIn('id', DB::table('audit_logs')->where('user_id', $user->id)->where('action', 'user.create')->select('subject'))->orWhere('id', $user->id)))->when(! empty($filters['q']), fn ($q) => $q->where(fn ($q) => $q->where('name', 'like', '%'.$filters['q'].'%')->orWhere('username', 'like', '%'.$filters['q'].'%')->orWhere('email', 'like', '%'.$filters['q'].'%')))->orderBy('name')->paginate(20)->withQueryString()],
+            'users' => ['roles' => DB::table('admin_roles')->orderBy('name')->get(['id', 'name', 'base_role']), 'rows' => User::whereIn('role', ['super_admin', 'admin_sdm', 'admin'])->when(! Access::global($user), fn ($q) => $q->where(fn ($q) => $q->whereIn('id', DB::table('audit_logs')->where('user_id', $user->id)->where('action', 'user.create')->select('subject'))->orWhere('id', $user->id)))->when(! empty($filters['q']), fn ($q) => $q->where(fn ($q) => $q->where('name', 'like', '%'.$filters['q'].'%')->orWhere('username', 'like', '%'.$filters['q'].'%')->orWhere('email', 'like', '%'.$filters['q'].'%')))->orderBy('name')->paginate(20)->withQueryString()],
             'audit-logs' => $this->auditData($user, $filters),
             'storage' => app(StorageManager::class)->data($user, $filters),
             'apk-releases' => ['releases' => DB::table('android_releases')->orderByDesc('build_number')->limit(30)->get(['id', 'version', 'build_number', 'notes', 'size', 'sha256', 'created_at'])->map(fn ($release) => [...(array) $release, 'download_url' => route('android.download', ['release' => $release->id])])],
@@ -1219,6 +1219,7 @@ class AdminController extends Controller
     public function user(Request $r): RedirectResponse
     {
         Access::manage($r->user());
+        $customRole = $this->resolveAdminRole($r);
         $roles = $r->user()->role === 'super_admin' ? ['admin', 'admin_sdm'] : ['admin'];
         abort_if($r->has('role') && ! in_array($r->input('role'), $roles, true), 403);
         $data = $r->validate([
@@ -1228,11 +1229,11 @@ class AdminController extends Controller
             'password' => 'required|string|min:12|max:128|confirmed',
             'role' => ['sometimes', 'required', Rule::in($roles)],
         ]);
-        DB::transaction(function () use ($data, $r): void {
+        DB::transaction(function () use ($data, $r, $customRole): void {
             $user = User::create([
                 'name' => $data['name'], 'username' => $data['username'],
                 'email' => $data['email'], 'password' => $data['password'],
-                'role' => $data['role'] ?? 'admin', 'active' => true, 'all_offices' => Access::global($r->user()),
+                'role' => $data['role'] ?? 'admin', 'admin_role_id' => $customRole, 'active' => true, 'all_offices' => Access::global($r->user()),
             ]);
             if (! $user->all_offices) {
                 foreach (Access::officeIds($r->user()) as $officeId) {
@@ -1258,6 +1259,11 @@ class AdminController extends Controller
     {
         $this->authorizeUserEditing($r->user(), $user);
         abort_if($r->hasAny(['all_offices', 'active']), 403);
+        $customRole = null;
+        if ($r->has('role')) {
+            abort_unless($r->user()->role === 'super_admin' && $user->role !== 'super_admin', 403);
+            $customRole = $this->resolveAdminRole($r);
+        }
         if ($r->has('role')) {
             abort_unless($r->user()->role === 'super_admin' && $user->role !== 'super_admin'
                 && in_array($r->input('role'), ['admin', 'admin_sdm'], true), 403);
@@ -1268,12 +1274,42 @@ class AdminController extends Controller
             'email' => ['required', 'email', 'max:255', Rule::unique('users', 'email')->ignore($user->id)],
             'role' => ['sometimes', 'required', Rule::in(['admin', 'admin_sdm'])],
         ]);
+        if (array_key_exists('role', $data)) {
+            $data['admin_role_id'] = $customRole;
+        }
         DB::transaction(function () use ($r, $user, $data): void {
             $user->update($data);
             Access::audit($r->user(), 'user.update', (string) $user->id, $data);
         });
 
         return back()->with('success', 'Data pengguna diperbarui.');
+    }
+
+    public function storeAdminRole(Request $request): RedirectResponse
+    {
+        abort_unless($request->user()->role === 'super_admin', 403);
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:100', Rule::notIn(['Super Admin', 'Admin SDM', 'Admin pemantau', 'super_admin', 'admin_sdm', 'admin', 'pegawai']), Rule::unique('admin_roles')],
+            'base_role' => ['required', Rule::in(['admin', 'admin_sdm'])],
+        ]);
+        DB::transaction(function () use ($request, $data): void {
+            $id = DB::table('admin_roles')->insertGetId([...$data, 'created_at' => now(), 'updated_at' => now()]);
+            Access::audit($request->user(), 'role.create', (string) $id, $data);
+        });
+
+        return back()->with('success', 'Role baru berhasil ditambahkan.');
+    }
+
+    private function resolveAdminRole(Request $request): ?int
+    {
+        if (! is_string($request->input('role')) || ! preg_match('/^custom:([0-9]+)$/D', $request->input('role'), $matches)) {
+            return null;
+        }
+        $role = DB::table('admin_roles')->where('id', (int) $matches[1])->first();
+        abort_unless($role && in_array($role->base_role, $request->user()->role === 'super_admin' ? ['admin', 'admin_sdm'] : ['admin'], true), 403);
+        $request->merge(['role' => $role->base_role]);
+
+        return $role->id;
     }
 
     public function updateUserPassword(Request $r, User $user): RedirectResponse

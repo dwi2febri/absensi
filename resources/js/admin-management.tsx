@@ -4,16 +4,16 @@ import { Plus, Search, ShieldCheck, Pencil, KeyRound } from 'lucide-react';
 import { Badge, DataTable, Field, FormSpec, Pagination, dateTime, labels } from './components';
 import { DateControl, SelectControl } from './controls';
 
-type UserRow = {id: number; name: string; username: string | null; email: string; role: string; active: boolean; all_offices: boolean};
+type UserRow = {id: number; name: string; username: string | null; email: string; role: string; admin_role_id: number | null; active: boolean; all_offices: boolean};
 type Rows<T> = {data: T[]; total: number};
-type Filters = {q?: string; from: string; to: string; audit_action?: string};
+type Filters = {q?: string; from: string; to: string; audit_action?: string; users_tab?: 'roles' | 'users'};
 
-export function UserManagement({data, filters, open, auth}: {data: {rows: Rows<UserRow>}; filters: Filters; open: (form: FormSpec) => void; auth: {user: {id: number; role: string}}}) {
+export function UserManagement({data, filters, open, auth}: {data: {rows: Rows<UserRow>; roles: {id: number; name: string; base_role: string}[]}; filters: Filters; open: (form: FormSpec) => void; auth: {user: {id: number; role: string}}}) {
     const search = useForm({q: filters.q || ''});
     const isSuperAdmin = auth.user.role === 'super_admin';
     const roleField: Field = {
         name: 'role', label: 'Peran', type: 'select', required: true,
-        options: (isSuperAdmin ? ['admin', 'admin_sdm'] : ['admin']).map(role => ({value: role, label: labels[role]})),
+        options: [...(isSuperAdmin ? ['admin', 'admin_sdm'] : ['admin']).map(role => ({value: role, label: labels[role]})), ...data.roles.filter(role => isSuperAdmin || role.base_role === 'admin').map(role => ({value: `custom:${role.id}`, label: role.name}))],
     };
     const addUser = () => {
         const fields: Field[] = [
@@ -38,7 +38,7 @@ export function UserManagement({data, filters, open, auth}: {data: {rows: Rows<U
             title: 'Edit pengguna',
             description: canEditRole ? 'Perbarui identitas dan peran akun admin.' : `Peran akun ${labels[user.role] || user.role}.`,
             method: 'put', url: `/admin/users/${user.id}`,
-            initial: {name: user.name, username: user.username || '', email: user.email, ...(canEditRole ? {role: user.role} : {})},
+            initial: {name: user.name, username: user.username || '', email: user.email, ...(canEditRole ? {role: user.admin_role_id ? `custom:${user.admin_role_id}` : user.role} : {})},
             fields, submitLabel: 'Simpan perubahan',
         });
     };
@@ -51,7 +51,23 @@ export function UserManagement({data, filters, open, auth}: {data: {rows: Rows<U
             {name: 'password_confirmation', label: 'Konfirmasi password baru', type: 'password', required: true},
         ], submitLabel: 'Simpan password',
     });
-    return <>
+    const tabs = <div className="segmented mb-5" role="group" aria-label="Manajemen akun dan role">
+        <button type="button" className={filters.users_tab==='roles'?'selected':''} onClick={()=>router.get('/admin/users',{users_tab:'roles'},{preserveScroll:true})}>Role</button>
+        <button type="button" className={filters.users_tab!=='roles'?'selected':''} onClick={()=>router.get('/admin/users',{users_tab:'users'},{preserveScroll:true})}>Manajemen User</button>
+    </div>;
+    if (filters.users_tab === 'roles') return <>{tabs}
+        <div className="section-toolbar"><p className="muted">Kelola role untuk akun web admin. Role baru mengikuti profil akses yang dipilih.</p>
+            {isSuperAdmin && <button type="button" className="primary" onClick={()=>open({title:'Tambah role',url:'/admin/roles',initial:{name:'',base_role:'admin'},submitLabel:'Simpan role',fields:[
+                {name:'name',label:'Nama role',required:true},
+                {name:'base_role',label:'Profil akses',type:'select',required:true,options:[{value:'admin',label:'Admin pemantau'},{value:'admin_sdm',label:'Admin SDM'}]},
+            ]})}><Plus size={17}/>Tambah role</button>}
+        </div>
+        <section className="panel"><DataTable headers={['Nama role','Profil akses','Jenis']} empty={false}>
+            {['super_admin','admin_sdm','admin'].map(role=><tr key={role}><td><strong>{labels[role]||role}</strong></td><td>{role==='super_admin'?'Seluruh pengelolaan sistem':role==='admin_sdm'?'Pengelolaan data dan pengajuan':'Baca dashboard dan laporan'}</td><td>Bawaan sistem</td></tr>)}
+            {data.roles.map(role=><tr key={role.id}><td><strong>{role.name}</strong></td><td>{labels[role.base_role]||role.base_role}</td><td>Role tambahan</td></tr>)}
+        </DataTable></section>
+    </>;
+    return <>{tabs}
         <div className="section-toolbar">
             <form className="filter-group" onSubmit={event => {event.preventDefault(); search.get('/admin/users', {preserveState: true});}}>
                 <input aria-label="Cari pengguna" placeholder="Cari nama, username, atau email" value={search.data.q} onChange={event => search.setData('q', event.target.value)}/>
@@ -64,7 +80,7 @@ export function UserManagement({data, filters, open, auth}: {data: {rows: Rows<U
             <DataTable headers={['Pengguna', 'Username', 'Email', 'Peran', 'Cakupan', 'Status', 'Tindakan']} empty={!data.rows.data.length}>
                 {data.rows.data.map(user => <tr key={user.id}>
                     <td><strong>{user.name}</strong></td><td>{user.username || '—'}</td><td>{user.email}</td>
-                    <td>{labels[user.role] || user.role}</td><td>{user.role === 'super_admin' || user.all_offices ? 'Seluruh kantor' : 'Kantor yang ditugaskan'}</td>
+                    <td>{data.roles.find(role => role.id === user.admin_role_id)?.name || labels[user.role] || user.role}</td><td>{user.role === 'super_admin' || user.all_offices ? 'Seluruh kantor' : 'Kantor yang ditugaskan'}</td>
                     <td><Badge value={Boolean(user.active)}/></td>
                     <td><div className="flex flex-wrap items-center gap-2">{(auth.user.role === 'super_admin' || user.id === auth.user.id || user.role === 'admin') && <><button type="button" className="secondary" onClick={() => editUser(user)}><Pencil size={15}/>Edit</button><button type="button" className="secondary" onClick={() => changePassword(user)}><KeyRound size={15}/>Ubah password</button></>}{user.role === 'admin' && user.id !== auth.user.id && <button className="text-button" onClick={() => router.patch(`/admin/users/${user.id}/active`, {}, {preserveScroll: true})}>{user.active ? 'Nonaktifkan' : 'Aktifkan'}</button>}</div></td>
                 </tr>)}
