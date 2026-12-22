@@ -220,7 +220,7 @@ class AttendanceCorrectionRequestTest extends TestCase
         $request = EmployeeRequest::create(['employee_id' => $employee->id, 'office_id' => $employee->office_id, 'approver_id' => $admin->id, 'type' => 'koreksi', 'status' => 'submitted', 'start_date' => '2026-12-21', 'end_date' => '2026-12-21', 'duration' => 1, 'reason' => 'Lupa Clock Out', 'details' => ['proposed_check_out' => '2026-12-22T07:50:00+07:00']]);
         $service = app(RequestService::class);
         $this->assertSame([], $service->bulkApprovalCandidates($admin, collect([$request])));
-        $next = AttendanceSession::create(['employee_id' => $employee->id, 'work_date' => '2026-12-22', 'status' => 'hadir', 'check_in_at' => '2026-12-22 09:24:00', 'schedule_snapshot' => $schedule, 'employee_snapshot' => []]);
+        $next = AttendanceSession::create(['employee_id' => $employee->id, 'work_date' => '2026-12-22', 'status' => 'hadir', 'check_in_at' => '2026-12-22 09:24:47', 'schedule_snapshot' => $schedule, 'employee_snapshot' => []]);
         $prepared = app(AttendanceCorrection::class)->prepare($employee, '2026-12-21', $request->details);
         $this->assertNotEmpty($prepared['proposed_check_out']);
         $this->assertSame([$request->id], $service->bulkApprovalCandidates($admin, collect([$request])));

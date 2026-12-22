@@ -163,6 +163,6 @@ class AttendanceCorrection
         }
 
         return AttendanceSession::where('employee_id', $employee->id)->where('work_date', $nextDate)
-            ->where('check_in_at', $recordedExit)->exists();
+            ->whereBetween('check_in_at', [$recordedExit->copy()->startOfMinute(), $recordedExit->copy()->endOfMinute()])->exists();
     }
 }
