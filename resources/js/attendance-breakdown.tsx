@@ -74,7 +74,12 @@ export default function AttendanceBreakdown({data, rows, from, to, cutoff, singl
     return <div className={`grid items-start gap-4 ${legendCollapsed ? 'xl:grid-cols-[minmax(0,1fr)_3rem]' : 'xl:grid-cols-[minmax(0,1fr)_17rem]'}`}>
         <section className="panel min-w-0">
         <div className="panel-heading flex-wrap gap-3">
-            <h2>Rekap breakdown</h2>
+            <div className="flex flex-wrap items-center gap-3">
+                <h2>Rekap breakdown</h2>
+                <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-700" role="status" aria-live="polite">
+                    {new Intl.NumberFormat('id-ID').format(rows.total)} data
+                </span>
+            </div>
             <div className="segmented" role="group" aria-label="Tampilan kode kehadiran">
                 <button type="button" className={singleCode ? 'selected' : ''} aria-pressed={singleCode} onClick={() => !singleCode && onCodeModeChange(true)}>Satu kode</button>
                 <button type="button" className={!singleCode ? 'selected' : ''} aria-pressed={!singleCode} onClick={() => singleCode && onCodeModeChange(false)}>Semua kode</button>
