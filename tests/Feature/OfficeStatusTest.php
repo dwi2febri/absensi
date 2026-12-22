@@ -9,11 +9,32 @@ use App\Models\User;
 use App\Services\EmployeeLocationService;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
 
 class OfficeStatusTest extends TestCase
 {
     use LazilyRefreshDatabase;
+
+    public function test_inactive_head_offices_and_branches_are_excluded_from_filter_choices(): void
+    {
+        $this->withoutVite();
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $active = DB::table('branches')->insertGetId(['code' => '901', 'name' => 'Cabang Aktif']);
+        $inactive = DB::table('branches')->insertGetId(['code' => '902', 'name' => 'Cabang Nonaktif']);
+        Office::factory()->create(['branch_id' => $active, 'type' => 'KC']);
+        $disabled = Office::factory()->create(['branch_id' => $inactive, 'type' => 'KC', 'active' => false]);
+        Office::factory()->create(['branch_id' => $inactive, 'type' => 'KK', 'active' => true]);
+        $head = Office::factory()->create(['type' => 'KP', 'active' => true]);
+        $region = Office::factory()->create(['type' => 'KW', 'active' => false]);
+
+        foreach (['attendance', 'employees'] as $page) {
+            $this->actingAs($admin)->get('/admin/'.$page)->assertOk()->assertInertia(fn (Assert $response) => $response
+                ->where('branches', fn ($branches) => collect($branches)->pluck('id')->sort()->values()->all() === collect([-$head->id, $active])->sort()->values()->all()));
+        }
+        $this->get('/admin/offices')->assertOk()->assertInertia(fn (Assert $response) => $response
+            ->where('offices', fn ($offices) => collect($offices)->contains('id', $disabled->id) && collect($offices)->contains('id', $region->id)));
+    }
 
     public function test_office_can_be_disabled_and_restored_without_erasing_location_settings(): void
     {

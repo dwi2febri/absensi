@@ -89,7 +89,8 @@ class AdminController extends Controller
         $user = $r->user();
         $ids = $reports->offices($user, $filters);
         $offices = Access::scope(Office::query(), $user, 'id')->orderBy('code')->get(['id', 'code', 'name', 'type', 'branch_id', 'active', 'address']);
-        $base = ['page' => $page, 'filters' => $filters, 'branches' => $offices->whereIn('type', ['KP', 'KW'])->map(fn ($office) => ['id' => -$office->id, 'code' => $office->code, 'name' => $office->name])->values()->concat(Branch::whereIn('id', $offices->pluck('branch_id')->filter())->orderBy('code')->get()), 'offices' => $offices, 'isAdmin' => Access::admin($user)];
+        $branchOffices = $offices->where('active', true);
+        $base = ['page' => $page, 'filters' => $filters, 'branches' => $branchOffices->whereIn('type', ['KP', 'KW'])->map(fn ($office) => ['id' => -$office->id, 'code' => $office->code, 'name' => $office->name])->values()->concat(Branch::whereIn('id', $branchOffices->where('type', 'KC')->pluck('branch_id')->filter())->orderBy('code')->get()), 'offices' => $offices, 'isAdmin' => Access::admin($user)];
         $base['canManageLeaveTypes'] = Access::admin($user) && Access::global($user);
         $base['canManageUsers'] = Access::admin($user);
         $base['canManageAndroidReleases'] = Access::admin($user) && Access::global($user);

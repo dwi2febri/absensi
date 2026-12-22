@@ -162,7 +162,7 @@ export default function Admin() {
         setEmployeeHistoryMode(null);
         setDialogFailed(true);
     };
-    const officeOptions=offices.filter((office:any)=>!filters.branch_id||(Number(filters.branch_id)<0?office.id===-Number(filters.branch_id):String(office.branch_id)===String(filters.branch_id))).map((o:any)=>({value:o.id,label:`${o.code} · ${o.name}`}));
+    const officeOptions=offices.filter((office:any)=>office.active).filter((office:any)=>!filters.branch_id||(Number(filters.branch_id)<0?office.id===-Number(filters.branch_id):String(office.branch_id)===String(filters.branch_id))).map((o:any)=>({value:o.id,label:`${o.code} · ${o.name}`}));
     const branchOptions=branches.map((o:any)=>({value:o.id,label:o.name}));
     const employeeOfficeNames = new Map<number, string>(offices.map((office:any) => [
         office.id,
