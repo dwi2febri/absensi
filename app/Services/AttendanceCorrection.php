@@ -105,10 +105,10 @@ class AttendanceCorrection
             if (! $validFields || ! $recorded || ! $original || ! $recorded->equalTo($original)) {
                 ApiError::fail('CLOCK_ADJUSTMENT_UNAVAILABLE', 'Jam yang akan dikoreksi sudah berubah atau jenis koreksi tidak sesuai.', 409);
             }
-        } elseif (! $legacy && (($proposedEntry && $session?->check_in_at) || ($proposedExit && $session?->check_out_at))) {
+        } elseif (! $legacy && (($proposedEntry && $session?->check_in_at) || ($proposedExit && $session?->check_out_at && ! $this->replacesNextShiftClock($employee, $date, $session, $proposedExit)))) {
             if ($fillMissingOnly) {
                 $proposedEntry = $session->check_in_at ? null : $proposedEntry;
-                $proposedExit = $session->check_out_at ? null : $proposedExit;
+                $proposedExit = $session->check_out_at && (! $proposedExit || ! $this->replacesNextShiftClock($employee, $date, $session, $proposedExit)) ? null : $proposedExit;
             }
             if (! $fillMissingOnly || (! $proposedEntry && ! $proposedExit)) {
                 ApiError::fail('CLOCK_ALREADY_RECORDED', $fillMissingOnly
@@ -146,5 +146,23 @@ class AttendanceCorrection
     private function time(?string $value): ?Carbon
     {
         return $value === null ? null : Carbon::parse($value, 'Asia/Jakarta')->utc();
+    }
+
+    private function replacesNextShiftClock(Employee $employee, string $date, AttendanceSession $session, Carbon $proposedExit): bool
+    {
+        $entry = $session->check_in_at;
+        $recordedExit = $session->check_out_at;
+        $schedule = $session->schedule_snapshot ?? [];
+        $overnight = $schedule['overnight_checkout'] ?? (! empty($schedule['flexible']) && mb_strtolower(trim($employee->position ?? '')) === 'satpam');
+        $nextDate = Carbon::parse($date, 'Asia/Jakarta')->addDay()->toDateString();
+        if (! $overnight || ! $entry || ! $recordedExit
+            || $proposedExit->setTimezone('Asia/Jakarta')->toDateString() !== $nextDate
+            || ! $proposedExit->gt($entry) || ! $proposedExit->lt($recordedExit)
+            || ! AttendanceService::clockTimeFitsSchedule($schedule, $proposedExit, $entry)) {
+            return false;
+        }
+
+        return AttendanceSession::where('employee_id', $employee->id)->where('work_date', $nextDate)
+            ->where('check_in_at', $recordedExit)->exists();
     }
 }

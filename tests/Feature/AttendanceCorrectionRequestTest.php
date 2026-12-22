@@ -8,6 +8,8 @@ use App\Models\EmployeeRequest;
 use App\Models\Shift;
 use App\Models\User;
 use App\Models\WorkSchedule;
+use App\Services\AttendanceCorrection;
+use App\Services\RequestService;
 use App\Services\WorkCalendarService;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
@@ -206,5 +208,26 @@ class AttendanceCorrectionRequestTest extends TestCase
         $this->assertSame('08:06', $session->fresh()->check_in_at->setTimezone('Asia/Jakarta')->format('H:i'));
         $this->assertSame('17:00', $session->fresh()->check_out_at->setTimezone('Asia/Jakarta')->format('H:i'));
         $this->assertSame(6, $session->fresh()->late_minutes);
+    }
+
+    public function test_overnight_exit_request_can_replace_exit_that_matches_the_next_shift_entry(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-12-23 12:00:00', 'Asia/Jakarta'));
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $employee = Employee::factory()->create(['position' => 'Satpam']);
+        $schedule = ['start' => '2026-12-21T00:00:00+07:00', 'end' => '2026-12-21T23:59:59+07:00', 'flexible' => true, 'overnight_checkout' => true];
+        $session = AttendanceSession::create(['employee_id' => $employee->id, 'work_date' => '2026-12-21', 'status' => 'hadir', 'check_in_at' => '2026-12-21 10:06:00', 'check_out_at' => '2026-12-22 09:24:00', 'schedule_snapshot' => $schedule, 'employee_snapshot' => []]);
+        $request = EmployeeRequest::create(['employee_id' => $employee->id, 'office_id' => $employee->office_id, 'approver_id' => $admin->id, 'type' => 'koreksi', 'status' => 'submitted', 'start_date' => '2026-12-21', 'end_date' => '2026-12-21', 'duration' => 1, 'reason' => 'Lupa Clock Out', 'details' => ['proposed_check_out' => '2026-12-22T07:50:00+07:00']]);
+        $service = app(RequestService::class);
+        $this->assertSame([], $service->bulkApprovalCandidates($admin, collect([$request])));
+        $next = AttendanceSession::create(['employee_id' => $employee->id, 'work_date' => '2026-12-22', 'status' => 'hadir', 'check_in_at' => '2026-12-22 09:24:00', 'schedule_snapshot' => $schedule, 'employee_snapshot' => []]);
+        $prepared = app(AttendanceCorrection::class)->prepare($employee, '2026-12-21', $request->details);
+        $this->assertNotEmpty($prepared['proposed_check_out']);
+        $this->assertSame([$request->id], $service->bulkApprovalCandidates($admin, collect([$request])));
+        $this->actingAs($admin)->post('/admin/requests/'.$request->id.'/decision', ['decision' => 'approved'])->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertSame('2026-12-22 07:50', $session->fresh()->check_out_at->setTimezone('Asia/Jakarta')->format('Y-m-d H:i'));
+        $this->assertSame('2026-12-22 16:24', $next->fresh()->check_in_at->setTimezone('Asia/Jakarta')->format('Y-m-d H:i'));
+        $this->assertNull($next->fresh()->check_out_at);
+        $this->assertSame('approved', $request->fresh()->status);
     }
 }
