@@ -25,6 +25,10 @@ class EmployeeRequestPolicy
             return false;
         }
 
+        if ($user->role === 'super_admin') {
+            return true;
+        }
+
         return $user->id === $request->approver_id || (
             $user->role === 'admin_sdm'
             && ! in_array($request->type, ['klaim', 'lembur'], true)

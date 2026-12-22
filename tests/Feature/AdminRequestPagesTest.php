@@ -148,6 +148,27 @@ class AdminRequestPagesTest extends TestCase
         $this->assertDatabaseCount('attendance_sessions', 1);
     }
 
+    public function test_super_admin_can_decide_all_request_types_assigned_to_other_approvers(): void
+    {
+        $this->withoutVite();
+        $admin = User::factory()->create(['role' => 'super_admin', 'all_offices' => false]);
+        $sdm = User::factory()->create(['role' => 'admin_sdm']);
+        $employee = Employee::factory()->create();
+        foreach (['cuti', 'sakit', 'izin', 'koreksi', 'klaim', 'lembur'] as $type) {
+            $item = $this->requestFor($sdm, $employee, $type, '2026-12-01', '2026-12-01');
+            $this->assertTrue($admin->can('decide', $item));
+        }
+        $sick = $this->requestFor($sdm, $employee, 'sakit', '2026-12-02', '2026-12-02');
+        $permit = $this->requestFor($sdm, $employee, 'izin', '2026-12-03', '2026-12-03');
+        $this->actingAs($admin)->get('/admin/requests?request_type=sakit')->assertInertia(fn (Assert $page) => $page->where('data.rows.data.0.can_decide', true));
+        $this->post('/admin/requests/'.$sick->id.'/decision', ['decision' => 'approved'])->assertRedirect();
+        $this->post(route('requests.approve-all'), ['confirmed' => true, 'request_ids' => [$permit->id]])->assertRedirect()->assertSessionHas('success');
+        $this->assertSame('approved', $permit->fresh()->status);
+        $this->assertDatabaseHas('approval_actions', ['employee_request_id' => $sick->id, 'user_id' => $admin->id]);
+        $admin->active = false;
+        $this->assertFalse($admin->can('decide', $permit));
+    }
+
     public function test_admin_sdm_cannot_take_over_branch_approvals_or_requests_outside_office_scope(): void
     {
         $admin = User::factory()->create(['role' => 'super_admin']);
