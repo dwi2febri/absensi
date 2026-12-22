@@ -8,12 +8,13 @@ type UserRow = {id: number; name: string; username: string | null; email: string
 type Rows<T> = {data: T[]; total: number};
 type Filters = {q?: string; from: string; to: string; audit_action?: string; users_tab?: 'roles' | 'users'};
 
-export function UserManagement({data, filters, open, auth}: {data: {rows: Rows<UserRow>; roles: {id: number; name: string; base_role: string}[]}; filters: Filters; open: (form: FormSpec) => void; auth: {user: {id: number; role: string}}}) {
+export function UserManagement({data, filters, open, auth}: {data: {rows: Rows<UserRow>; roles?: {id: number; name: string; base_role: string}[]}; filters: Filters; open: (form: FormSpec) => void; auth: {user: {id: number; role: string}}}) {
     const search = useForm({q: filters.q || ''});
+    const roles = Array.isArray(data.roles) ? data.roles : [];
     const isSuperAdmin = auth.user.role === 'super_admin';
     const roleField: Field = {
         name: 'role', label: 'Peran', type: 'select', required: true,
-        options: [...(isSuperAdmin ? ['admin', 'admin_sdm'] : ['admin']).map(role => ({value: role, label: labels[role]})), ...data.roles.filter(role => isSuperAdmin || role.base_role === 'admin').map(role => ({value: `custom:${role.id}`, label: role.name}))],
+        options: [...(isSuperAdmin ? ['admin', 'admin_sdm'] : ['admin']).map(role => ({value: role, label: labels[role]})), ...roles.filter(role => isSuperAdmin || role.base_role === 'admin').map(role => ({value: `custom:${role.id}`, label: role.name}))],
     };
     const addUser = () => {
         const fields: Field[] = [
@@ -64,7 +65,7 @@ export function UserManagement({data, filters, open, auth}: {data: {rows: Rows<U
         </div>
         <section className="panel"><DataTable headers={['Nama role','Profil akses','Jenis']} empty={false}>
             {['super_admin','admin_sdm','admin'].map(role=><tr key={role}><td><strong>{labels[role]||role}</strong></td><td>{role==='super_admin'?'Seluruh pengelolaan sistem':role==='admin_sdm'?'Pengelolaan data dan pengajuan':'Baca dashboard dan laporan'}</td><td>Bawaan sistem</td></tr>)}
-            {data.roles.map(role=><tr key={role.id}><td><strong>{role.name}</strong></td><td>{labels[role.base_role]||role.base_role}</td><td>Role tambahan</td></tr>)}
+            {roles.map(role=><tr key={role.id}><td><strong>{role.name}</strong></td><td>{labels[role.base_role]||role.base_role}</td><td>Role tambahan</td></tr>)}
         </DataTable></section>
     </>;
     return <>{tabs}
@@ -80,7 +81,7 @@ export function UserManagement({data, filters, open, auth}: {data: {rows: Rows<U
             <DataTable headers={['Pengguna', 'Username', 'Email', 'Peran', 'Cakupan', 'Status', 'Tindakan']} empty={!data.rows.data.length}>
                 {data.rows.data.map(user => <tr key={user.id}>
                     <td><strong>{user.name}</strong></td><td>{user.username || '—'}</td><td>{user.email}</td>
-                    <td>{data.roles.find(role => role.id === user.admin_role_id)?.name || labels[user.role] || user.role}</td><td>{user.role === 'super_admin' || user.all_offices ? 'Seluruh kantor' : 'Kantor yang ditugaskan'}</td>
+                    <td>{roles.find(role => role.id === user.admin_role_id)?.name || labels[user.role] || user.role}</td><td>{user.role === 'super_admin' || user.all_offices ? 'Seluruh kantor' : 'Kantor yang ditugaskan'}</td>
                     <td><Badge value={Boolean(user.active)}/></td>
                     <td><div className="flex flex-wrap items-center gap-2">{(auth.user.role === 'super_admin' || user.id === auth.user.id || user.role === 'admin') && <><button type="button" className="secondary" onClick={() => editUser(user)}><Pencil size={15}/>Edit</button><button type="button" className="secondary" onClick={() => changePassword(user)}><KeyRound size={15}/>Ubah password</button></>}{user.role === 'admin' && user.id !== auth.user.id && <button className="text-button" onClick={() => router.patch(`/admin/users/${user.id}/active`, {}, {preserveScroll: true})}>{user.active ? 'Nonaktifkan' : 'Aktifkan'}</button>}</div></td>
                 </tr>)}
