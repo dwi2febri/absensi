@@ -214,7 +214,8 @@ class ReportService
                     $officeName = $offices[$officeId];
                     $counts['work_days']++;
                     $leave = $date <= $today ? $employeeLeave->first(fn (EmployeeRequest $item): bool => $item->start_date <= $date && $item->end_date >= $date) : null;
-                    $metrics = AttendanceService::workdayMetrics($employee, $day, $session, $leave?->type, $now, $latestRegistrationDate);
+                    $permissionCode = AttendanceBreakdown::partialPermission($leave, $leaveTypesById);
+                    $metrics = AttendanceService::workdayMetrics($employee, $day, $session, $leave?->type, $now, $latestRegistrationDate, $permissionCode);
                     foreach ($metrics as $metric) {
                         $counts[$metric]++;
                     }
@@ -230,6 +231,12 @@ class ReportService
                             }
                         } else {
                             $codes = array_map(fn (string $metric): string => AttendanceBreakdown::CODES[$metric], $metrics);
+                            if ($permissionCode !== null && $status === 'attendance_days') {
+                                $permission = AttendanceBreakdown::requestCode($leave->type, $leave, $leaveTypesById);
+                                if ($permission !== null) {
+                                    $codes[] = $permission;
+                                }
+                            }
                             $dailyCodes[$date] = $singleBreakdownCode ? $codes[0] : implode('/', $codes);
                         }
                     }
@@ -241,6 +248,12 @@ class ReportService
                         [$late, $early] = $status === 'attendance_days' && $session
                             ? AttendanceService::timingMinutes($this->calendar->snapshot($day), $session->check_in_at, $session->check_out_at)
                             : [0, 0];
+                        if (in_array($permissionCode, ['IDT', 'IDTBB'], true)) {
+                            $late = 0;
+                        }
+                        if (in_array($permissionCode, ['IPC', 'IPCAB'], true)) {
+                            $early = 0;
+                        }
                         $recapDays[] = [
                             'date' => $date, 'office' => $officeName, 'status' => $status,
                             'session_id' => $session?->id, 'check_in_at' => $session?->check_in_at, 'check_out_at' => $session?->check_out_at,

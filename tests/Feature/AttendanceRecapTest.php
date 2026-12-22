@@ -10,6 +10,7 @@ use App\Models\Shift;
 use App\Models\User;
 use App\Models\WorkSchedule;
 use App\Services\AttendanceBreakdown;
+use App\Services\AttendanceService;
 use App\Services\ReportService;
 use App\Services\ReportWriter;
 use App\Services\WorkCalendarService;
@@ -25,6 +26,55 @@ use Tests\TestCase;
 class AttendanceRecapTest extends TestCase
 {
     use LazilyRefreshDatabase;
+
+    public function test_approved_partial_permissions_combine_with_attendance_in_summary_breakdown_and_excel(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-12-20 18:00', 'Asia/Jakarta'));
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $employee = Employee::factory()->create();
+        app(WorkCalendarService::class)->activate($admin, Shift::create(['name' => 'Reguler', 'start_time' => '07:45', 'end_time' => '16:00', 'grace_minutes' => 0, 'weekdays' => [1, 2, 3, 4, 5, 6]]));
+        foreach ([
+            ['07', 'IPC', '00:45', '07:00', 'approved'],
+            ['08', 'IDT', '02:00', '09:00', 'approved'],
+            ['09', 'IDT', '02:00', '07:00', 'approved'],
+            ['10', 'IPC', '02:00', '07:00', 'approved'],
+            ['11', 'IDT', '02:00', '07:00', 'submitted'],
+            ['12', 'IDT', null, '09:00', 'approved'],
+            ['14', 'IPC', null, null, 'approved'],
+        ] as [$day, $code, $entry, $exit, $approval]) {
+            $date = '2026-12-'.$day;
+            EmployeeRequest::create(['employee_id' => $employee->id, 'office_id' => $employee->office_id, 'approver_id' => $admin->id,
+                'type' => 'cuti', 'status' => $approval, 'start_date' => $date, 'end_date' => $date, 'reason' => 'Izin uji',
+                'details' => ['leave_type_name' => $code === 'IPC' ? 'Izin Pulang Cepat' : 'Izin Datang Terlambat']]);
+            if ($entry !== null || $exit !== null) {
+                AttendanceSession::create(['employee_id' => $employee->id, 'work_date' => $date, 'status' => $day === '07' ? 'cuti' : 'hadir',
+                    'check_in_at' => $entry ? $date.' '.$entry.':00' : null, 'check_out_at' => $exit ? $date.' '.$exit.':00' : null,
+                    'schedule_snapshot' => [], 'employee_snapshot' => ['office_id' => $employee->office_id]]);
+            }
+        }
+        $filters = ['view' => 'breakdown', 'from' => '2026-12-07', 'to' => '2026-12-14', 'employee_id' => $employee->id, 'cutoff_day' => 20];
+        $reports = app(ReportService::class);
+        $rows = $reports->attendanceRecap($admin, $filters);
+        $row = $rows->sole();
+        $this->assertSame(['2026-12-07' => 'H/IPC', '2026-12-08' => 'H/IDT', '2026-12-09' => 'H/EO/IDT',
+            '2026-12-10' => 'H/LI/IPC', '2026-12-11' => 'H/LI/EO', '2026-12-12' => 'H/NCI/IDT', '2026-12-14' => 'IPC'], $row['daily_codes']);
+        $summary = app(AttendanceService::class)->summary($employee, $filters['from'], $filters['to']);
+        foreach (['attendance_days' => 6, 'cuti' => 1, 'late_clock_in' => 2, 'early_clock_out' => 2, 'no_clock_in' => 1] as $metric => $expected) {
+            $this->assertSame($expected, $row[$metric]);
+            $this->assertSame($expected, isset($summary['dates'][$metric]) ? count($summary['dates'][$metric]) : count(array_filter($summary['day_statuses'], fn (string $status): bool => $status === $metric)));
+        }
+        $single = $reports->attendanceRecap($admin, [...$filters, 'breakdown_codes' => 'single'])->sole();
+        $this->assertSame('H', $single['daily_codes']['2026-12-08']);
+        $disk = Storage::fake('local');
+        app(ReportWriter::class)->write($admin, $filters, 'xlsx', $disk->path('partial.xlsx'), $rows);
+        $book = IOFactory::load($disk->path('partial.xlsx'));
+        $this->assertSame('H/IPC', $book->getActiveSheet()->getCell('I6')->getValue());
+        $this->assertSame('H/IDT', $book->getActiveSheet()->getCell('J6')->getValue());
+        $book->disconnectWorksheets();
+        DB::table('leave_types')->insert(['name' => 'Izin Datang Terlambat', 'active' => true, 'breakdown_code' => 'DTUJI']);
+        $custom = $reports->attendanceRecap($admin, $filters)->sole();
+        $this->assertSame('H/DTUJI', $custom['daily_codes']['2026-12-08']);
+    }
 
     public function test_breakdown_reads_the_current_leave_code_for_an_existing_approved_request(): void
     {

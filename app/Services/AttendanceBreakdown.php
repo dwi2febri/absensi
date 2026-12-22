@@ -55,6 +55,18 @@ class AttendanceBreakdown
         return $request;
     }
 
+    public static function partialPermission(?EmployeeRequest $request, array $types): ?string
+    {
+        if ($request === null || ! in_array($request->type, ['cuti', 'izin'], true)) {
+            return null;
+        }
+        $details = $request->details ?? [];
+        $name = $types[(int) ($details['leave_type_id'] ?? 0)]->name ?? $details['leave_type_name'] ?? '';
+        $code = self::defaultRequestCode($name) ?? strtoupper((string) ($details['ruang_hadir_type'] ?? ''));
+
+        return in_array($code, ['IPC', 'IPCAB', 'IDT', 'IDTBB'], true) ? $code : null;
+    }
+
     public static function requestCode(string $status, ?EmployeeRequest $request, array $types): ?string
     {
         $details = $request?->details ?? [];

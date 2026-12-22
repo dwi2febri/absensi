@@ -175,7 +175,7 @@ class AttendanceService
         foreach ($schedules as $schedule) {
             $date = $schedule['work_date'];
             $leave = $excused->first(fn (EmployeeRequest $request): bool => $request->start_date <= $date && $request->end_date >= $date);
-            $metrics = self::workdayMetrics($employee, $schedule, $sessions->get($date), $leave?->type, $now, self::HISTORICAL_REGISTRATION_CUTOFF);
+            $metrics = self::workdayMetrics($employee, $schedule, $sessions->get($date), $leave?->type, $now, self::HISTORICAL_REGISTRATION_CUTOFF, AttendanceBreakdown::partialPermission($leave, $leaveTypes));
             $status = $dayStatuses[$date] = $metrics[0];
             if (in_array($status, ['cuti', 'sakit'], true)) {
                 $request = $leave?->type === $status ? $leave : $excused->first(
@@ -198,7 +198,7 @@ class AttendanceService
     /** @param array{work_date: string, end_time: string, start_time: string, flexible?: bool, overnight_checkout?: bool} $schedule
      * @return list<string>
      */
-    public static function workdayMetrics(Employee $employee, array $schedule, ?AttendanceSession $session, ?string $approvedLeave, Carbon $now, ?string $latestRegistrationDate = null): array
+    public static function workdayMetrics(Employee $employee, array $schedule, ?AttendanceSession $session, ?string $approvedLeave, Carbon $now, ?string $latestRegistrationDate = null, ?string $permissionCode = null): array
     {
         $date = $schedule['work_date'];
         $today = $now->toDateString();
@@ -206,21 +206,22 @@ class AttendanceService
             return ['unrecorded'];
         }
 
-        if (in_array($session?->status, ['cuti', 'sakit', 'izin'], true)) {
+        $partialAttendance = $permissionCode !== null && ($session?->check_in_at || $session?->check_out_at);
+        if (! $partialAttendance && in_array($session?->status, ['cuti', 'sakit', 'izin'], true)) {
             return [$session->status === 'cuti' && $approvedLeave === 'sakit' ? 'sakit' : $session->status];
         }
-        if ($approvedLeave !== null) {
+        if (! $partialAttendance && $approvedLeave !== null) {
             return [$approvedLeave];
         }
-        if ($session && $session->status !== 'alpha' && ($session->check_in_at || $session->check_out_at
+        if ($session && ($partialAttendance || $session->status !== 'alpha') && ($session->check_in_at || $session->check_out_at
             || ($session->schedule_snapshot['source'] ?? null) === 'import_presence')) {
             $scheduledShift = app(WorkCalendarService::class)->snapshot($schedule);
             [$late, $early] = self::timingMinutes($scheduledShift, $session->check_in_at, $session->check_out_at);
             $metrics = ['attendance_days'];
-            if ($late > 0) {
+            if ($late > 0 && ! in_array($permissionCode, ['IDT', 'IDTBB'], true)) {
                 $metrics[] = 'late_clock_in';
             }
-            if ($early > 0) {
+            if ($early > 0 && ! in_array($permissionCode, ['IPC', 'IPCAB'], true)) {
                 $metrics[] = 'early_clock_out';
             }
             if ($session->check_in_at === null && $session->check_out_at !== null) {
