@@ -6,7 +6,7 @@ import { DateControl, SelectControl } from './controls';
 import AdminConfiguration, { type AdminConfigurationData } from './admin-configuration';
 
 type UserRow = {id: number; name: string; username: string | null; email: string; role: string; admin_role_id: number | null; active: boolean; all_offices: boolean};
-type Rows<T> = {data: T[]; total: number};
+type Rows<T> = {data: T[]; total: number; from?: number | null};
 type Filters = {q?: string; from: string; to: string; audit_action?: string; users_tab?: 'roles' | 'users' | 'menus' | 'approvals'};
 
 export function UserManagement({data, filters, open, auth}: {data: {rows: Rows<UserRow>} & AdminConfigurationData; filters: Filters; open: (form: FormSpec) => void; auth: {user: {id: number; role: string}}}) {
@@ -82,8 +82,9 @@ export function UserManagement({data, filters, open, auth}: {data: {rows: Rows<U
         </div>
         <div className="info-line"><ShieldCheck size={17}/>Admin pemantau dapat membaca dashboard dan laporan. Pengelolaan data dilakukan Admin SDM dan Super Admin.</div>
         <section className="panel">
-            <DataTable headers={['Pengguna', 'Username', 'Email', 'Peran', 'Cakupan', 'Status', 'Tindakan']} empty={!data.rows.data.length}>
-                {data.rows.data.map(user => <tr key={user.id}>
+            <DataTable headers={['No', 'Pengguna', 'Username', 'Email', 'Peran', 'Cakupan', 'Status', 'Tindakan']} empty={!data.rows.data.length}>
+                {data.rows.data.map((user, index) => <tr key={user.id}>
+                    <td>{(data.rows.from ?? 1) + index}</td>
                     <td><strong>{user.name}</strong></td><td>{user.username || '—'}</td><td>{user.email}</td>
                     <td>{roles.find(role => role.id === user.admin_role_id)?.name || labels[user.role] || user.role}</td><td>{user.role === 'super_admin' || user.all_offices ? 'Seluruh kantor' : 'Kantor yang ditugaskan'}</td>
                     <td><Badge value={Boolean(user.active)}/></td>

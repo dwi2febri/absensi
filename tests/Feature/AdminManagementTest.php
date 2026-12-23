@@ -18,6 +18,20 @@ class AdminManagementTest extends TestCase
 {
     use LazilyRefreshDatabase;
 
+    public function test_users_are_ordered_by_creation_time_with_continuous_pagination(): void
+    {
+        $this->withoutVite();
+        $admin = User::factory()->create(['role' => 'super_admin', 'created_at' => '2025-01-01 00:00:00']);
+        $accounts = [];
+        for ($day = 1; $day <= 22; $day++) {
+            $accounts[] = User::factory()->create(['role' => 'admin', 'name' => sprintf('User %02d', 23 - $day), 'created_at' => sprintf('2026-01-%02d 08:00:00', $day)]);
+        }
+        $this->actingAs($admin)->get('/admin/users')->assertInertia(fn (Assert $page) => $page
+            ->where('data.rows.from', 1)->where('data.rows.data.0.id', $admin->id)->where('data.rows.data.1.id', $accounts[0]->id));
+        $this->get('/admin/users?page=2')->assertInertia(fn (Assert $page) => $page
+            ->where('data.rows.from', 21)->where('data.rows.data.0.id', $accounts[19]->id)->where('data.rows.data.2.id', $accounts[21]->id));
+    }
+
     public function test_admin_creates_only_read_only_admin_accounts_and_audits_without_password(): void
     {
         $this->withoutVite();
