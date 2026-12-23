@@ -7,7 +7,9 @@ use App\Services\AdminAccessSettings;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class AdminConfigurationController extends Controller
 {
@@ -15,7 +17,27 @@ class AdminConfigurationController extends Controller
     {
         abort_unless($request->user()->role === 'super_admin', 403);
         $roles = ['admin', 'admin_sdm', ...DB::table('admin_roles')->pluck('id')->map(fn ($id) => 'custom:'.$id)->all()];
-        $section = $request->validate(['section' => ['required', Rule::in(['menus', 'approvals'])]])['section'];
+        $section = $request->validate(['section' => ['required', Rule::in(['menus', 'approvals', 'approval_flows'])]])['section'];
+        if ($section === 'approval_flows') {
+            $names = ['Admin SDM', 'Admin pemantau', 'Kantor Cabang', 'Kantor Wilayah', ...DB::table('admin_roles')->pluck('name')->all()];
+            $data = $request->validate([
+                'id' => 'nullable|string|max:64', 'name' => 'required|string|max:100',
+                'applicant' => ['required', Rule::in(['branch_head', 'branch_staff', 'position'])],
+                'position' => 'required_if:applicant,position|nullable|string|max:255',
+                'steps' => 'required|array|list|min:1|max:8', 'steps.*' => ['required', 'string', 'distinct', Rule::in($names)],
+                'active' => ['sometimes', Rule::in([false, 0, '0'])],
+            ]);
+            abort_if(! empty($data['id']) && ! isset($settings->values()['approval_flows'][$data['id']]), 404);
+            if (end($data['steps']) !== 'Admin SDM') {
+                throw ValidationException::withMessages(['steps' => 'Persetujuan akhir harus Admin SDM.']);
+            }
+            $id = $data['id'] ?? (string) Str::uuid();
+            $value = ['id' => $id, 'name' => $data['name'], 'applicant' => $data['applicant'], 'position' => $data['applicant'] === 'position' ? $data['position'] : null, 'steps' => $data['steps'], 'active' => false];
+            $settings->save('approval_flows', $value, $id);
+            Access::audit($request->user(), 'approval-flow.save', $id, $value);
+
+            return back()->with('success', 'Alur approval disimpan sebagai nonaktif.');
+        }
         if ($section === 'menus') {
             if ($request->has('menu_matrix')) {
                 $data = $request->validate(['menu_matrix' => ['required', 'array:'.implode(',', $roles)], ...collect($roles)->mapWithKeys(fn ($role) => ['menu_matrix.'.$role => 'present|array|list', 'menu_matrix.'.$role.'.*' => ['required', 'distinct', Rule::in(array_keys(AdminAccessSettings::MENUS))]])->all()]);

@@ -44,6 +44,29 @@ class AdminAccessSettingsTest extends TestCase
         $this->put('/admin/user-settings', ['section' => 'menus', 'menu_matrix' => $matrix])->assertSessionHasErrors('menu_matrix');
     }
 
+    public function test_super_admin_can_add_and_edit_inactive_approval_flows(): void
+    {
+        $this->withoutVite();
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $payload = ['section' => 'approval_flows', 'name' => 'Alur Satpam', 'applicant' => 'position', 'position' => 'Satpam', 'steps' => ['Kantor Cabang', 'Admin SDM']];
+        $this->actingAs($admin)->put('/admin/user-settings', $payload)->assertRedirect()->assertSessionHasNoErrors();
+        $settings = app(AdminAccessSettings::class);
+        $flow = collect($settings->values()['approval_flows'])->firstWhere('name', 'Alur Satpam');
+        $this->assertNotNull($flow);
+        $this->assertFalse($flow['active']);
+        $this->put('/admin/user-settings', [...$payload, 'id' => $flow['id'], 'name' => 'Satpam revisi', 'steps' => ['Kantor Wilayah', 'Admin SDM']])->assertSessionHasNoErrors();
+        $this->assertSame(['Kantor Wilayah', 'Admin SDM'], $settings->values()['approval_flows'][$flow['id']]['steps']);
+        $this->assertCount(3, $settings->values()['approval_flows']);
+        $this->get('/admin/users?users_tab=approvals')->assertInertia(fn (Assert $page) => $page->where('data.adminSettings.approval_flows.'.$flow['id'].'.name', 'Satpam revisi'));
+        $this->put('/admin/user-settings', [...$payload, 'active' => true])->assertSessionHasErrors('active');
+        $this->put('/admin/user-settings', [...$payload, 'steps' => ['Kantor Cabang']])->assertSessionHasErrors('steps');
+        $this->put('/admin/user-settings', [...$payload, 'steps' => ['Palsu', 'Admin SDM']])->assertSessionHasErrors('steps.0');
+        $this->put('/admin/user-settings', [...$payload, 'id' => 'default'])->assertNotFound();
+        $monitor = User::factory()->create(['role' => 'admin']);
+        $this->actingAs($monitor)->put('/admin/user-settings', $payload)->assertForbidden();
+        $this->assertSame('admin_sdm', $settings->values()['approvals']['cuti']);
+    }
+
     public function test_settings_and_account_provisioning_are_super_admin_only(): void
     {
         foreach (['pegawai', 'admin', 'admin_sdm'] as $role) {

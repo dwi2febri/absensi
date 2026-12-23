@@ -17,7 +17,10 @@ class AdminAccessSettings
     {
         $value = DB::table('application_settings')->where('key', 'admin_access')->value('value');
 
-        return array_replace(['menus' => []], $value ? json_decode($value, true, 512, JSON_THROW_ON_ERROR) : [], ['approvals' => array_fill_keys(array_keys(self::REQUESTS), 'admin_sdm')]);
+        return array_replace(['menus' => [], 'approval_flows' => [
+            'branch-head' => ['id' => 'branch-head', 'name' => 'Kepala Cabang', 'applicant' => 'branch_head', 'position' => null, 'steps' => ['Kantor Wilayah', 'Admin SDM'], 'active' => false],
+            'branch-staff' => ['id' => 'branch-staff', 'name' => 'Staf KC / kantor kas', 'applicant' => 'branch_staff', 'position' => null, 'steps' => ['Kantor Cabang', 'Admin SDM'], 'active' => false],
+        ]], $value ? json_decode($value, true, 512, JSON_THROW_ON_ERROR) : [], ['approvals' => array_fill_keys(array_keys(self::REQUESTS), 'admin_sdm')]);
     }
 
     public function save(string $section, array $value, ?string $role = null): void
@@ -26,8 +29,8 @@ class AdminAccessSettings
             DB::table('application_settings')->insertOrIgnore(['key' => 'admin_access', 'value' => '{}', 'created_at' => now(), 'updated_at' => now()]);
             DB::table('application_settings')->where('key', 'admin_access')->lockForUpdate()->first();
             $settings = $this->values();
-            if ($section === 'menus' && $role !== null) {
-                $settings['menus'][$role] = $value;
+            if (in_array($section, ['menus', 'approval_flows'], true) && $role !== null) {
+                $settings[$section][$role] = $value;
             } else {
                 $settings[$section] = $value;
             }
