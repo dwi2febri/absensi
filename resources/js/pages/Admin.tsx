@@ -269,7 +269,8 @@ function AttendancePercentageBadge({present, total}: {present: number; total: nu
     </span>;
 }
 
-function BranchTable({rows}: {rows: {id: number; name: string; total: number; present: number; late: number; leave: number; missing: number}[]}) {
+function BranchTable({rows: allRows}: {rows: {id: number; name: string; total: number; present: number; late: number; leave: number; missing: number}[]}) {
+    const rows = allRows.filter(row => row.total > 0);
     return (
         <div className="dashboard-branch-table">
             <DataTable headers={['Cabang','Pegawai','Hadir','Terlambat','Cuti / sakit / izin','Belum absen','Persentase kehadiran']}
