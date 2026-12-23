@@ -24,6 +24,16 @@ return Application::configure(basePath: dirname(__DIR__))
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->respond(function (Response $response, Throwable $exception, Request $request): Response {
+            $code = $response->getStatusCode();
+            if (in_array($code, [403, 404, 500, 502, 503, 504], true) && ! $request->is('api/*') && ! $request->expectsJson()
+                && ($code < 500 || ! config('app.debug'))) {
+                $pages = json_decode(file_get_contents(public_path('errors/messages.json')), true, 512, JSON_THROW_ON_ERROR);
+                $response->setContent(view('errors.semar', ['code' => (string) $code, 'page' => $pages[$code]])->render());
+                $response->headers->set('Content-Type', 'text/html; charset=UTF-8');
+                $response->headers->set('Cache-Control', 'no-store');
+
+                return $response;
+            }
             if ($response->getStatusCode() !== 419 || $request->is('api/*') || $request->expectsJson() || ! $request->hasSession()) {
                 return $response;
             }

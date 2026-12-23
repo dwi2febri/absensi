@@ -1,3 +1,4 @@
+import ErrorScreen from './error-screen';
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 
 type Props = { children: ReactNode; onDismiss?: () => void };
@@ -24,10 +25,6 @@ export default class AdminErrorBoundary extends Component<Props, { failed: boole
         if (!this.state.failed) return this.props.children;
         if (this.props.onDismiss) return null;
 
-        return <main role="alert" style={{ maxWidth: 560, margin: '15vh auto', padding: 24 }}>
-            <h1>Halaman belum dapat ditampilkan</h1>
-            <p>Terjadi gangguan tampilan. Muat ulang halaman untuk melanjutkan.</p>
-            <button type="button" className="primary" onClick={() => window.location.reload()}>Muat ulang halaman</button>
-        </main>;
+        return <ErrorScreen code="500"/>;
     }
 }

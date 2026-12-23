@@ -25,7 +25,7 @@ class ExampleTest extends TestCase
             ->assertHeader('Cache-Control', 'must-revalidate, no-cache, no-store, private')
             ->assertHeader('Service-Worker-Allowed', '/')
             ->assertHeader('X-Content-Type-Options', 'nosniff')
-            ->assertSee('Tidak ada koneksi', false)->assertSee('Periksa koneksi jaringan Anda.', false);
+            ->assertSee('Koneksi terputus', false)->assertSee('Periksa koneksi jaringan Anda, lalu coba lagi.', false);
         $this->get('/')->assertOk()->assertSee('/pwa/service-worker?v=offline-v2', false)
             ->assertSee("updateViaCache: 'none'", false);
     }
