@@ -2,6 +2,7 @@ import React, {useState, useEffect, useRef} from 'react';
 import {createPortal} from 'react-dom';
 import { useForm } from '@inertiajs/react';
 import { Badge, DataTable } from './components';
+import { SelectControl } from './controls';
 import { ChevronsRight, Plus, Pencil, X, ArrowUp, ArrowDown, Trash2 } from 'lucide-react';
 
 type ApprovalFlow = {id: string; name: string; applicant: string; position: string | null; steps: string[]; active: boolean};
@@ -10,6 +11,7 @@ export type AdminConfigurationData = {
     roles?: {id: number; name: string; base_role: string}[];
     adminSettings?: {menus: Record<string, string[]>; approvals: Record<string, string>; approval_flows?: Record<string, ApprovalFlow>} | null;
     menuOptions?: Record<string, string>;
+    positionOptions?: string[];
     requestTypes?: Record<string, string>;
 };
 
@@ -36,7 +38,7 @@ export default function AdminConfiguration({data, tab, canEdit}: {data: AdminCon
                     <td><Badge value={flow.active}/></td><td>{flow.id === 'default' ? <span className="muted">Default</span> : <button type="button" className="secondary" onClick={()=>setEditing(flow)}><Pencil size={15}/>Ubah</button>}</td>
                 </tr>)}
             </DataTable>
-            {editing !== undefined && <ApprovalFlowEditor key={editing?.id ?? 'new'} flow={editing} roles={stepRoles} onClose={()=>setEditing(undefined)}/>}
+            {editing !== undefined && <ApprovalFlowEditor key={editing?.id ?? 'new'} flow={editing} roles={stepRoles} positions={data.positionOptions ?? []} onClose={()=>setEditing(undefined)}/>}
         </section>;
     }
     return <section className="panel"><form onSubmit={event => {event.preventDefault(); form.put('/admin/user-settings', {preserveScroll: true});}}>
@@ -55,7 +57,7 @@ export default function AdminConfiguration({data, tab, canEdit}: {data: AdminCon
     </form></section>;
 }
 
-function ApprovalFlowEditor({flow, roles, onClose}: {flow: ApprovalFlow | null; roles: string[]; onClose: ()=>void}) {
+function ApprovalFlowEditor({flow, roles, positions, onClose}: {flow: ApprovalFlow | null; roles: string[]; positions: string[]; onClose: ()=>void}) {
     const ref = useRef<HTMLDialogElement>(null);
     const form = useForm({section: 'approval_flows', id: flow?.id ?? null, name: flow?.name ?? '', applicant: flow?.applicant ?? 'branch_staff', position: flow?.position ?? '', steps: flow?.steps ?? ['Kantor Cabang', 'Admin SDM']});
     useEffect(()=>{ref.current?.showModal();},[]);
@@ -65,7 +67,7 @@ function ApprovalFlowEditor({flow, roles, onClose}: {flow: ApprovalFlow | null; 
             <div className="mb-5 flex items-center justify-between"><h2>{flow ? 'Ubah alur approval' : 'Tambah alur approval'}</h2><button aria-label="Tutup" type="button" className="icon-button" onClick={onClose} disabled={form.processing}><X size={20}/></button></div>
             <label className="mb-4 block">Nama alur<input required maxLength={100} className="mt-1 w-full" value={form.data.name} onChange={event=>form.setData('name',event.target.value)}/></label>
             <label className="mb-4 block">Kriteria pengaju<select className="mt-1 w-full" value={form.data.applicant} onChange={event=>form.setData('applicant',event.target.value)}><option value="branch_head">Kepala Cabang</option><option value="branch_staff">Staf KC / kantor kas</option><option value="position">Jabatan tertentu</option></select></label>
-            {form.data.applicant==='position' && <label className="mb-4 block">Nama jabatan<input required maxLength={255} className="mt-1 w-full" value={form.data.position} onChange={event=>form.setData('position',event.target.value)}/></label>}
+            {form.data.applicant==='position' && <label className="mb-4 block">Nama jabatan<SelectControl label="Nama jabatan" required placeholder="Pilih jabatan" value={form.data.position} onChange={value=>form.setData('position',String(value))} options={[...new Set([...positions, ...(flow?.position ? [flow.position] : [])])].map(position=>({value:position,label:position}))}/></label>}
             <p className="mb-2 font-medium">Urutan persetujuan</p>
             <ol className="grid gap-3">{form.data.steps.map((step,index)=><li key={index} className="flex items-center gap-2"><span>{index+1}.</span><select aria-label={`Role tahap ${index+1}`} disabled={index===form.data.steps.length-1} className="min-w-0 flex-1" value={step} onChange={event=>form.setData('steps',form.data.steps.map((value,i)=>i===index?event.target.value:value))}>{[...new Set([...roles,'Admin SDM',step])].map(role=><option key={role}>{role}</option>)}</select>{index<form.data.steps.length-1 && <><button type="button" className="icon-button" aria-label="Naikkan tahap" disabled={index===0} onClick={()=>move(index,-1)}><ArrowUp size={16}/></button><button type="button" className="icon-button" aria-label="Turunkan tahap" disabled={index>=form.data.steps.length-2} onClick={()=>move(index,1)}><ArrowDown size={16}/></button><button type="button" className="icon-button" aria-label="Hapus tahap" onClick={()=>form.setData('steps',form.data.steps.filter((_,i)=>i!==index))}><Trash2 size={16}/></button></>}</li>)}</ol>
             <button type="button" className="secondary mt-3" disabled={form.data.steps.length>=8 || !roles.length} onClick={()=>form.setData('steps',[...form.data.steps.slice(0,-1),roles[0],'Admin SDM'])}><Plus size={16}/>Tambah tahap</button>

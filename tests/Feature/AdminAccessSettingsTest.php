@@ -67,6 +67,17 @@ class AdminAccessSettingsTest extends TestCase
         $this->assertSame('admin_sdm', $settings->values()['approvals']['cuti']);
     }
 
+    public function test_approval_position_options_are_distinct_active_employee_positions(): void
+    {
+        $this->withoutVite();
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        Employee::factory()->count(2)->create(['position' => 'Satpam']);
+        Employee::factory()->create(['position' => 'Kepala Cabang']);
+        Employee::factory()->create(['position' => 'Jabatan Nonaktif', 'active' => false]);
+        $this->actingAs($admin)->get('/admin/users?users_tab=approvals')->assertInertia(fn (Assert $page) => $page
+            ->where('data.positionOptions', ['Kepala Cabang', 'Satpam']));
+    }
+
     public function test_settings_and_account_provisioning_are_super_admin_only(): void
     {
         foreach (['pegawai', 'admin', 'admin_sdm'] as $role) {
