@@ -34,6 +34,24 @@ class AttendanceRecapTest extends TestCase
         Http::fake();
     }
 
+    public function test_breakdown_date_range_is_preserved_in_page_and_excel(): void
+    {
+        $this->withoutVite();
+        Storage::fake('local');
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        Employee::factory()->create();
+        $filters = ['view' => 'breakdown', 'period_mode' => 'range', 'period_month' => '2027-01', 'from' => '2026-12-22', 'to' => '2026-12-23'];
+        $this->actingAs($admin)->get('/admin/attendance?'.http_build_query($filters))->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->where('filters.from', '2026-12-22')->where('filters.to', '2026-12-23')->where('filters.cutoff_day', null)->missing('filters.period_month'));
+        $download = $this->get('/reports/export?'.http_build_query([...$filters, 'format' => 'xlsx']))->assertOk();
+        $book = IOFactory::load($download->baseResponse->getFile()->getPathname());
+        $this->assertSame('2026-12-22 s.d. 2026-12-23 | Rentang tanggal', $book->getActiveSheet()->getCell('A2')->getValue());
+        $book->disconnectWorksheets();
+        unset($filters['to']);
+        $this->getJson('/admin/attendance?'.http_build_query($filters))->assertUnprocessable();
+        $this->getJson('/reports/export?'.http_build_query([...$filters, 'format' => 'xlsx']))->assertUnprocessable();
+    }
+
     public function test_breakdown_code_filter_matches_whole_codes_and_applies_before_pagination_and_export(): void
     {
         $this->travelTo(CarbonImmutable::parse('2026-12-22 18:00', 'Asia/Jakarta'));

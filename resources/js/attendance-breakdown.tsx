@@ -14,7 +14,7 @@ type Breakdown = {
 export default function AttendanceBreakdown({data, rows, from, to, cutoff, singleCode, onCodeModeChange}: {
     data: Breakdown;
     rows: {data: BreakdownRow[]; from: number | null; total: number};
-    from: string; to: string; cutoff: number;
+    from: string; to: string; cutoff: number | null;
     singleCode: boolean; onCodeModeChange: (single: boolean) => void;
 }) {
     const [legendCollapsed, setLegendCollapsed] = useState(false);
@@ -140,7 +140,7 @@ export default function AttendanceBreakdown({data, rows, from, to, cutoff, singl
             </div>
             <div id={legendId} className={legendCollapsed ? 'hidden' : undefined}>
             <p className="mt-1 text-sm font-medium">{periodLabel}</p>
-            <p className="muted mt-1 text-xs">Cutoff tanggal {cutoff} setiap bulan</p>
+            <p className="muted mt-1 text-xs">{cutoff == null ? 'Rentang tanggal pilihan' : `Cutoff tanggal ${cutoff} setiap bulan`}</p>
             <div className="mt-4 border-t border-slate-200 pt-3">
                 <h3 className="text-sm!">Legenda kode</h3>
                 <dl className="mt-3 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-2 text-xs">

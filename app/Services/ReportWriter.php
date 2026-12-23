@@ -82,7 +82,7 @@ class ReportWriter
             $sheet->setShowGridlines(false);
             $sheet->getDefaultRowDimension()->setRowHeight(38);
             $sheet->mergeCells('A1:'.$lastColumn.'1')->setCellValue('A1', 'SEMAR BKK Jateng - Rekap Breakdown Kehadiran');
-            $sheet->mergeCells('A2:'.$lastColumn.'2')->setCellValue('A2', $filters['from'].' s.d. '.$filters['to'].' | Cutoff tanggal '.$filters['cutoff_day']);
+            $sheet->mergeCells('A2:'.$lastColumn.'2')->setCellValue('A2', $filters['from'].' s.d. '.$filters['to'].(($filters['period_mode'] ?? 'month') === 'range' ? ' | Rentang tanggal' : ' | Cutoff tanggal '.$filters['cutoff_day']));
             $legend = AttendanceBreakdown::legend();
             $sheet->mergeCells('A3:'.$lastColumn.'3')->setCellValue('A3', implode(' | ', array_map(fn (string $code, string $label): string => $code.' = '.$label, array_keys($legend), $legend)));
 

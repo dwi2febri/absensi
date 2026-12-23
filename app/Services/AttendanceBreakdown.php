@@ -115,6 +115,11 @@ class AttendanceBreakdown
 
     public static function period(array $filters): array
     {
+        if (($filters['period_mode'] ?? 'month') === 'range') {
+            unset($filters['period_month']);
+
+            return [...$filters, 'cutoff_day' => null];
+        }
         $cutoff = (int) app(ApplicationSettings::class)->values()['attendance_cutoff_day'];
         $today = CarbonImmutable::today('Asia/Jakarta');
         $month = isset($filters['period_month'])
