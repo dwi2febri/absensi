@@ -24,7 +24,7 @@ class AttendanceBreakdown
         }];
     }
 
-    public const IDENTITY = ['nip' => 'NIP', 'name' => 'Pegawai', 'work_unit' => 'Unit kerja', 'office_name' => 'Kantor', 'position' => 'Jabatan', 'job_level' => 'Level', 'employee_status' => 'Status pegawai'];
+    public const IDENTITY = ['nip' => 'NIP', 'name' => 'Pegawai', 'work_unit' => 'Unit kerja', 'office_name' => 'Kantor', 'position' => 'Jabatan', 'job_level' => 'Level', 'employee_status' => 'Status pegawai', 'phone' => 'Nomor telepon', 'email' => 'Email'];
 
     public const TOTALS = ['work_days' => 'Hari kerja', 'attendance_days' => 'Kehadiran', 'holidays' => 'Hari libur', 'absent' => 'Absent', 'sakit' => 'Sakit', 'cuti' => 'Cuti', 'izin' => 'Izin', 'late_clock_in' => 'Late Clock In', 'early_clock_out' => 'Early Clock Out', 'no_clock_in' => 'No Clock In', 'no_clock_out' => 'No Clock Out'];
 

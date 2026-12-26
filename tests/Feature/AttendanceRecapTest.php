@@ -167,8 +167,8 @@ class AttendanceRecapTest extends TestCase
         $disk = Storage::fake('local');
         app(ReportWriter::class)->write($admin, $filters, 'xlsx', $disk->path('partial.xlsx'), $rows);
         $book = IOFactory::load($disk->path('partial.xlsx'));
-        $this->assertSame('H/IPC', $book->getActiveSheet()->getCell('I6')->getValue());
-        $this->assertSame('H/IDT', $book->getActiveSheet()->getCell('J6')->getValue());
+        $this->assertSame('H/IPC', $book->getActiveSheet()->getCell('K6')->getValue());
+        $this->assertSame('H/IDT', $book->getActiveSheet()->getCell('L6')->getValue());
         $book->disconnectWorksheets();
         DB::table('leave_types')->insert(['name' => 'Izin Datang Terlambat', 'active' => true, 'breakdown_code' => 'DTUJI']);
         $custom = $reports->attendanceRecap($admin, $filters)->sole();
@@ -239,7 +239,7 @@ class AttendanceRecapTest extends TestCase
         $disk = Storage::fake('local');
         $admin = User::factory()->create(['role' => 'super_admin']);
         $office = Office::factory()->create();
-        $employee = Employee::factory()->create(['office_id' => $office->id, 'nip' => '00123', 'created_at' => '2026-11-01']);
+        $employee = Employee::factory()->create(['office_id' => $office->id, 'nip' => '00123', 'created_at' => '2026-11-01', 'phone' => '081234567890', 'email' => 'pegawai@example.test']);
         $shift = Shift::create(['name' => 'Reguler', 'start_time' => '07:45', 'end_time' => '16:00', 'grace_minutes' => 0, 'weekdays' => [1, 2, 3, 4, 5]]);
         app(WorkCalendarService::class)->activate($admin, $shift);
         DB::table('holidays')->insert(['date' => '2026-11-23', 'name' => 'Libur uji']);
@@ -255,7 +255,9 @@ class AttendanceRecapTest extends TestCase
 
         $this->actingAs($admin)->get('/admin/attendance?view=breakdown&period_month=2026-12&office_id='.$office->id)
             ->assertOk()->assertInertia(fn (Assert $page) => $page->where('filters.from', '2026-11-21')->where('filters.to', '2026-12-20')
-            ->where('data.rows.total', 1)->missing('data.rows.data.0.daily_codes.2026-11-23')
+            ->where('data.rows.total', 1)->where('data.rows.data.0.phone', '081234567890')->where('data.rows.data.0.email', 'pegawai@example.test')
+            ->where('data.breakdown.identity.phone', 'Nomor telepon')->where('data.breakdown.identity.email', 'Email')
+            ->missing('data.rows.data.0.daily_codes.2026-11-23')
             ->where('data.rows.data.0.daily_codes.2026-11-24', 'H/LI')->where('data.rows.data.0.late_clock_in', 1)
             ->where('data.rows.data.0.daily_codes.2026-11-25', 'A')
             ->where('data.rows.data.0.daily_codes.2026-11-26', 'H/NCI')->where('data.rows.data.0.no_clock_in', 1)
@@ -267,21 +269,25 @@ class AttendanceRecapTest extends TestCase
         $sheet = $workbook->getActiveSheet();
         $this->assertStringNotContainsString('Belum tercatat', $sheet->getCell('A3')->getValue());
         $this->assertStringNotContainsString('Early In', $sheet->getCell('A3')->getValue());
-        $this->assertSame('November 2026', $sheet->getCell('I4')->getValue());
-        $this->assertSame('Desember 2026', $sheet->getCell('S4')->getValue());
+        $this->assertSame('November 2026', $sheet->getCell('K4')->getValue());
+        $this->assertSame('Desember 2026', $sheet->getCell('U4')->getValue());
         $this->assertSame('00123', $sheet->getCell('B6')->getValue());
-        $this->assertSame('H/LI', $sheet->getCell('L6')->getValue());
-        $this->assertSame('A', $sheet->getCell('M6')->getValue());
-        $this->assertSame('H/NCI', $sheet->getCell('N6')->getValue());
-        $this->assertSame('H/NCO', $sheet->getCell('O6')->getValue());
-        $this->assertSame('E5F0FF', $sheet->getStyle('I5')->getFill()->getStartColor()->getRGB());
-        $this->assertSame('F3F4F6', $sheet->getStyle('I6')->getFill()->getStartColor()->getRGB());
-        $this->assertSame('F3F4F6', $sheet->getStyle('J6')->getFill()->getStartColor()->getRGB());
+        $this->assertSame('Nomor telepon', $sheet->getCell('I4')->getValue());
+        $this->assertSame('Email', $sheet->getCell('J4')->getValue());
+        $this->assertSame('081234567890', $sheet->getCell('I6')->getValue());
+        $this->assertSame('pegawai@example.test', $sheet->getCell('J6')->getValue());
+        $this->assertSame('H/LI', $sheet->getCell('N6')->getValue());
+        $this->assertSame('A', $sheet->getCell('O6')->getValue());
+        $this->assertSame('H/NCI', $sheet->getCell('P6')->getValue());
+        $this->assertSame('H/NCO', $sheet->getCell('Q6')->getValue());
+        $this->assertSame('E5F0FF', $sheet->getStyle('K5')->getFill()->getStartColor()->getRGB());
         $this->assertSame('F3F4F6', $sheet->getStyle('K6')->getFill()->getStartColor()->getRGB());
-        $this->assertSame('FEF3C7', $sheet->getStyle('L6')->getFill()->getStartColor()->getRGB());
-        $this->assertSame('FEE2E2', $sheet->getStyle('M6')->getFill()->getStartColor()->getRGB());
-        $this->assertSame('DCFCE7', $sheet->getStyle('N6')->getFill()->getStartColor()->getRGB());
-        $this->assertSame('DCFCE7', $sheet->getStyle('O6')->getFill()->getStartColor()->getRGB());
+        $this->assertSame('F3F4F6', $sheet->getStyle('L6')->getFill()->getStartColor()->getRGB());
+        $this->assertSame('F3F4F6', $sheet->getStyle('M6')->getFill()->getStartColor()->getRGB());
+        $this->assertSame('FEF3C7', $sheet->getStyle('N6')->getFill()->getStartColor()->getRGB());
+        $this->assertSame('FEE2E2', $sheet->getStyle('O6')->getFill()->getStartColor()->getRGB());
+        $this->assertSame('DCFCE7', $sheet->getStyle('P6')->getFill()->getStartColor()->getRGB());
+        $this->assertSame('DCFCE7', $sheet->getStyle('Q6')->getFill()->getStartColor()->getRGB());
         $workbook->disconnectWorksheets();
 
         $singleFilters = 'view=breakdown&period_month=2026-12&breakdown_codes=single&office_id='.$office->id;
@@ -292,9 +298,9 @@ class AttendanceRecapTest extends TestCase
             ->where('data.rows.data.0.late_clock_in', 1));
         $singleExport = $this->get('/reports/export?'.$singleFilters.'&format=xlsx')->assertOk();
         $workbook = IOFactory::load($singleExport->baseResponse->getFile()->getPathname());
-        $this->assertSame('H', $workbook->getActiveSheet()->getCell('L6')->getValue());
-        $this->assertSame('A', $workbook->getActiveSheet()->getCell('M6')->getValue());
-        $this->assertSame('DCFCE7', $workbook->getActiveSheet()->getStyle('L6')->getFill()->getStartColor()->getRGB());
+        $this->assertSame('H', $workbook->getActiveSheet()->getCell('N6')->getValue());
+        $this->assertSame('A', $workbook->getActiveSheet()->getCell('O6')->getValue());
+        $this->assertSame('DCFCE7', $workbook->getActiveSheet()->getStyle('N6')->getFill()->getStartColor()->getRGB());
         $workbook->disconnectWorksheets();
 
         $this->get('/admin/attendance?view=breakdown&period_month=2027-01')

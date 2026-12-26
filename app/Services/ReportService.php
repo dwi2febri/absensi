@@ -169,7 +169,7 @@ class ReportService
             ->whereIn('type', $leaveCategories)->where('start_date', '<=', $to)->where('end_date', '>=', $from);
         $staff = Employee::query()->select('id', 'office_id', 'active', 'name', 'nip', 'position', 'created_at')
             ->when($filters['work_unit'] ?? null, fn (Builder $query, string $unit) => $query->where('work_unit', $unit))
-            ->when($breakdown, fn (Builder $query) => $query->addSelect('work_unit', 'job_level'))
+            ->when($breakdown, fn (Builder $query) => $query->addSelect('work_unit', 'job_level', 'phone', 'email'))
             ->when(trim($filters['q'] ?? ''), fn (Builder $query, string $search) => $query->whereLike('name', '%'.$search.'%'))
             ->when($filters['employee_id'] ?? null, fn (Builder $query, int $id) => $query->whereKey($id))
             ->where(function (Builder $query) use ($officeIds, $placements, $sessions, $approved): void {
@@ -298,7 +298,7 @@ class ReportService
                         }
                     }
                     $breakdown = ['work_unit' => $employee->work_unit, 'position' => $employee->position, 'job_level' => $employee->job_level,
-                        'employee_status' => $employee->active ? 'Aktif' : 'Nonaktif', 'daily_codes' => $dailyCodes];
+                        'employee_status' => $employee->active ? 'Aktif' : 'Nonaktif', 'phone' => $employee->phone, 'email' => $employee->email, 'daily_codes' => $dailyCodes];
                 }
                 if ($filterCode !== '' && ! isset($encounteredCodes[$filterCode])) {
                     continue;

@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronLeft, ChevronRight, SlidersHorizontal } from 'lucide-react';
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { Empty, Pagination } from './components';
 
@@ -11,6 +11,22 @@ type Breakdown = {
     colors: Record<'present' | 'absent' | 'late' | 'other' | 'empty' | 'even' | 'odd', string>;
 };
 
+type ColumnSettings = {hidden: string[]; pinned: string[]};
+const settingsKey = 'siabsen.attendance.breakdown.columns.v1';
+
+function readColumnSettings(): ColumnSettings {
+    try {
+        const saved: unknown = JSON.parse(window.localStorage.getItem(settingsKey) ?? 'null');
+        if (saved && typeof saved === 'object' && 'hidden' in saved && 'pinned' in saved
+            && Array.isArray(saved.hidden) && Array.isArray(saved.pinned)) {
+            return {hidden: saved.hidden.filter((key): key is string => typeof key === 'string'), pinned: saved.pinned.filter((key): key is string => typeof key === 'string')};
+        }
+    } catch {
+        // Browser storage can be unavailable.
+    }
+    return {hidden: [], pinned: []};
+}
+
 export default function AttendanceBreakdown({data, rows, from, to, cutoff, singleCode, onCodeModeChange}: {
     data: Breakdown;
     rows: {data: BreakdownRow[]; from: number | null; total: number};
@@ -18,12 +34,16 @@ export default function AttendanceBreakdown({data, rows, from, to, cutoff, singl
     singleCode: boolean; onCodeModeChange: (single: boolean) => void;
 }) {
     const [legendCollapsed, setLegendCollapsed] = useState(false);
-    const [pinnedCount, setPinnedCount] = useState(0);
+    const [columnSettings, setColumnSettings] = useState<ColumnSettings>(readColumnSettings);
     const tableRef = useRef<HTMLTableElement>(null);
     const legendId = useId();
-    const dates = Object.entries(data.dates);
-    const columns = [['number', 'No'], ...Object.entries(data.identity)];
-    const totals = Object.entries(data.totals);
+    const identityColumns = [['number', 'No'], ...Object.entries(data.identity)];
+    const columns = identityColumns.filter(([key]) => !columnSettings.hidden.includes(key));
+    const pinnedColumns = columns.filter(([key]) => columnSettings.pinned.includes(key));
+    const pinnedCount = pinnedColumns.length;
+    const dates = columnSettings.hidden.includes('attendance_dates') ? [] : Object.entries(data.dates);
+    const totals = Object.entries(data.totals).filter(([key]) => !columnSettings.hidden.includes(`total:${key}`));
+    const columnLayout = JSON.stringify([columns.map(([key]) => key), pinnedColumns.map(([key]) => key)]);
     const months = new Map<string, number>();
     for (const [, date] of dates) months.set(date.month, (months.get(date.month) ?? 0) + 1);
 
@@ -33,7 +53,8 @@ export default function AttendanceBreakdown({data, rows, from, to, cutoff, singl
         const table = tableRef.current;
         if (!table || pinnedCount === 0) return;
 
-        const headers = Array.from(table.querySelectorAll('thead [data-breakdown-column]')).slice(0, pinnedCount);
+        const headers = Array.from(table.querySelectorAll<HTMLElement>('thead [data-breakdown-column]'))
+            .filter(header => columnSettings.pinned.includes(header.dataset.breakdownColumn ?? ''));
         const updateOffsets = () => {
             const cssWidth = Number.parseFloat(getComputedStyle(table).width);
             const renderedWidth = table.getBoundingClientRect().width;
@@ -50,12 +71,34 @@ export default function AttendanceBreakdown({data, rows, from, to, cutoff, singl
 
         updateOffsets();
         const observer = new ResizeObserver(updateOffsets);
+        observer.observe(table, {box: 'border-box'});
         headers.forEach(header => observer.observe(header, {box: 'border-box'}));
         return () => observer.disconnect();
-    }, [data.identity, pinnedCount]);
+    }, [columnLayout, rows.data]);
 
-    const pinnedProps = (index: number, heading: boolean) => {
-        if (index >= pinnedCount) return {};
+    function saveColumnSettings(settings: ColumnSettings) {
+        setColumnSettings(settings);
+        try {
+            window.localStorage.setItem(settingsKey, JSON.stringify(settings));
+        } catch {
+            // Browser storage can be unavailable.
+        }
+    }
+
+    function toggleColumn(key: string, visible: boolean) {
+        saveColumnSettings({
+            hidden: visible ? columnSettings.hidden.filter(value => value !== key) : [...columnSettings.hidden, key],
+            pinned: visible ? columnSettings.pinned : columnSettings.pinned.filter(value => value !== key),
+        });
+    }
+
+    function togglePin(key: string, pinned: boolean) {
+        saveColumnSettings({...columnSettings, pinned: pinned ? [...columnSettings.pinned, key] : columnSettings.pinned.filter(value => value !== key)});
+    }
+
+    const pinnedProps = (key: string, heading: boolean) => {
+        const index = pinnedColumns.findIndex(([column]) => column === key);
+        if (index < 0) return {};
 
         return {
             className: [
@@ -67,7 +110,7 @@ export default function AttendanceBreakdown({data, rows, from, to, cutoff, singl
         };
     };
 
-    const columnText = (text: string | number, index: number) => index < pinnedCount
+    const columnText = (text: string | number, key: string) => pinnedColumns.some(([column]) => column === key)
         ? <span className="block truncate" title={String(text)} style={{maxWidth: `min(16rem, calc(80cqw / ${pinnedCount} - 1rem))`}}>{text}</span>
         : text;
 
@@ -85,23 +128,50 @@ export default function AttendanceBreakdown({data, rows, from, to, cutoff, singl
                 <button type="button" className={!singleCode ? 'selected' : ''} aria-pressed={!singleCode} onClick={() => singleCode && onCodeModeChange(false)}>Semua kode</button>
             </div>
             <fieldset className="w-full min-w-0">
-                <legend className="muted mb-1 text-xs">Kunci kolom sampai</legend>
+                <legend className="muted mb-1 text-xs">Kunci kolom</legend>
                 <div className="flex flex-wrap gap-x-4 gap-y-2">
-                    {columns.map(([key, label], index) => <label key={key} className="checkbox-field cursor-pointer">
-                        <input type="checkbox" checked={index < pinnedCount}
-                            onChange={event => setPinnedCount(event.target.checked ? index + 1 : index)}/>
+                    {columns.map(([key, label]) => <label key={key} className="checkbox-field cursor-pointer">
+                        <input type="checkbox" checked={columnSettings.pinned.includes(key)}
+                            onChange={event => togglePin(key, event.target.checked)}/>
                         {label}
                     </label>)}
                 </div>
             </fieldset>
+            <details className="w-full rounded-lg border border-slate-200">
+                <summary className="flex cursor-pointer items-center gap-2 px-3 py-2 text-sm font-medium"><SlidersHorizontal size={16}/>Pengaturan kolom</summary>
+                <div className="max-h-80 overflow-auto border-t border-slate-200">
+                    <table className="w-full" aria-label="Pengaturan kolom rekap breakdown">
+                        <thead><tr><th scope="col">Kolom identitas</th><th scope="col" className="text-center!">Tampilkan</th><th scope="col" className="text-center!">Kunci</th></tr></thead>
+                        <tbody>{identityColumns.map(([key, label]) => <tr key={key}>
+                            <th scope="row" className="text-left font-normal">{label}</th>
+                            <td className="text-center!"><input type="checkbox" aria-label={`Tampilkan ${label}`} checked={!columnSettings.hidden.includes(key)} disabled={columns.length === 1 && columns[0][0] === key}
+                                onChange={event => toggleColumn(key, event.target.checked)}/></td>
+                            <td className="text-center!"><input type="checkbox" aria-label={`Kunci ${label}`} checked={columnSettings.pinned.includes(key)} disabled={columnSettings.hidden.includes(key)}
+                                onChange={event => togglePin(key, event.target.checked)}/></td>
+                        </tr>)}</tbody>
+                    </table>
+                    <fieldset className="border-t border-slate-200 p-3">
+                        <legend className="px-1 text-xs font-medium">Tanggal dan total kehadiran</legend>
+                        <div className="flex flex-wrap gap-x-4 gap-y-2">
+                            {[['attendance_dates', 'Tanggal kehadiran'], ...Object.entries(data.totals).map(([key, label]) => [`total:${key}`, label])].map(([key, label]) => <label key={key} className="checkbox-field cursor-pointer">
+                                <input type="checkbox" checked={!columnSettings.hidden.includes(key)} onChange={event => toggleColumn(key, event.target.checked)}/>{label}
+                            </label>)}
+                        </div>
+                    </fieldset>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 px-3 py-2">
+                    <p className="muted text-xs">Pilihan tersimpan di browser ini.</p>
+                    <button type="button" className="secondary" onClick={() => saveColumnSettings({hidden: [], pinned: []})}>Reset kolom</button>
+                </div>
+            </details>
         </div>
         <div className="table-scroll [container-type:inline-size]" role="region" tabIndex={0} aria-label="Rekap kehadiran per tanggal">
             <table ref={tableRef} className="border-separate! border-spacing-0 whitespace-nowrap">
                 <thead>
                     <tr>
-                        {columns.map(([key, label], index) => <th key={key} rowSpan={2} scope="col" data-breakdown-column {...pinnedProps(index, true)}>{columnText(label, index)}</th>)}
+                        {columns.map(([key, label]) => <th key={key} rowSpan={2} scope="col" data-breakdown-column={key} {...pinnedProps(key, true)}>{columnText(label, key)}</th>)}
                         {[...months].map(([month, count]) => <th key={month} colSpan={count} scope="colgroup" className="text-center!">{month}</th>)}
-                        <th colSpan={totals.length} scope="colgroup" className="text-center!">Total (hari)</th>
+                        {totals.length > 0 && <th colSpan={totals.length} scope="colgroup" className="text-center!">Total (hari)</th>}
                     </tr>
                     <tr>
                         {dates.map(([date, item]) => <th key={date} scope="col" title={item.label} className="text-center!" style={{backgroundColor: item.highlight ?? undefined}}>{item.day}</th>)}
@@ -110,9 +180,9 @@ export default function AttendanceBreakdown({data, rows, from, to, cutoff, singl
                 </thead>
                 <tbody>
                     {rows.data.map((employee, index) => <tr key={employee.employee_id} className="group" style={{'--breakdown-row': index % 2 ? data.colors.even : data.colors.odd, backgroundColor: index % 2 ? data.colors.even : data.colors.odd} as React.CSSProperties}>
-                        {columns.map(([key], columnIndex) => {
+                        {columns.map(([key]) => {
                             const text = key === 'number' ? (rows.from ?? 1) + index : String(employee[key] || '—');
-                            return <td key={key} {...pinnedProps(columnIndex, false)}>{columnText(text, columnIndex)}</td>;
+                            return <td key={key} {...pinnedProps(key, false)}>{columnText(text, key)}</td>;
                         })}
                         {dates.map(([date]) => {
                             const code = employee.daily_codes[date];

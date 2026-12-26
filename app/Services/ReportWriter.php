@@ -89,7 +89,7 @@ class ReportWriter
             foreach (['No', ...array_values($identity)] as $index => $label) {
                 $column = Coordinate::stringFromColumnIndex($index + 1);
                 $sheet->mergeCells($column.'4:'.$column.'5')->setCellValue($column.'4', $label);
-                $sheet->getColumnDimension($column)->setWidth([6, 15, 38, 28, 26, 32, 23, 18][$index]);
+                $sheet->getColumnDimension($column)->setWidth([6, 15, 38, 28, 26, 32, 23, 18, 20, 34][$index]);
             }
             $column = $firstDate;
             foreach (collect($dates)->groupBy('month') as $month => $days) {
