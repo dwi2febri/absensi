@@ -8,6 +8,7 @@ use App\Models\EmployeeRequest;
 use App\Models\Shift;
 use App\Models\User;
 use App\Models\WorkSchedule;
+use App\Services\AttendanceImport;
 use App\Services\AttendanceRequestImport;
 use App\Services\ReportService;
 use App\Services\WorkCalendarService;
@@ -21,6 +22,24 @@ use Tests\TestCase;
 class AttendanceRequestImportTest extends TestCase
 {
     use LazilyRefreshDatabase;
+
+    public function test_wide_request_workbooks_preserve_every_row_and_text_value_across_read_batches(): void
+    {
+        $rows = [];
+        for ($number = 1; $number <= 3000; $number++) {
+            $rows[] = [
+                'REQ-'.str_pad((string) $number, 6, '0', STR_PAD_LEFT), '00123', 'ATTENDANCE_ERROR', 'APPROVED',
+                '2026-12-15', '2026-12-15', '2026-12-15', 'BOTH', '07:45:00', '16:00:00',
+                "Koreksi baris {$number}\nJam masuk dan pulang", 'Catatan admin '.$number,
+                '2026-12-16 07:00:00', '2026-12-16 08:00:00',
+            ];
+        }
+        $file = ($this->workbook($rows))();
+
+        $actual = iterator_to_array(app(AttendanceImport::class)->excelRows($file->getPathname(), 32), false);
+
+        $this->assertSame([AttendanceRequestImport::HEADERS, ...$rows], $actual);
+    }
 
     public function test_preview_and_confirmation_import_requests_and_apply_only_approved_attendance_changes(): void
     {

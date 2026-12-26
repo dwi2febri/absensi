@@ -33,6 +33,8 @@ class AttendanceImport
 
     private const EXCEL_BATCH_ROWS = 10_000;
 
+    private const EXCEL_BATCH_CELLS = 40_000;
+
     /**
      * @param  array<int, string>  $corrections
      * @return array{total: int, filled: int, created: int, current_office: int, presence_only: int, presence_only_rows: int, approved_leave_rows: int, skipped: array<string, int>, order_conflicts: list<array>}
@@ -429,8 +431,9 @@ class AttendanceImport
             $reader->setLoadSheetsOnly($info['worksheetName'])->setReadDataOnly(true)->setReadEmptyCells(false);
             $lastColumn = Coordinate::stringFromColumnIndex(max(1, $info['totalColumns']));
             $lastRow = max(1, $info['totalRows']);
+            $batchRows = min(self::EXCEL_BATCH_ROWS, max(1, intdiv(self::EXCEL_BATCH_CELLS, max(1, $info['totalColumns']))));
             for ($first = 1; $first <= $lastRow; $first = $last + 1) {
-                $last = min($lastRow, $first + self::EXCEL_BATCH_ROWS - 1);
+                $last = min($lastRow, $first + $batchRows - 1);
                 $reader->setReadFilter(new class($first, $last) implements IReadFilter
                 {
                     public function __construct(private int $first, private int $last) {}

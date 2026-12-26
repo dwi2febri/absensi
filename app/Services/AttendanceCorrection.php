@@ -16,6 +16,7 @@ class AttendanceCorrection
     public function prepare(Employee $employee, string $date, array $details): array
     {
         $session = $this->session($employee, $date, $details);
+        $date = $session?->work_date ?? $date;
         if (isset($details['session_id'])) {
             return $details;
         }
@@ -50,6 +51,7 @@ class AttendanceCorrection
         $details = $request->details ?? [];
         $date = substr((string) $request->start_date, 0, 10);
         $session = $this->session($employee, $date, $details);
+        $date = $session?->work_date ?? $date;
         [$changes, $schedule] = $this->changes($employee, $date, $details, $session, fillMissingOnly: true);
         $before = $session?->only(array_keys($changes));
         if ($session) {
@@ -76,6 +78,7 @@ class AttendanceCorrection
         $date = substr($request->start_date, 0, 10);
         $details = $request->details ?? [];
         $session = $this->session($employee, $date, $details, lock: false);
+        $date = $session?->work_date ?? $date;
         $this->changes($employee, $date, $details, $session, fillMissingOnly: true);
     }
 
@@ -86,7 +89,30 @@ class AttendanceCorrection
             $sessions->lockForUpdate();
         }
 
-        return isset($details['session_id']) ? $sessions->findOrFail($details['session_id']) : $sessions->first();
+        if (isset($details['session_id'])) {
+            return $sessions->findOrFail($details['session_id']);
+        }
+        $session = $sessions->first();
+        $exit = $this->time($details['proposed_check_out'] ?? null);
+        if (! $exit || ! empty($details['proposed_check_in']) || isset($details['adjust_recorded_clock'])
+            || $exit->setTimezone('Asia/Jakarta')->toDateString() !== $date
+            || ($session?->check_in_at && $exit->gt($session->check_in_at))) {
+            return $session;
+        }
+        $previous = AttendanceSession::where('employee_id', $employee->id)
+            ->where('work_date', Carbon::parse($date, 'Asia/Jakarta')->subDay()->toDateString())
+            ->when($lock, fn ($query) => $query->lockForUpdate())->first();
+        $schedule = $previous?->schedule_snapshot ?? [];
+        $overnight = $schedule['overnight_checkout'] ?? (! empty($schedule['flexible'])
+            && mb_strtolower(trim($employee->position ?? '')) === AttendanceService::OVERNIGHT_POSITION);
+        $previousOffice = $previous?->employee_snapshot['office_id'] ?? $employee->office_id;
+        $currentOffice = $session?->employee_snapshot['office_id'] ?? $employee->office_id;
+        if (! $previous?->check_in_at || ! $overnight || (int) $previousOffice !== (int) $currentOffice
+            || ! AttendanceService::clockTimeFitsSchedule($schedule, $exit, $previous->check_in_at)) {
+            return $session;
+        }
+
+        return $previous;
     }
 
     private function changes(Employee $employee, string $date, array $details, ?AttendanceSession $session, bool $fillMissingOnly = false): array

@@ -52,7 +52,21 @@ export default function AttendanceRequestImportDialog({onClose}: {onClose: () =>
                 form.setData('preview_token', null);
             },
             onHttpException: response => {
-                setError(response.status === 413 ? 'Ukuran file melebihi batas unggahan server.' : 'Pengajuan belum dapat diimpor.');
+                const messages: Record<number, string> = {
+                    401: 'Sesi admin berakhir. Muat ulang halaman dan masuk kembali.',
+                    403: 'Akun ini tidak memiliki akses impor pengajuan.',
+                    404: 'Endpoint impor pengajuan tidak ditemukan. Periksa versi aplikasi dan konfigurasi server.',
+                    413: 'Ukuran file melebihi batas unggahan server.',
+                    419: 'Sesi admin berakhir. Muat ulang halaman dan masuk kembali.',
+                    429: 'Terlalu banyak permintaan. Tunggu sebentar lalu coba kembali.',
+                    500: 'Proses impor mengalami kesalahan server. Periksa log Laravel dan PHP untuk penyebabnya.',
+                    502: 'Server tidak menerima respons PHP yang valid. Periksa log PHP dan Nginx.',
+                    503: 'Layanan impor sedang tidak tersedia. Coba kembali setelah layanan pulih.',
+                    504: 'Proses impor melewati batas waktu server. Periksa batas waktu PHP dan Nginx.',
+                };
+                setError(`${messages[response.status] ?? 'Pengajuan belum dapat diimpor.'} (HTTP ${response.status})`);
+                setResult(null);
+                form.setData('preview_token', null);
                 return false;
             },
             onNetworkError: () => {
