@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, SlidersHorizontal } from 'lucide-react';
+import { ChevronLeft, ChevronRight, SlidersHorizontal, X } from 'lucide-react';
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { Empty, Pagination } from './components';
 
@@ -36,6 +36,8 @@ export default function AttendanceBreakdown({data, rows, from, to, cutoff, singl
     const [legendCollapsed, setLegendCollapsed] = useState(false);
     const [columnSettings, setColumnSettings] = useState<ColumnSettings>(readColumnSettings);
     const tableRef = useRef<HTMLTableElement>(null);
+    const settingsRef = useRef<HTMLDialogElement>(null);
+    const settingsTitleId = useId();
     const legendId = useId();
     const identityColumns = [['number', 'No'], ...Object.entries(data.identity)];
     const columns = identityColumns.filter(([key]) => !columnSettings.hidden.includes(key));
@@ -122,24 +124,20 @@ export default function AttendanceBreakdown({data, rows, from, to, cutoff, singl
                 <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-700" role="status" aria-live="polite">
                     {new Intl.NumberFormat('id-ID').format(rows.total)} data
                 </span>
+                <button type="button" className="secondary" onClick={() => settingsRef.current?.showModal()}>
+                    <SlidersHorizontal size={16}/>Pengaturan kolom
+                </button>
             </div>
             <div className="segmented" role="group" aria-label="Tampilan kode kehadiran">
                 <button type="button" className={singleCode ? 'selected' : ''} aria-pressed={singleCode} onClick={() => !singleCode && onCodeModeChange(true)}>Satu kode</button>
                 <button type="button" className={!singleCode ? 'selected' : ''} aria-pressed={!singleCode} onClick={() => singleCode && onCodeModeChange(false)}>Semua kode</button>
             </div>
-            <fieldset className="w-full min-w-0">
-                <legend className="muted mb-1 text-xs">Kunci kolom</legend>
-                <div className="flex flex-wrap gap-x-4 gap-y-2">
-                    {columns.map(([key, label]) => <label key={key} className="checkbox-field cursor-pointer">
-                        <input type="checkbox" checked={columnSettings.pinned.includes(key)}
-                            onChange={event => togglePin(key, event.target.checked)}/>
-                        {label}
-                    </label>)}
-                </div>
-            </fieldset>
-            <details className="w-full rounded-lg border border-slate-200">
-                <summary className="flex cursor-pointer items-center gap-2 px-3 py-2 text-sm font-medium"><SlidersHorizontal size={16}/>Pengaturan kolom</summary>
-                <div className="max-h-80 overflow-auto border-t border-slate-200">
+            <dialog ref={settingsRef} className="modal" aria-labelledby={settingsTitleId}>
+                <header>
+                    <h2 id={settingsTitleId}>Pengaturan kolom</h2>
+                    <button type="button" className="icon-button" aria-label="Tutup pengaturan kolom" onClick={() => settingsRef.current?.close()}><X size={20}/></button>
+                </header>
+                <div className="max-h-[60vh] overflow-auto border-t border-slate-200">
                     <table className="w-full" aria-label="Pengaturan kolom rekap breakdown">
                         <thead><tr><th scope="col">Kolom identitas</th><th scope="col" className="text-center!">Tampilkan</th><th scope="col" className="text-center!">Kunci</th></tr></thead>
                         <tbody>{identityColumns.map(([key, label]) => <tr key={key}>
@@ -159,11 +157,12 @@ export default function AttendanceBreakdown({data, rows, from, to, cutoff, singl
                         </div>
                     </fieldset>
                 </div>
-                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 px-3 py-2">
+                <footer className="flex-wrap gap-2">
                     <p className="muted text-xs">Pilihan tersimpan di browser ini.</p>
                     <button type="button" className="secondary" onClick={() => saveColumnSettings({hidden: [], pinned: []})}>Reset kolom</button>
-                </div>
-            </details>
+                    <button type="button" className="primary" onClick={() => settingsRef.current?.close()}>Selesai</button>
+                </footer>
+            </dialog>
         </div>
         <div className="table-scroll [container-type:inline-size]" role="region" tabIndex={0} aria-label="Rekap kehadiran per tanggal">
             <table ref={tableRef} className="border-separate! border-spacing-0 whitespace-nowrap">
