@@ -300,6 +300,89 @@ class AttendanceCorrectionRequestTest extends TestCase
         ];
     }
 
+    public static function invalidOvernightExits(): array
+    {
+        return [
+            'request dated checkout day' => ['2026-12-24', '2026-12-23 02:16:00'],
+            'request dated shift day' => ['2026-12-23', '2026-12-23 02:16:00'],
+            'recorded exit equals entry' => ['2026-12-24', '2026-12-23 07:38:00'],
+        ];
+    }
+
+    #[DataProvider('invalidOvernightExits')]
+    public function test_overnight_checkout_can_correct_a_recorded_exit_not_after_clock_in(string $requestDate, string $recordedExit): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-12-26 12:00:00', 'Asia/Jakarta'));
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $employee = Employee::factory()->create(['position' => 'Satpam']);
+        $previous = AttendanceSession::create([
+            'employee_id' => $employee->id, 'work_date' => '2026-12-23', 'status' => 'hadir',
+            'check_in_at' => '2026-12-23 07:38:00', 'check_out_at' => $recordedExit, 'employee_snapshot' => [],
+            'schedule_snapshot' => ['start' => '2026-12-23T00:00:00+07:00', 'end' => '2026-12-23T23:59:59+07:00', 'flexible' => true],
+        ]);
+        $current = AttendanceSession::create([
+            'employee_id' => $employee->id, 'work_date' => '2026-12-24', 'status' => 'hadir',
+            'check_in_at' => '2026-12-24 10:57:00', 'employee_snapshot' => [],
+            'schedule_snapshot' => ['start' => '2026-12-24T00:00:00+07:00', 'end' => '2026-12-24T23:59:59+07:00', 'flexible' => true, 'overnight_checkout' => true],
+        ]);
+        $currentBefore = $current->fresh()->getRawOriginal();
+        $request = EmployeeRequest::create([
+            'employee_id' => $employee->id, 'office_id' => $employee->office_id, 'approver_id' => $admin->id,
+            'type' => 'koreksi', 'status' => 'submitted', 'start_date' => $requestDate, 'end_date' => $requestDate,
+            'duration' => 1, 'reason' => 'Aplikasi Semar error', 'details' => ['proposed_check_out' => '2026-12-24T05:50:00+07:00'],
+        ]);
+
+        $this->assertSame([$request->id], app(RequestService::class)->bulkApprovalCandidates($admin, collect([$request])));
+        $prepared = app(AttendanceCorrection::class)->prepare($employee, $requestDate, $request->details);
+        $this->assertSame('2026-12-23T22:50:00+00:00', $prepared['proposed_check_out']);
+        $this->actingAs($admin)->post('/admin/requests/'.$request->id.'/decision', ['decision' => 'approved'])
+            ->assertRedirect()->assertSessionHasNoErrors();
+
+        $this->assertDatabaseHas('attendance_sessions', ['id' => $previous->id, 'check_in_at' => '2026-12-23 07:38:00', 'check_out_at' => '2026-12-23 22:50:00']);
+        $this->assertSame($currentBefore, $current->fresh()->getRawOriginal());
+        $this->assertSame('approved', $request->fresh()->status);
+        $this->assertDatabaseHas('audit_logs', ['action' => 'attendance.correct', 'subject' => (string) $previous->id, 'changes->request_id' => $request->id]);
+    }
+
+    public static function protectedRecordedExits(): array
+    {
+        return [
+            'valid recorded checkout' => ['Satpam', true, '2026-12-23 14:00:00', '2026-12-24T05:50:00+07:00'],
+            'overnight disabled' => ['Satpam', false, '2026-12-23 02:16:00', '2026-12-24T05:50:00+07:00'],
+            'ordinary flexible position' => ['Sopir', null, '2026-12-23 02:16:00', '2026-12-24T05:50:00+07:00'],
+            'more than 24 hours' => ['Satpam', true, '2026-12-23 02:16:00', '2026-12-24T15:00:00+07:00'],
+        ];
+    }
+
+    #[DataProvider('protectedRecordedExits')]
+    public function test_recorded_exit_remains_protected_without_an_eligible_overnight_correction(string $position, ?bool $overnight, string $recordedExit, string $proposedExit): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-12-26 12:00:00', 'Asia/Jakarta'));
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $employee = Employee::factory()->create(['position' => $position]);
+        $schedule = ['start' => '2026-12-23T00:00:00+07:00', 'end' => '2026-12-23T23:59:59+07:00', 'flexible' => true];
+        if ($overnight !== null) {
+            $schedule['overnight_checkout'] = $overnight;
+        }
+        $session = AttendanceSession::create([
+            'employee_id' => $employee->id, 'work_date' => '2026-12-23', 'status' => 'hadir',
+            'check_in_at' => '2026-12-23 07:38:00', 'check_out_at' => $recordedExit,
+            'employee_snapshot' => [], 'schedule_snapshot' => $schedule,
+        ]);
+        $before = $session->fresh()->getRawOriginal();
+        $request = EmployeeRequest::create([
+            'employee_id' => $employee->id, 'office_id' => $employee->office_id, 'approver_id' => $admin->id,
+            'type' => 'koreksi', 'status' => 'submitted', 'start_date' => '2026-12-23', 'end_date' => '2026-12-23',
+            'duration' => 1, 'reason' => 'Koreksi Clock Out', 'details' => ['proposed_check_out' => $proposedExit],
+        ]);
+
+        $this->actingAs($admin)->postJson('/admin/requests/'.$request->id.'/decision', ['decision' => 'approved'])
+            ->assertConflict()->assertJsonPath('error.code', 'CLOCK_ALREADY_RECORDED');
+
+        $this->assertSame($before, $session->fresh()->getRawOriginal());
+        $this->assertSame('submitted', $request->fresh()->status);
+    }
+
     #[DataProvider('ineligiblePreviousShifts')]
     public function test_checkout_is_not_moved_to_an_ineligible_previous_shift(string $position, ?bool $overnight, string $entry, ?int $previousOffice): void
     {
