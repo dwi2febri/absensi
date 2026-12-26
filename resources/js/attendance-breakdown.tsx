@@ -37,6 +37,7 @@ export default function AttendanceBreakdown({data, rows, from, to, cutoff, singl
     const [columnSettings, setColumnSettings] = useState<ColumnSettings>(readColumnSettings);
     const tableRef = useRef<HTMLTableElement>(null);
     const settingsRef = useRef<HTMLDialogElement>(null);
+    const settingsContentRef = useRef<HTMLDivElement>(null);
     const settingsTitleId = useId();
     const legendId = useId();
     const identityColumns = [['number', 'No'], ...Object.entries(data.identity)];
@@ -124,7 +125,10 @@ export default function AttendanceBreakdown({data, rows, from, to, cutoff, singl
                 <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-700" role="status" aria-live="polite">
                     {new Intl.NumberFormat('id-ID').format(rows.total)} data
                 </span>
-                <button type="button" className="secondary" onClick={() => settingsRef.current?.showModal()}>
+                <button type="button" className="secondary" onClick={() => {
+                    settingsRef.current?.showModal();
+                    settingsContentRef.current?.scrollTo(0, 0);
+                }}>
                     <SlidersHorizontal size={16}/>Pengaturan kolom
                 </button>
             </div>
@@ -132,14 +136,14 @@ export default function AttendanceBreakdown({data, rows, from, to, cutoff, singl
                 <button type="button" className={singleCode ? 'selected' : ''} aria-pressed={singleCode} onClick={() => !singleCode && onCodeModeChange(true)}>Satu kode</button>
                 <button type="button" className={!singleCode ? 'selected' : ''} aria-pressed={!singleCode} onClick={() => singleCode && onCodeModeChange(false)}>Semua kode</button>
             </div>
-            <dialog ref={settingsRef} className="modal" aria-labelledby={settingsTitleId}>
-                <header>
+            <dialog ref={settingsRef} className="modal employee-password-dialog open:flex open:flex-col overflow-hidden! max-h-[calc(100dvh-2rem)]!" aria-labelledby={settingsTitleId}>
+                <header className="shrink-0">
                     <h2 id={settingsTitleId}>Pengaturan kolom</h2>
                     <button type="button" className="icon-button" aria-label="Tutup pengaturan kolom" onClick={() => settingsRef.current?.close()}><X size={20}/></button>
                 </header>
-                <div className="max-h-[60vh] overflow-auto border-t border-slate-200">
+                <div ref={settingsContentRef} className="min-h-0 flex-1 overflow-auto overscroll-contain border-t border-slate-200">
                     <table className="w-full" aria-label="Pengaturan kolom rekap breakdown">
-                        <thead><tr><th scope="col">Kolom identitas</th><th scope="col" className="text-center!">Tampilkan</th><th scope="col" className="text-center!">Kunci</th></tr></thead>
+                        <thead className="sticky top-0 z-10"><tr><th scope="col">Kolom identitas</th><th scope="col" className="text-center!">Tampilkan</th><th scope="col" className="text-center!">Kunci</th></tr></thead>
                         <tbody>{identityColumns.map(([key, label]) => <tr key={key}>
                             <th scope="row" className="text-left font-normal">{label}</th>
                             <td className="text-center!"><input type="checkbox" aria-label={`Tampilkan ${label}`} checked={!columnSettings.hidden.includes(key)} disabled={columns.length === 1 && columns[0][0] === key}
@@ -157,8 +161,8 @@ export default function AttendanceBreakdown({data, rows, from, to, cutoff, singl
                         </div>
                     </fieldset>
                 </div>
-                <footer className="flex-wrap gap-2">
-                    <p className="muted text-xs">Pilihan tersimpan di browser ini.</p>
+                <footer className="m-0! shrink-0 flex-wrap gap-2 p-4!">
+                    <p className="muted mr-auto text-xs">Pilihan tersimpan di browser ini.</p>
                     <button type="button" className="secondary" onClick={() => saveColumnSettings({hidden: [], pinned: []})}>Reset kolom</button>
                     <button type="button" className="primary" onClick={() => settingsRef.current?.close()}>Selesai</button>
                 </footer>
