@@ -390,7 +390,12 @@ class AdminController extends Controller
         return [
             'rows' => $rows,
             'employees' => $employees,
-            'actions' => DB::table('approval_actions')->whereIn('employee_request_id', EmployeeRequest::whereIn('office_id', $officeIds)->select('id'))->get(),
+            'actions' => DB::table('approval_actions')->whereIn('employee_request_id', EmployeeRequest::whereIn('office_id', $officeIds)->select('id'))
+                ->orderBy('created_at')->orderBy('id')->get()->map(fn (object $action): array => [
+                    ...(array) $action,
+                    'created_at' => $action->created_at === null ? null : CarbonImmutable::parse($action->created_at, config('app.timezone'))->toIso8601String(),
+                    'updated_at' => $action->updated_at === null ? null : CarbonImmutable::parse($action->updated_at, config('app.timezone'))->toIso8601String(),
+                ]),
             'bulkApprovalIds' => $onlyBlocked ? [] : $bulkApprovalIds,
             'bulkApprovalBlockedCount' => count($blockedIds),
             'editableLeaveTypes' => $page === 'requests' && Access::admin($actor)

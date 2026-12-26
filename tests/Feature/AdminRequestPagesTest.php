@@ -25,6 +25,45 @@ class AdminRequestPagesTest extends TestCase
         ]);
     }
 
+    public function test_approval_history_includes_timezone_and_matches_the_actual_decision_time_in_wib(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-12-26 09:11:00', 'Asia/Jakarta'));
+        $this->withoutVite();
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $employee = Employee::factory()->create();
+        $request = $this->requestFor($admin, $employee, 'sakit', '2026-12-25', '2026-12-25');
+        $this->travelTo(CarbonImmutable::parse('2026-12-26 09:15:37', 'Asia/Jakarta'));
+
+        $this->actingAs($admin)->post('/admin/requests/'.$request->id.'/decision', ['decision' => 'approved'])
+            ->assertRedirect()->assertSessionHasNoErrors();
+        $this->get('/admin/requests?selected_request='.$request->id)->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->where('data.rows.data.0.created_at', '2026-12-26T02:11:00.000000Z')
+            ->where('data.actions.0.decision', 'approved')
+            ->where('data.actions.0.created_at', '2026-12-26T02:15:37+00:00')
+            ->where('data.actions.0.updated_at', '2026-12-26T02:15:37+00:00'));
+
+        $this->assertDatabaseHas('approval_actions', ['employee_request_id' => $request->id, 'created_at' => '2026-12-26 02:15:37']);
+    }
+
+    public function test_existing_decision_history_preserves_utc_dates_and_missing_timestamps(): void
+    {
+        $this->withoutVite();
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $employee = Employee::factory()->create();
+        $request = $this->requestFor($admin, $employee, 'sakit', '2026-12-25', '2026-12-25');
+        DB::table('approval_actions')->insert([
+            ['employee_request_id' => $request->id, 'user_id' => $admin->id, 'decision' => 'approved', 'note' => 'Riwayat lama', 'created_at' => '2026-12-25 23:59:17', 'updated_at' => null],
+            ['employee_request_id' => $request->id, 'user_id' => $admin->id, 'decision' => 'submitted', 'note' => 'Waktu tidak tersedia', 'created_at' => null, 'updated_at' => null],
+        ]);
+
+        $this->actingAs($admin)->get('/admin/requests?selected_request='.$request->id)->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->has('data.actions', 2)->where('data.actions.0.created_at', null)->where('data.actions.0.updated_at', null)
+            ->where('data.actions.1.created_at', '2026-12-25T23:59:17+00:00')->where('data.actions.1.updated_at', null)
+            ->where('data.actions.1.note', 'Riwayat lama'));
+
+        $this->assertDatabaseHas('approval_actions', ['employee_request_id' => $request->id, 'created_at' => '2026-12-25 23:59:17']);
+    }
+
     public function test_admin_can_move_pending_requests_to_maternity_leave_without_approving_them(): void
     {
         $admin = User::factory()->create(['role' => 'super_admin']);
