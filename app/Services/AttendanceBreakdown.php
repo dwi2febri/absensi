@@ -156,6 +156,7 @@ class AttendanceBreakdown
     public static function legend(): array
     {
         return [
+            '-' => 'Tanpa kode kehadiran',
             'H' => 'Hadir', 'A' => 'Absent (tanpa Clock In dan Clock Out)', 'LI' => 'Late In',
             'NCI' => 'No Clock In (hanya Clock Out)', 'NCO' => 'No Clock Out (hanya Clock In)',
             ...self::REQUEST_CODES, 'EO' => 'Early Out',

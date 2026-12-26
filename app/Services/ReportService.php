@@ -297,6 +297,9 @@ class ReportService
                             $encounteredCodes['H'] = true;
                         }
                     }
+                    if (count($dailyCodes) < count($breakdownDates)) {
+                        $encounteredCodes['-'] = true;
+                    }
                     $breakdown = ['work_unit' => $employee->work_unit, 'position' => $employee->position, 'job_level' => $employee->job_level,
                         'employee_status' => $employee->active ? 'Aktif' : 'Nonaktif', 'phone' => $employee->phone, 'email' => $employee->email, 'daily_codes' => $dailyCodes];
                 }

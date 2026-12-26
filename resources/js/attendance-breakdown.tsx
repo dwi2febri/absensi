@@ -19,7 +19,7 @@ function readColumnSettings(): ColumnSettings {
         const saved: unknown = JSON.parse(window.localStorage.getItem(settingsKey) ?? 'null');
         if (saved && typeof saved === 'object' && 'hidden' in saved && 'pinned' in saved
             && Array.isArray(saved.hidden) && Array.isArray(saved.pinned)) {
-            return {hidden: saved.hidden.filter((key): key is string => typeof key === 'string'), pinned: saved.pinned.filter((key): key is string => typeof key === 'string')};
+            return {hidden: saved.hidden.filter((key): key is string => typeof key === 'string' && key !== 'attendance_dates' && !key.startsWith('total:')), pinned: saved.pinned.filter((key): key is string => typeof key === 'string')};
         }
     } catch {
         // Browser storage can be unavailable.
@@ -44,8 +44,8 @@ export default function AttendanceBreakdown({data, rows, from, to, cutoff, singl
     const columns = identityColumns.filter(([key]) => !columnSettings.hidden.includes(key));
     const pinnedColumns = columns.filter(([key]) => columnSettings.pinned.includes(key));
     const pinnedCount = pinnedColumns.length;
-    const dates = columnSettings.hidden.includes('attendance_dates') ? [] : Object.entries(data.dates);
-    const totals = Object.entries(data.totals).filter(([key]) => !columnSettings.hidden.includes(`total:${key}`));
+    const dates = Object.entries(data.dates);
+    const totals = Object.entries(data.totals);
     const columnLayout = JSON.stringify([columns.map(([key]) => key), pinnedColumns.map(([key]) => key)]);
     const months = new Map<string, number>();
     for (const [, date] of dates) months.set(date.month, (months.get(date.month) ?? 0) + 1);
@@ -136,7 +136,7 @@ export default function AttendanceBreakdown({data, rows, from, to, cutoff, singl
                 <button type="button" className={singleCode ? 'selected' : ''} aria-pressed={singleCode} onClick={() => !singleCode && onCodeModeChange(true)}>Satu kode</button>
                 <button type="button" className={!singleCode ? 'selected' : ''} aria-pressed={!singleCode} onClick={() => singleCode && onCodeModeChange(false)}>Semua kode</button>
             </div>
-            <dialog ref={settingsRef} className="modal employee-password-dialog open:flex open:flex-col overflow-hidden! max-h-[calc(100dvh-2rem)]!" aria-labelledby={settingsTitleId}>
+            <dialog ref={settingsRef} className="modal employee-password-dialog w-[min(820px,calc(100%-32px))]! open:flex open:flex-col overflow-hidden! max-h-[calc(100dvh-2rem)]!" aria-labelledby={settingsTitleId}>
                 <header className="shrink-0">
                     <h2 id={settingsTitleId}>Pengaturan kolom</h2>
                     <button type="button" className="icon-button" aria-label="Tutup pengaturan kolom" onClick={() => settingsRef.current?.close()}><X size={20}/></button>
@@ -152,14 +152,6 @@ export default function AttendanceBreakdown({data, rows, from, to, cutoff, singl
                                 onChange={event => togglePin(key, event.target.checked)}/></td>
                         </tr>)}</tbody>
                     </table>
-                    <fieldset className="border-t border-slate-200 p-3">
-                        <legend className="px-1 text-xs font-medium">Tanggal dan total kehadiran</legend>
-                        <div className="flex flex-wrap gap-x-4 gap-y-2">
-                            {[['attendance_dates', 'Tanggal kehadiran'], ...Object.entries(data.totals).map(([key, label]) => [`total:${key}`, label])].map(([key, label]) => <label key={key} className="checkbox-field cursor-pointer">
-                                <input type="checkbox" checked={!columnSettings.hidden.includes(key)} onChange={event => toggleColumn(key, event.target.checked)}/>{label}
-                            </label>)}
-                        </div>
-                    </fieldset>
                 </div>
                 <footer className="m-0! shrink-0 flex-wrap gap-2 p-4!">
                     <p className="muted mr-auto text-xs">Pilihan tersimpan di browser ini.</p>

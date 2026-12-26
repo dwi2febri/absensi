@@ -88,6 +88,47 @@ class AttendanceRecapTest extends TestCase
             ->where('data.rows.total', 1)->where('data.rows.data.0.daily_codes.2026-12-21', 'H/PCUJI'));
     }
 
+    public function test_breakdown_dash_filter_matches_empty_dates_and_preserves_scope_in_page_and_export(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-12-22 18:00', 'Asia/Jakarta'));
+        $this->withoutVite();
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $office = Office::factory()->create();
+        app(WorkCalendarService::class)->activate($admin, Shift::create(['name' => 'Reguler', 'start_time' => '07:45', 'end_time' => '16:00', 'grace_minutes' => 0, 'weekdays' => [1, 2, 3, 4, 5]]));
+        foreach (['AA Lengkap' => ['2026-12-20', '2026-12-21'], 'BB Strip' => ['2026-12-21'], 'CC Absent' => ['2026-12-20']] as $name => $dates) {
+            $employee = Employee::factory()->create(['name' => $name, 'office_id' => $office->id, 'created_at' => '2026-11-01']);
+            foreach ($dates as $date) {
+                AttendanceSession::create([
+                    'employee_id' => $employee->id, 'work_date' => $date, 'status' => 'hadir',
+                    'check_in_at' => $date.' 00:45:00', 'check_out_at' => $date.' 09:00:00',
+                    'schedule_snapshot' => [], 'employee_snapshot' => ['office_id' => $office->id],
+                ]);
+            }
+        }
+        Employee::factory()->create(['name' => 'DD Kantor lain', 'created_at' => '2026-11-01']);
+        $filters = ['view' => 'breakdown', 'period_mode' => 'range', 'from' => '2026-12-20', 'to' => '2026-12-21', 'office_id' => $office->id, 'breakdown_code' => '-'];
+
+        $this->actingAs($admin)->get('/admin/attendance?'.http_build_query($filters))->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->where('filters.breakdown_code', '-')->where('data.breakdown.legend.-', 'Tanpa kode kehadiran')
+            ->where('data.rows.total', 1)->where('data.rows.data.0.name', 'BB Strip')
+            ->missing('data.rows.data.0.daily_codes.2026-12-20')->where('data.rows.data.0.daily_codes.2026-12-21', 'H'));
+        $this->get('/admin/attendance?'.http_build_query([...$filters, 'breakdown_code' => 'A']))->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->where('data.rows.total', 1)->where('data.rows.data.0.name', 'CC Absent'));
+        $this->get('/admin/attendance?'.http_build_query([...$filters, 'period_mode' => 'month', 'period_month' => '2027-01']))
+            ->assertOk()->assertInertia(fn (Assert $page) => $page->where('data.rows.total', 3));
+        Storage::fake('local');
+
+        $download = $this->get('/reports/export?'.http_build_query([...$filters, 'format' => 'xlsx']))->assertOk();
+        $book = IOFactory::load($download->baseResponse->getFile()->getPathname());
+        $this->assertSame(6, $book->getActiveSheet()->getHighestRow());
+        $this->assertSame('BB Strip', $book->getActiveSheet()->getCell('C6')->getValue());
+        $this->assertNull($book->getActiveSheet()->getCell('K6')->getValue());
+        $this->assertSame('H', $book->getActiveSheet()->getCell('L6')->getValue());
+        $book->disconnectWorksheets();
+        $this->getJson('/admin/attendance?'.http_build_query([...$filters, 'breakdown_code' => '--']))->assertUnprocessable();
+        $this->getJson('/reports/export?'.http_build_query([...$filters, 'breakdown_code' => '--', 'format' => 'xlsx']))->assertUnprocessable();
+    }
+
     public function test_work_unit_filter_applies_to_attendance_absence_recap_and_breakdown_export(): void
     {
         $this->travelTo(CarbonImmutable::parse('2026-12-22 18:00', 'Asia/Jakarta'));
