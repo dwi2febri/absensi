@@ -35,7 +35,7 @@ export default function AdminConfiguration({data, tab, canEdit}: {data: AdminCon
                             <span className="rounded-md bg-blue-50 px-3 py-1 text-xs font-medium text-blue-600">{step}</span>
                         </li>)}
                     </ol></td>
-                    <td>{flow.id === 'default' ? <Badge value={flow.active}/> : <ApprovalFlowToggle flow={flow}/>}</td><td>{flow.id === 'default' ? <span className="muted">Default</span> : <button type="button" className="secondary" onClick={()=>setEditing(flow)}><Pencil size={15}/>Ubah</button>}</td>
+                    <td><Badge value={flow.active}/></td><td>{flow.id === 'default' ? <span className="muted">Default</span> : <button type="button" className="secondary" onClick={()=>setEditing(flow)}><Pencil size={15}/>Ubah</button>}</td>
                 </tr>)}
             </DataTable>
             {editing !== undefined && <ApprovalFlowEditor key={editing?.id ?? 'new'} flow={editing} roles={stepRoles} positions={data.positionOptions ?? []} onClose={()=>setEditing(undefined)}/>}
@@ -80,9 +80,4 @@ function ApprovalFlowEditor({flow, roles, positions, onClose}: {flow: ApprovalFl
 
 function FlowSwitch({active, disabled, label, onChange}: {active: boolean; disabled: boolean; label: string; onChange: ()=>void}) {
     return <button type="button" role="switch" aria-checked={active} aria-label={label} disabled={disabled} onClick={onChange} className="approval-flow-switch inline-flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors disabled:cursor-wait disabled:opacity-50"><span aria-hidden="true" className={`h-5 w-5 rounded-full bg-white shadow transition-transform ${active?'translate-x-5':'translate-x-0'}`}/></button>;
-}
-
-function ApprovalFlowToggle({flow}: {flow: ApprovalFlow}) {
-    const form = useForm({section: 'approval_flow_status', id: flow.id, active: flow.active});
-    return <div><div className="flex items-center gap-2"><FlowSwitch active={flow.active} disabled={form.processing} label={`Aktifkan alur ${flow.name}`} onChange={()=>{form.transform(()=>({section: 'approval_flow_status', id: flow.id, active: !flow.active})); form.put('/admin/user-settings',{preserveScroll:true});}}/><span className="text-xs">{flow.active?'Aktif':'Nonaktif'}</span></div>{Object.entries(form.errors).map(([key,error])=><small className="block text-red-600" role="alert" key={key}>{error}</small>)}</div>;
 }
