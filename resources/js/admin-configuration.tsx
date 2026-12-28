@@ -79,7 +79,7 @@ function ApprovalFlowEditor({flow, roles, positions, onClose}: {flow: ApprovalFl
 }
 
 function FlowSwitch({active, disabled, label, onChange}: {active: boolean; disabled: boolean; label: string; onChange: ()=>void}) {
-    return <button type="button" role="switch" aria-checked={active} aria-label={label} disabled={disabled} onClick={onChange} className="inline-flex h-6 w-11 shrink-0 items-center rounded-full bg-slate-300 p-0.5 transition-colors aria-checked:bg-teal-700 disabled:cursor-wait disabled:opacity-50"><span aria-hidden="true" className={`h-5 w-5 rounded-full bg-white shadow transition-transform ${active?'translate-x-5':'translate-x-0'}`}/></button>;
+    return <button type="button" role="switch" aria-checked={active} aria-label={label} disabled={disabled} onClick={onChange} className="approval-flow-switch inline-flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors disabled:cursor-wait disabled:opacity-50"><span aria-hidden="true" className={`h-5 w-5 rounded-full bg-white shadow transition-transform ${active?'translate-x-5':'translate-x-0'}`}/></button>;
 }
 
 function ApprovalFlowToggle({flow}: {flow: ApprovalFlow}) {
