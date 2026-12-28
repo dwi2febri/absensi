@@ -12,6 +12,18 @@ export default function ErrorScreen({code = '500'}: {code?: ErrorCode}) {
 export function ErrorResponseHandler({children}: {children: ReactNode}) {
     const [code, setCode] = useState<ErrorCode | null>(null);
     useEffect(()=>{
+        if (code === null) return;
+        const root = document.documentElement;
+        const previousOverflow = root.style.overflow;
+        const previousGutter = root.style.scrollbarGutter;
+        root.style.overflow = 'hidden';
+        root.style.scrollbarGutter = 'auto';
+        return ()=>{
+            root.style.overflow = previousOverflow;
+            root.style.scrollbarGutter = previousGutter;
+        };
+    },[code]);
+    useEffect(()=>{
         const network = router.on('networkError', event=>{event.preventDefault();setCode('offline');});
         const http = router.on('httpException', event=>{
             const status = String(event.detail.response.status);
