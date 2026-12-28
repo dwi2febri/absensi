@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Employee;
 use App\Models\Office;
 use App\Models\User;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 
 class AdminAccessSettings
@@ -17,10 +18,16 @@ class AdminAccessSettings
     {
         $value = DB::table('application_settings')->where('key', 'admin_access')->value('value');
 
-        return array_replace(['menus' => [], 'approval_flows' => [
+        $flows = [
             'branch-head' => ['id' => 'branch-head', 'name' => 'Kepala Cabang', 'applicant' => 'branch_head', 'position' => null, 'steps' => ['Kantor Wilayah', 'Admin SDM'], 'active' => false],
             'branch-staff' => ['id' => 'branch-staff', 'name' => 'Staf KC / kantor kas', 'applicant' => 'branch_staff', 'position' => null, 'steps' => ['Kantor Cabang', 'Admin SDM'], 'active' => false],
-        ]], $value ? json_decode($value, true, 512, JSON_THROW_ON_ERROR) : [], ['approvals' => array_fill_keys(array_keys(self::REQUESTS), 'admin_sdm')]);
+            'head-office' => ['id' => 'head-office', 'name' => 'Pegawai Kantor Pusat', 'applicant' => 'head_office', 'position' => null, 'steps' => ['Admin SDM'], 'active' => false],
+        ];
+        $settings = array_replace(['menus' => []], $value ? json_decode($value, true, 512, JSON_THROW_ON_ERROR) : []);
+        $settings['approval_flows'] = array_replace($flows, $settings['approval_flows'] ?? []);
+        $settings['approvals'] = array_fill_keys(array_keys(self::REQUESTS), 'admin_sdm');
+
+        return $settings;
     }
 
     public function save(string $section, array $value, ?string $role = null): void
@@ -50,13 +57,73 @@ class AdminAccessSettings
 
     public function approver(Employee $employee, string $type): ?User
     {
+        $flow = $this->approvalFlow($employee);
+        if ($flow !== null) {
+            return $this->flowApprovers($employee, $flow)[0] ?? null;
+        }
         $target = $this->values()['approvals'][$type] ?? 'admin_sdm';
-        $eligible = User::query()->where('active', true)->where('id', '!=', $employee->user_id)
-            ->where(fn ($q) => $q->where('all_offices', true)->orWhereIn('id', DB::table('user_offices')->where('office_id', $employee->office_id)->select('user_id')));
+        $eligible = $this->eligibleApprovers($employee);
         $approver = (clone $eligible)->when(str_starts_with($target, 'custom:'), fn ($q) => $q->where('admin_role_id', (int) substr($target, 7)), fn ($q) => $q->where('role', 'admin_sdm')->whereNull('admin_role_id'))->orderBy('id')->first();
 
         return $approver ?? (clone $eligible)->where('role', 'admin_sdm')->whereNull('admin_role_id')->orderBy('id')->first()
             ?? User::where('role', 'super_admin')->where('active', true)->where('id', '!=', $employee->user_id)->orderBy('id')->first();
+    }
+
+    public function approvalFlow(Employee $employee): ?array
+    {
+        $officeType = Office::whereKey($employee->office_id)->value('type');
+        $isBranchHead = str_contains(mb_strtolower($employee->position ?? ''), 'kepala cabang');
+        $flows = collect($this->values()['approval_flows'])->sortBy(fn (array $flow) => $flow['applicant'] === 'position' ? 0 : 1);
+        foreach ($flows as $flow) {
+            if (! ($flow['active'] ?? false)) {
+                continue;
+            }
+            $matches = match ($flow['applicant']) {
+                'head_office' => $officeType === 'KP',
+                'branch_head' => in_array($officeType, ['KC', 'KK'], true) && $isBranchHead,
+                'branch_staff' => in_array($officeType, ['KC', 'KK'], true) && ! $isBranchHead,
+                'position' => mb_strtolower($employee->position ?? '') === mb_strtolower($flow['position'] ?? ''),
+                default => false,
+            };
+            if ($matches) {
+                return $flow;
+            }
+        }
+
+        return null;
+    }
+
+    /** @return list<User> */
+    public function flowApprovers(Employee $employee, array $flow): array
+    {
+        $approvers = [];
+        foreach ($flow['steps'] as $step) {
+            $query = $this->eligibleApprovers($employee);
+            if ($step === 'Admin SDM') {
+                $query->where('role', 'admin_sdm')->whereNull('admin_role_id');
+            } elseif ($step === 'Admin pemantau') {
+                $query->where('role', 'admin')->whereNull('admin_role_id');
+            } else {
+                $query->whereIn('admin_role_id', DB::table('admin_roles')->where('name', $step)->select('id'));
+            }
+            $approver = $query->orderBy('id')->first();
+            if ($approver === null && $step === 'Admin SDM') {
+                $approver = User::where('role', 'super_admin')->where('active', true)->where('id', '!=', $employee->user_id)->orderBy('id')->first();
+            }
+            if ($approver === null) {
+                return [];
+            }
+            $approvers[] = $approver;
+        }
+
+        return $approvers;
+    }
+
+    /** @return Builder<User> */
+    private function eligibleApprovers(Employee $employee): Builder
+    {
+        return User::query()->where('active', true)->where('id', '!=', $employee->user_id)
+            ->where(fn ($query) => $query->where('all_offices', true)->orWhereIn('id', DB::table('user_offices')->where('office_id', $employee->office_id)->select('user_id')));
     }
 
     /** @return array{created: int, skipped: int} */

@@ -17,26 +17,37 @@ class AdminConfigurationController extends Controller
     {
         abort_unless($request->user()->role === 'super_admin', 403);
         $roles = ['admin', 'admin_sdm', ...DB::table('admin_roles')->pluck('id')->map(fn ($id) => 'custom:'.$id)->all()];
-        $section = $request->validate(['section' => ['required', Rule::in(['menus', 'approvals', 'approval_flows'])]])['section'];
+        $section = $request->validate(['section' => ['required', Rule::in(['menus', 'approvals', 'approval_flows', 'approval_flow_status'])]])['section'];
+        if ($section === 'approval_flow_status') {
+            $data = $request->validate(['id' => 'required|string|max:64', 'active' => 'required|boolean']);
+            $flow = $settings->values()['approval_flows'][$data['id']] ?? null;
+            abort_if($flow === null, 404);
+            $flow['active'] = $request->boolean('active');
+            $settings->save('approval_flows', $flow, $data['id']);
+            Access::audit($request->user(), 'approval-flow.status', $data['id'], ['active' => $flow['active']]);
+
+            return back()->with('success', 'Alur approval '.($flow['active'] ? 'diaktifkan' : 'dinonaktifkan').'.');
+        }
         if ($section === 'approval_flows') {
             $names = ['Admin SDM', 'Admin pemantau', 'Kantor Cabang', 'Kantor Wilayah', ...DB::table('admin_roles')->pluck('name')->all()];
             $data = $request->validate([
                 'id' => 'nullable|string|max:64', 'name' => 'required|string|max:100',
-                'applicant' => ['required', Rule::in(['branch_head', 'branch_staff', 'position'])],
+                'applicant' => ['required', Rule::in(['branch_head', 'branch_staff', 'head_office', 'position'])],
                 'position' => 'required_if:applicant,position|nullable|string|max:255',
                 'steps' => 'required|array|list|min:1|max:8', 'steps.*' => ['required', 'string', 'distinct', Rule::in($names)],
-                'active' => ['sometimes', Rule::in([false, 0, '0'])],
+                'active' => 'sometimes|boolean',
             ]);
             abort_if(! empty($data['id']) && ! isset($settings->values()['approval_flows'][$data['id']]), 404);
             if (end($data['steps']) !== 'Admin SDM') {
                 throw ValidationException::withMessages(['steps' => 'Persetujuan akhir harus Admin SDM.']);
             }
             $id = $data['id'] ?? (string) Str::uuid();
-            $value = ['id' => $id, 'name' => $data['name'], 'applicant' => $data['applicant'], 'position' => $data['applicant'] === 'position' ? $data['position'] : null, 'steps' => $data['steps'], 'active' => false];
+            $active = $request->has('active') ? $request->boolean('active') : ($settings->values()['approval_flows'][$id]['active'] ?? false);
+            $value = ['id' => $id, 'name' => $data['name'], 'applicant' => $data['applicant'], 'position' => $data['applicant'] === 'position' ? $data['position'] : null, 'steps' => $data['steps'], 'active' => $active];
             $settings->save('approval_flows', $value, $id);
             Access::audit($request->user(), 'approval-flow.save', $id, $value);
 
-            return back()->with('success', 'Alur approval disimpan sebagai nonaktif.');
+            return back()->with('success', 'Alur approval disimpan sebagai '.($active ? 'aktif' : 'nonaktif').'.');
         }
         if ($section === 'menus') {
             if ($request->has('menu_matrix')) {

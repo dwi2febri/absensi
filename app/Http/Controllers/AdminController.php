@@ -804,7 +804,11 @@ class AdminController extends Controller
     public function decide(Request $r, EmployeeRequest $request, RequestService $service): RedirectResponse
     {
         $data = $r->validate(['decision' => 'required|in:approved,rejected', 'note' => 'nullable|string|max:2000']);
-        $service->decide($r->user(), $request, $data['decision'], $data['note'] ?? null);
+        $result = $service->decide($r->user(), $request, $data['decision'], $data['note'] ?? null);
+
+        if ($result->status === 'submitted') {
+            return back()->with('success', 'Tahap persetujuan disimpan. Pengajuan diteruskan ke approver berikutnya.');
+        }
 
         return back()->with('success', $request->type === 'koreksi' && $data['decision'] === 'approved' ? 'Pengajuan absensi diterapkan ke laporan kehadiran.' : 'Keputusan pengajuan disimpan.');
     }

@@ -29,6 +29,19 @@ class EmployeeRequestPolicy
             return true;
         }
 
+        if (isset($request->details['approval_flow'])) {
+            $flow = $request->details['approval_flow'];
+
+            return $user->id === $request->approver_id || (
+                $user->role === 'admin_sdm'
+                && ($flow['steps'][$flow['stage']] ?? null) === 'Admin SDM'
+            );
+        }
+
+        if ($user->role === 'admin') {
+            return false;
+        }
+
         return $user->id === $request->approver_id || (
             $user->role === 'admin_sdm'
             && ! in_array($request->type, ['klaim', 'lembur'], true)

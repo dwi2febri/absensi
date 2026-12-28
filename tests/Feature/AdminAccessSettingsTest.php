@@ -56,9 +56,9 @@ class AdminAccessSettingsTest extends TestCase
         $this->assertFalse($flow['active']);
         $this->put('/admin/user-settings', [...$payload, 'id' => $flow['id'], 'name' => 'Satpam revisi', 'steps' => ['Kantor Wilayah', 'Admin SDM']])->assertSessionHasNoErrors();
         $this->assertSame(['Kantor Wilayah', 'Admin SDM'], $settings->values()['approval_flows'][$flow['id']]['steps']);
-        $this->assertCount(3, $settings->values()['approval_flows']);
+        $this->assertCount(4, $settings->values()['approval_flows']);
         $this->get('/admin/users?users_tab=approvals')->assertInertia(fn (Assert $page) => $page->where('data.adminSettings.approval_flows.'.$flow['id'].'.name', 'Satpam revisi'));
-        $this->put('/admin/user-settings', [...$payload, 'active' => true])->assertSessionHasErrors('active');
+        $this->put('/admin/user-settings', [...$payload, 'active' => 'invalid'])->assertSessionHasErrors('active');
         $this->put('/admin/user-settings', [...$payload, 'steps' => ['Kantor Cabang']])->assertSessionHasErrors('steps');
         $this->put('/admin/user-settings', [...$payload, 'steps' => ['Palsu', 'Admin SDM']])->assertSessionHasErrors('steps.0');
         $this->put('/admin/user-settings', [...$payload, 'id' => 'default'])->assertNotFound();

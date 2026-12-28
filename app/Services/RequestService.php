@@ -31,11 +31,14 @@ class RequestService
             ApiError::fail('OFFICE_REQUIRED', 'Pegawai belum memiliki penempatan.');
         }
         $officeId = $employee->office_id;
-        $approver = $this->approver($employee, $data['type']);
+        $settings = app(AdminAccessSettings::class);
+        $flow = $settings->approvalFlow($employee);
+        $flowApprovers = $flow === null ? [] : $settings->flowApprovers($employee, $flow);
+        $approver = $flow === null ? $this->approver($employee, $data['type']) : ($flowApprovers[0] ?? null);
         if (! $approver) {
             ApiError::fail('APPROVER_NOT_CONFIGURED', 'Approver belum dikonfigurasi.');
         }
-        unset($data['details']['duration_minutes']);
+        unset($data['details']['duration_minutes'], $data['details']['approval_flow']);
         $duration = 0;
         if ($data['type'] === 'koreksi' && $data['start_date'] !== $data['end_date']) {
             ApiError::fail('CORRECTION_DATE_REQUIRED', 'Pengajuan absensi hanya dapat diajukan untuk satu tanggal presensi.');
@@ -75,7 +78,7 @@ class RequestService
             abort_unless(Employee::where('id', $data['details']['replacement_employee_id'])->where('office_id', $officeId)->where('active', true)->where('id', '!=', $employee->id)->exists(), 422, 'Pengganti tugas harus pegawai aktif di kantor yang sama.');
         }
 
-        return DB::transaction(function () use ($employee, $data, $duration, $approver, $officeId) {
+        return DB::transaction(function () use ($employee, $data, $duration, $approver, $officeId, $flow, $flowApprovers) {
             DB::table('employees')->where('id', $employee->id)->lockForUpdate()->first();
             if ($data['type'] === 'koreksi') {
                 if (EmployeeRequest::where('employee_id', $employee->id)->where('type', 'koreksi')->where('status', 'submitted')->where('start_date', $data['start_date'])->exists()) {
@@ -101,6 +104,9 @@ class RequestService
                     ApiError::fail('REQUEST_OVERLAP', 'Periode bertumpang tindih dengan pengajuan aktif.', 409);
                 }
             }
+            if ($flow !== null) {
+                $data['details']['approval_flow'] = ['id' => $flow['id'], 'name' => $flow['name'], 'steps' => $flow['steps'], 'approver_ids' => array_map(fn (User $user) => $user->id, $flowApprovers), 'stage' => 0];
+            }
             $request = EmployeeRequest::create(['employee_id' => $employee->id, 'office_id' => $officeId, 'approver_id' => $approver->id, 'type' => $data['type'], 'status' => 'submitted', 'start_date' => $data['start_date'], 'end_date' => $data['end_date'], 'reason' => $data['reason'], 'duration' => $duration, 'amount' => $data['amount'] ?? null, 'details' => $data['details'] ?? []]);
             DB::table('notifications')->insert(['user_id' => $approver->id, 'title' => 'Pengajuan baru', 'body' => $employee->name.' mengajukan '.$data['type'].'.', 'created_at' => now(), 'updated_at' => now()]);
 
@@ -125,6 +131,11 @@ class RequestService
         $reserved = [];
         $corrections = app(AttendanceCorrection::class);
         foreach ($allowed as $item) {
+            if ($this->nextApproverId($item) !== null) {
+                $ids[] = $item->id;
+
+                continue;
+            }
             if ($item->type === 'koreksi') {
                 if (isset($item->details['adjust_recorded_clock'])) {
                     continue;
@@ -182,6 +193,22 @@ class RequestService
             if ($request->status !== 'submitted') {
                 ApiError::fail('REQUEST_ALREADY_DECIDED', 'Pengajuan sudah diputuskan atau dibatalkan.', 409);
             }
+            $nextApproverId = $this->nextApproverId($request);
+            if ($decision === 'approved' && $nextApproverId !== null) {
+                $next = User::whereKey($nextApproverId)->where('active', true)->first();
+                if ($next === null || $next->id === $request->employee->user_id || (! Access::global($next) && ! in_array($request->office_id, Access::officeIds($next), true))) {
+                    ApiError::fail('APPROVER_NOT_CONFIGURED', 'Approver tahap berikutnya tidak tersedia. Hubungi Super Admin.');
+                }
+                $details = $request->details;
+                $stage = $details['approval_flow']['stage'];
+                $details['approval_flow']['stage']++;
+                $request->update(['approver_id' => $next->id, 'details' => $details]);
+                DB::table('approval_actions')->insert(['employee_request_id' => $request->id, 'user_id' => $actor->id, 'decision' => $decision, 'note' => 'Tahap '.($stage + 1).' disetujui.'.($note ? ' '.$note : ''), 'created_at' => now(), 'updated_at' => now()]);
+                DB::table('notifications')->insert(['user_id' => $next->id, 'title' => 'Persetujuan tahap berikutnya', 'body' => 'Pengajuan #'.$request->id.' menunggu persetujuan Anda.', 'created_at' => now(), 'updated_at' => now()]);
+                Access::audit($actor, 'request.stage_approved', (string) $request->id, ['stage' => $stage, 'next_approver_id' => $next->id, 'note' => $note]);
+
+                return $request;
+            }
             if ($decision === 'approved' && $request->type === 'cuti') {
                 $balance = app(AnnualLeaveService::class)->lockedBalance(
                     $request->employee_id,
@@ -210,5 +237,12 @@ class RequestService
 
             return $request;
         }, 3);
+    }
+
+    private function nextApproverId(EmployeeRequest $request): ?int
+    {
+        $flow = $request->details['approval_flow'] ?? null;
+
+        return $flow['approver_ids'][($flow['stage'] ?? 0) + 1] ?? null;
     }
 }
