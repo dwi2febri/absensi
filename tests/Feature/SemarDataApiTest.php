@@ -84,6 +84,36 @@ class SemarDataApiTest extends TestCase
             $this->actingAs(User::factory()->create(['role' => $role]))->postJson('/admin/api-docs/tokens', ['name' => 'Test', 'expires_days' => 30])->assertForbidden();
         }
         $this->actingAs(User::factory()->create(['role' => 'super_admin']))->postJson('/admin/api-docs/tokens', ['name' => '', 'expires_days' => 91])->assertUnprocessable()->assertJsonValidationErrors(['name', 'expires_days']);
+        $this->postJson('/admin/api-docs/tokens', ['name' => 'Test', 'expires_days' => 0])->assertUnprocessable()->assertJsonValidationErrors('expires_days');
+        $this->postJson('/admin/api-docs/tokens', ['name' => 'Test', 'unlimited' => 'invalid'])->assertUnprocessable()->assertJsonValidationErrors('unlimited');
+    }
+
+    public function test_unlimited_token_has_no_expiry_remains_read_only_and_can_be_revoked(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin_sdm', 'all_offices' => true]);
+        $response = $this->actingAs($admin)->postJson('/admin/api-docs/tokens', ['name' => 'Integrasi tetap', 'unlimited' => true])->assertCreated()->assertJsonPath('data.expires_at', null);
+        $id = $response->json('data.id');
+        $plain = $response->json('data.token');
+        $record = $admin->tokens()->findOrFail($id);
+        $this->assertNull($record->expires_at);
+        $this->assertSame([SemarDataApi::ABILITY], $record->abilities);
+        $this->withoutVite();
+        $this->get('/admin/api-docs')->assertInertia(fn (Assert $page) => $page->where('data.tokens.0.expires_at', null));
+        $this->travel(10)->years();
+        Auth::forgetGuards();
+        $this->withToken($plain)->getJson('/api/v1/reports/attendance-breakdown?period_month=2027-01')->assertOk();
+        $this->getJson('/api/v1/notifications')->assertForbidden();
+        $this->actingAs($admin)->deleteJson('/admin/api-docs/tokens/'.$id)->assertNoContent();
+        Auth::forgetGuards();
+        $this->withToken($plain)->getJson('/api/v1/reports/attendance-breakdown')->assertUnauthorized();
+    }
+
+    public function test_unlimited_option_does_not_bypass_a_configured_global_token_expiration(): void
+    {
+        config(['sanctum.expiration' => 60]);
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $this->actingAs($admin)->postJson('/admin/api-docs/tokens', ['name' => 'Test', 'unlimited' => true])->assertUnprocessable()->assertJsonValidationErrors('unlimited');
+        $this->assertDatabaseCount('personal_access_tokens', 0);
     }
 
     public function test_api_requires_valid_admin_token_with_breakdown_ability(): void

@@ -7,21 +7,25 @@ use App\Services\SemarDataApi;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Validation\ValidationException;
 
 class SemarApiTokenController extends Controller
 {
     public function store(Request $request): JsonResponse
     {
         Access::manage($request->user());
-        $data = $request->validate(['name' => 'required|string|max:80', 'expires_days' => 'required|integer|min:1|max:90']);
-        $expires = now()->addDays($data['expires_days']);
-        if (config('sanctum.expiration') !== null) {
+        $data = $request->validate(['name' => 'required|string|max:80', 'unlimited' => 'sometimes|boolean', 'expires_days' => 'exclude_if:unlimited,true|required|integer|min:1|max:90']);
+        if ($request->boolean('unlimited') && (int) config('sanctum.expiration') > 0) {
+            throw ValidationException::withMessages(['unlimited' => 'Token tanpa kedaluwarsa tidak tersedia selama batas masa berlaku token global masih aktif.']);
+        }
+        $expires = $request->boolean('unlimited') ? null : now()->addDays($data['expires_days']);
+        if ($expires !== null && config('sanctum.expiration') !== null) {
             $expires = $expires->min(now()->addMinutes((int) config('sanctum.expiration')));
         }
         $token = $request->user()->createToken(SemarDataApi::TOKEN_PREFIX.$data['name'], [SemarDataApi::ABILITY], $expires);
-        Access::audit($request->user(), 'data-api.token_created', (string) $token->accessToken->id, ['name' => $data['name'], 'expires_at' => $expires->toIso8601String()]);
+        Access::audit($request->user(), 'data-api.token_created', (string) $token->accessToken->id, ['name' => $data['name'], 'expires_at' => $expires?->toIso8601String()]);
 
-        return response()->json(['data' => ['id' => $token->accessToken->id, 'name' => $data['name'], 'token' => $token->plainTextToken, 'token_type' => 'Bearer', 'expires_at' => $expires->toIso8601String()]], 201)->header('Cache-Control', 'no-store, private');
+        return response()->json(['data' => ['id' => $token->accessToken->id, 'name' => $data['name'], 'token' => $token->plainTextToken, 'token_type' => 'Bearer', 'expires_at' => $expires?->toIso8601String()]], 201)->header('Cache-Control', 'no-store, private');
     }
 
     public function destroy(Request $request, int $token): Response
