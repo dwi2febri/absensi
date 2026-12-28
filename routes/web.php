@@ -8,6 +8,7 @@ use App\Http\Controllers\AttendanceImportController;
 use App\Http\Controllers\AttendanceRequestImportController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\ReportController;
+use App\Http\Controllers\SemarApiTokenController;
 use App\Http\Controllers\StorageController;
 use Illuminate\Support\Facades\Route;
 
@@ -58,6 +59,8 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::put('/admin/settings/simpeg-source', [AdminController::class, 'updateSimpegSource'])->name('settings.simpeg-source.update');
     Route::post('/logout', [AuthController::class, 'logout']);
     Route::get('/admin', [AdminController::class, 'index'])->name('dashboard');
+    Route::post('/admin/api-docs/tokens', [SemarApiTokenController::class, 'store'])->middleware('throttle:5,1,semar-data-tokens:')->name('api-docs.tokens.store');
+    Route::delete('/admin/api-docs/tokens/{token}', [SemarApiTokenController::class, 'destroy'])->whereNumber('token')->name('api-docs.tokens.destroy');
     Route::get('/admin/offices/export', [ReportController::class, 'exportOffices'])->name('offices.export');
     Route::get('/admin/employees/export', [ReportController::class, 'exportEmployees'])->name('employees.export');
     Route::get('/admin/attendance/recap/{employee}', [AdminController::class, 'attendanceRecapDetail'])->whereNumber('employee')->name('attendance.recap.detail');

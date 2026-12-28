@@ -1,0 +1,36 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Services\Access;
+use App\Services\SemarDataApi;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Http\Response;
+
+class SemarApiTokenController extends Controller
+{
+    public function store(Request $request): JsonResponse
+    {
+        Access::manage($request->user());
+        $data = $request->validate(['name' => 'required|string|max:80', 'expires_days' => 'required|integer|min:1|max:90']);
+        $expires = now()->addDays($data['expires_days']);
+        if (config('sanctum.expiration') !== null) {
+            $expires = $expires->min(now()->addMinutes((int) config('sanctum.expiration')));
+        }
+        $token = $request->user()->createToken(SemarDataApi::TOKEN_PREFIX.$data['name'], [SemarDataApi::ABILITY], $expires);
+        Access::audit($request->user(), 'data-api.token_created', (string) $token->accessToken->id, ['name' => $data['name'], 'expires_at' => $expires->toIso8601String()]);
+
+        return response()->json(['data' => ['id' => $token->accessToken->id, 'name' => $data['name'], 'token' => $token->plainTextToken, 'token_type' => 'Bearer', 'expires_at' => $expires->toIso8601String()]], 201)->header('Cache-Control', 'no-store, private');
+    }
+
+    public function destroy(Request $request, int $token): Response
+    {
+        Access::manage($request->user());
+        $record = $request->user()->tokens()->whereKey($token)->where('name', 'like', SemarDataApi::TOKEN_PREFIX.'%')->firstOrFail();
+        $record->delete();
+        Access::audit($request->user(), 'data-api.token_revoked', (string) $token);
+
+        return response()->noContent()->header('Cache-Control', 'no-store, private');
+    }
+}

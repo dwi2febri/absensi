@@ -1,10 +1,12 @@
 <?php
 
 use App\Http\Controllers\AndroidReleaseController;
+use App\Http\Controllers\AttendanceBreakdownApiController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\EmployeeAgendaController;
 use App\Http\Controllers\EmployeePasswordRecoveryController;
 use App\Http\Controllers\MobileController;
+use App\Http\Middleware\EnsureSemarDataTokenScope;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->group(function () {
@@ -18,7 +20,8 @@ Route::prefix('v1')->group(function () {
         Route::post('verify', [EmployeePasswordRecoveryController::class, 'verify']);
         Route::post('reset', [EmployeePasswordRecoveryController::class, 'reset']);
     });
-    Route::middleware(['auth:sanctum', 'active', 'throttle:120,1'])->group(function () {
+    Route::middleware(['auth:sanctum', 'active', EnsureSemarDataTokenScope::class, 'throttle:120,1'])->group(function () {
+        Route::get('reports/attendance-breakdown', [AttendanceBreakdownApiController::class, 'index'])->middleware('throttle:30,1,semar-data:')->name('api.attendance-breakdown');
         Route::post('auth/logout', [AuthController::class, 'logout']);
         Route::match(['get', 'post'], 'face/enrollments', [MobileController::class, 'enrollment']);
         Route::post('face/enrollment-challenges', [MobileController::class, 'enrollmentChallenge'])->middleware('throttle:5,1,face-enrollment:');

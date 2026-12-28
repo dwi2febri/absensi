@@ -32,6 +32,7 @@ use App\Services\FailedAccessAudit;
 use App\Services\NationalHolidayService;
 use App\Services\ReportService;
 use App\Services\RequestService;
+use App\Services\SemarDataApi;
 use App\Services\SimpegService;
 use App\Services\StorageManager;
 use App\Services\WorkCalendarService;
@@ -146,6 +147,7 @@ class AdminController extends Controller
             'storage' => app(StorageManager::class)->data($user, $filters),
             'apk-releases' => ['releases' => DB::table('android_releases')->orderByDesc('build_number')->limit(30)->get(['id', 'version', 'build_number', 'notes', 'size', 'sha256', 'created_at'])->map(fn ($release) => [...(array) $release, 'download_url' => route('android.download', ['release' => $release->id])])],
             'settings' => $this->settings($r),
+            'api-docs' => app(SemarDataApi::class)->documentation($user),
             default => abort(404),
         };
 

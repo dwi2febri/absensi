@@ -10,7 +10,7 @@ use Illuminate\Support\Facades\DB;
 
 class AdminAccessSettings
 {
-    public const MENUS = ['dashboard' => 'Dashboard', 'employees' => 'Pegawai', 'attendance' => 'Laporan kehadiran', 'requests' => 'Pengajuan', 'offices' => 'Cabang & kantor', 'schedules' => 'Jadwal kerja', 'claims' => 'Klaim', 'overtime' => 'Lembur', 'documents' => 'Dokumen', 'leave-types' => 'Master pengajuan cuti', 'audit-logs' => 'Audit Logs', 'users' => 'Manajemen Pengguna', 'settings' => 'Pengaturan', 'storage' => 'Penyimpanan', 'apk-releases' => 'Rilis APK'];
+    public const MENUS = ['dashboard' => 'Dashboard', 'employees' => 'Pegawai', 'attendance' => 'Laporan kehadiran', 'requests' => 'Pengajuan', 'offices' => 'Cabang & kantor', 'schedules' => 'Jadwal kerja', 'claims' => 'Klaim', 'overtime' => 'Lembur', 'documents' => 'Dokumen', 'leave-types' => 'Master pengajuan cuti', 'audit-logs' => 'Audit Logs', 'users' => 'Manajemen Pengguna', 'settings' => 'Pengaturan', 'api-docs' => 'Dokumentasi API', 'storage' => 'Penyimpanan', 'apk-releases' => 'Rilis APK'];
 
     public const REQUESTS = ['cuti' => 'Cuti', 'sakit' => 'Sakit', 'izin' => 'Izin', 'koreksi' => 'Pengajuan absensi', 'klaim' => 'Klaim', 'lembur' => 'Lembur'];
 

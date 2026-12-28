@@ -1,0 +1,97 @@
+import {useEffect, useRef, useState} from 'react';
+import {router, useHttp} from '@inertiajs/react';
+import {BookOpen, Check, Copy, KeyRound, Play, ShieldCheck, Trash2} from 'lucide-react';
+import {DataTable, dateTime} from './components';
+import '../css/api-documentation.css';
+
+type Token = {id: number; name: string; created_at: string; last_used_at: string | null; expires_at: string | null; revoke_url: string};
+type IssuedToken = {id: number; name: string; token: string; expires_at: string};
+type Docs = {endpoint: string; tokenUrl: string; defaultMonth: string; cutoffDay: number; ability: string; maxRangeDays: number; legend: Record<string,string>; canManageTokens: boolean; tokens: Token[]; parameters: Record<string,[string,string]>; sampleResponse: unknown};
+
+function CopyButton({value, label = 'Salin'}: {value: string; label?: string}) {
+    const [state,setState] = useState('');
+    useEffect(()=>{if (!state) return; const timer=setTimeout(()=>setState(''),2500); return ()=>clearTimeout(timer);},[state]);
+    return <button type="button" className="secondary" onClick={()=>void navigator.clipboard.writeText(value).then(()=>setState('Tersalin')).catch(()=>setState('Salin manual'))}>{state==='Tersalin'?<Check size={14}/>:<Copy size={14}/>} {state||label}</button>;
+}
+
+export default function ApiDocumentation({data}: {data: Docs}) {
+    const [token,setToken]=useState('');
+    const [issued,setIssued]=useState<IssuedToken|null>(null);
+    const [notice,setNotice]=useState('');
+    const [mode,setMode]=useState('month');
+    const [month,setMonth]=useState(data.defaultMonth);
+    const [from,setFrom]=useState('');
+    const [to,setTo]=useState('');
+    const [code,setCode]=useState('');
+    const [office,setOffice]=useState('');
+    const [search,setSearch]=useState('');
+    const [page,setPage]=useState('1');
+    const [result,setResult]=useState<{status: number; body: unknown}|null>(null);
+    const [loading,setLoading]=useState(false);
+    const controller=useRef<AbortController|null>(null);
+    useEffect(()=>()=>controller.current?.abort(),[]);
+    const create=useHttp<{name: string; expires_days: number},{data: IssuedToken}>({name:'',expires_days:30});
+    const revoke=useHttp({});
+    const url=new URL(data.endpoint);
+    url.searchParams.set('period_mode',mode);
+    if(mode==='month') url.searchParams.set('period_month',month);
+    else {if(from) url.searchParams.set('from',from); if(to) url.searchParams.set('to',to);}
+    if(code) url.searchParams.set('breakdown_code',code);
+    if(office) url.searchParams.set('office_id',office);
+    if(search) url.searchParams.set('q',search);
+    url.searchParams.set('page',page||'1');
+    const curl=`curl --get '${url.toString()}' \\\n  --header 'Accept: application/json' \\\n  --header "Authorization: Bearer $SEMAR_API_TOKEN"`;
+    const javascript=`const response = await fetch(${JSON.stringify(url.toString())}, {\n  headers: {\n    Accept: 'application/json',\n    Authorization: \x60Bearer \x24{process.env.SEMAR_API_TOKEN}\x60,\n  },\n});\nconst result = await response.json();\nif (!response.ok) throw new Error(result.message ?? 'Permintaan gagal');\nconsole.log(result);`;
+
+    async function run() {
+        setLoading(true); setNotice(''); setResult(null);
+        controller.current?.abort(); controller.current=new AbortController();
+        try {
+            const response=await fetch(url.toString(),{headers:{Accept:'application/json',Authorization:`Bearer ${token.trim().replace(/^Bearer\s+/i,'')}`},credentials:'omit',cache:'no-store',signal:controller.current.signal});
+            const body=await response.json(); setResult({status:response.status,body});
+        } catch(error) {
+            if (!(error instanceof DOMException && error.name==='AbortError')) setNotice('Permintaan belum berhasil. Periksa koneksi dan alamat API, lalu coba lagi.');
+        } finally {setLoading(false);}
+    }
+
+    function createToken(event: React.FormEvent) {
+        event.preventDefault(); setNotice('');
+        void create.post(data.tokenUrl,{
+            onSuccess: response=>{setIssued(response.data);setToken(response.data.token);create.setData('name','');router.reload({only:['data']});},
+            onError: errors=>setNotice(Object.values(errors).flat().join(' ')),
+            onHttpException: response=>{setNotice(response.status===419?'Sesi berakhir. Muat ulang halaman.':'Token belum dapat dibuat. Periksa izin akun Anda.');return false;},
+            onNetworkError: ()=>{setNotice('Koneksi terputus. Token belum dapat ditampilkan.');return false;},
+        });
+    }
+
+    function revokeToken(item: Token) {
+        setNotice('');
+        void revoke.delete(item.revoke_url,{
+            onSuccess: ()=>{if(issued?.id===item.id){setIssued(null);setToken('');}router.reload({only:['data']});},
+            onHttpException: ()=>{setNotice('Token belum dapat dicabut. Muat ulang halaman dan coba lagi.');return false;},
+            onNetworkError: ()=>{setNotice('Koneksi terputus. Periksa daftar token sebelum mencoba lagi.');return false;},
+        });
+    }
+
+    return <div className="api-docs-layout">
+        <aside className="panel api-docs-nav"><div className="panel-heading"><h2><BookOpen size={18}/> SEMAR Data API</h2></div><nav aria-label="Bagian dokumentasi API"><a href="#api-overview">Panduan penggunaan</a><a href="#api-auth">Autentikasi & token</a><a href="#api-breakdown"><span className="api-method">GET</span> Rekap breakdown</a><a href="#api-parameters">Parameter</a><a href="#api-response">Format respons</a><a href="#api-codes">Kode kehadiran</a></nav><div className="api-docs-nav-note"><span className="badge teal">v1</span><p>1 endpoint data tersedia</p></div></aside>
+        <div className="api-docs-content">
+            {notice&&<div className="error notice" role="alert">{notice}</div>}
+            <section className="panel" id="api-overview"><div className="panel-heading"><div><h2>Dokumentasi API SEMAR</h2><p className="muted">Ambil data rekap kehadiran SEMAR untuk integrasi aplikasi Anda.</p></div><ShieldCheck size={23}/></div><div className="api-docs-body"><div className="api-docs-facts"><div><small>Format data</small><strong>JSON</strong></div><div><small>Zona waktu</small><strong>Asia/Jakarta (WIB)</strong></div><div><small>Batas permintaan</small><strong>30 kali / menit</strong></div></div><ol className="api-docs-steps"><li>Buat token baca-saja di bawah, lalu simpan token untuk aplikasi integrasi.</li><li>Kirim token melalui header <code>Authorization: Bearer TOKEN_ANDA</code>.</li><li>Pilih periode dan filter, lalu ambil halaman berikutnya melalui <code>links.next</code>.</li></ol><p className="muted">Data mengikuti perhitungan rekap breakdown pada Laporan Kehadiran dan cakupan kantor akun pemilik token. Periode bulanan memakai cutoff tanggal {data.cutoffDay}.</p></div></section>
+            <section className="panel" id="api-auth"><div className="panel-heading"><div><h2>Autentikasi & token</h2><p className="muted">Token integrasi hanya dapat membaca endpoint rekap breakdown.</p></div><KeyRound size={21}/></div><div className="api-docs-body"><pre className="api-code"><code>Accept: application/json{'\n'}Authorization: Bearer TOKEN_ANDA</code></pre>
+                {data.canManageTokens?<><form className="api-token-form" onSubmit={createToken}><label>Nama integrasi<input required maxLength={80} placeholder="Contoh: Dashboard internal" value={create.data.name} onChange={event=>create.setData('name',event.target.value)}/></label><label>Masa berlaku (hari)<input required type="number" min={1} max={90} value={create.data.expires_days} onChange={event=>create.setData('expires_days',Number(event.target.value))}/></label><button type="submit" className="primary" disabled={create.processing}>{create.processing?'Membuat...':'Buat token'}</button></form>
+                {issued&&<div className="api-issued-token" role="status"><strong>Token berhasil dibuat</strong><p>Token ditampilkan sekali. Simpan sekarang. Berlaku hingga {dateTime(issued.expires_at)} WIB.</p><div className="api-token-copy"><input aria-label="Token baru" type="password" readOnly autoComplete="off" value={issued.token}/><CopyButton value={issued.token} label="Salin token"/></div></div>}
+                <p className="muted">Token di bawah hanya milik akun Anda. Pencabutan token menghentikan akses integrasi yang menggunakannya.</p></>:<p className="info-line">Pembuatan dan pencabutan token tersedia untuk Super Admin dan Admin SDM.</p>}
+            </div>{data.canManageTokens&&<DataTable headers={['Integrasi','Terakhir dipakai','Berlaku sampai','Tindakan']} empty={!data.tokens.length} emptyTitle="Belum ada token integrasi" emptyDescription="Buat token untuk mulai menggunakan API.">{data.tokens.map(item=><tr key={item.id}><td>{item.name}</td><td>{dateTime(item.last_used_at ?? undefined)}</td><td>{dateTime(item.expires_at ?? undefined)}</td><td><button type="button" className="secondary" disabled={revoke.processing} onClick={()=>revokeToken(item)}><Trash2 size={14}/>Cabut</button></td></tr>)}</DataTable>}</section>
+            <section className="panel" id="api-breakdown"><div className="panel-heading"><div><h2><span className="api-method">GET</span> Rekap breakdown</h2><p className="muted">Identitas pegawai, kode kehadiran per tanggal, dan total rekap.</p></div></div><div className="api-docs-body"><div className="api-endpoint"><code>{data.endpoint}</code><CopyButton value={data.endpoint}/></div><h3>Coba permintaan</h3><label>Bearer token<input type="password" autoComplete="off" spellCheck={false} placeholder="Tempel token integrasi Anda" value={token} onChange={event=>setToken(event.target.value)}/></label><p className="muted">Token hanya digunakan dari halaman ini dan tidak disimpan di browser.</p>
+                <div className="api-try-grid"><label>Periode<select value={mode} onChange={event=>setMode(event.target.value)}><option value="month">Bulan rekap (cutoff)</option><option value="range">Rentang tanggal</option></select></label>{mode==='month'?<label>Bulan rekap<input type="month" value={month} onChange={event=>setMonth(event.target.value)}/></label>:<><label>Dari tanggal<input type="date" value={from} onChange={event=>setFrom(event.target.value)}/></label><label>Sampai tanggal<input type="date" value={to} onChange={event=>setTo(event.target.value)}/></label></>}<label>ID kantor (opsional)<input type="number" min={1} value={office} onChange={event=>setOffice(event.target.value)}/></label><label>Kode kehadiran<select value={code} onChange={event=>setCode(event.target.value)}><option value="">Semua kode</option>{Object.entries(data.legend).map(([key,label])=><option key={key} value={key}>{key} - {label}</option>)}</select></label><label>Nama pegawai<input value={search} onChange={event=>setSearch(event.target.value)}/></label><label>Halaman<input type="number" min={1} value={page} onChange={event=>setPage(event.target.value)}/></label></div>
+                <div className="api-request-actions"><button type="button" className="primary" disabled={loading||!token.trim()||(mode==='month'?!month:!from||!to)} onClick={()=>void run()}><Play size={15}/>{loading?'Memuat...':'Jalankan request'}</button><CopyButton value={url.toString()} label="Salin URL"/></div>
+                <details open><summary>Contoh cURL</summary><CopyButton value={curl}/><pre className="api-code"><code>{curl}</code></pre></details><details><summary>Contoh JavaScript (server)</summary><CopyButton value={javascript}/><pre className="api-code"><code>{javascript}</code></pre></details>
+                {result&&<div aria-live="polite"><div className="api-request-actions"><strong>Respons</strong><span className={`badge ${result.status<400?'green':'red'}`}>{result.status}</span><CopyButton value={JSON.stringify(result.body,null,2)} label="Salin respons"/></div><pre className="api-code api-response"><code>{JSON.stringify(result.body,null,2)}</code></pre></div>}
+            </div></section>
+            <section className="panel" id="api-parameters"><div className="panel-heading"><div><h2>Parameter query</h2><p className="muted">Rentang khusus maksimal {data.maxRangeDays} hari, dengan batas 100 pegawai per halaman.</p></div></div><DataTable headers={['Parameter','Tipe / nilai','Keterangan']}>{Object.entries(data.parameters).map(([name,[type,description]])=><tr key={name}><td><code>{name}</code></td><td>{type}</td><td>{description}</td></tr>)}</DataTable></section>
+            <section className="panel" id="api-response"><div className="panel-heading"><h2>Format respons</h2></div><div className="api-docs-body"><p><code>data</code> berisi pegawai pada halaman ini, <code>daily_codes</code> berisi kode setiap tanggal, dan <code>totals</code> berisi jumlah hari/kejadian rekap. Tanggal tanpa kode ditulis <code>-</code>.</p><p><code>meta</code> berisi periode efektif, daftar tanggal, legenda kode, dan pagination. <code>links.next</code> bernilai null pada halaman terakhir.</p><p className="muted">Contoh rentang 21-22 Desember 2026 berikut memakai data ilustrasi.</p><pre className="api-code api-response"><code>{JSON.stringify(data.sampleResponse,null,2)}</code></pre><h3>Status HTTP</h3><dl className="api-status-list"><dt>200</dt><dd>Berhasil, termasuk jika hasil filter kosong.</dd><dt>401</dt><dd>Token tidak ada, tidak valid, kedaluwarsa, atau sudah dicabut.</dd><dt>403</dt><dd>Akun tidak aktif, bukan admin, atau token tidak memiliki izin endpoint ini.</dd><dt>422</dt><dd>Parameter tidak valid. Detail tersedia pada field errors.</dd><dt>429</dt><dd>Batas permintaan tercapai. Ulangi sesuai header Retry-After.</dd></dl></div></section>
+            <section className="panel" id="api-codes"><div className="panel-heading"><h2>Legenda kode kehadiran</h2></div><DataTable headers={['Kode','Keterangan']}>{Object.entries(data.legend).map(([code,label])=><tr key={code}><td><code>{code}</code></td><td>{label}</td></tr>)}</DataTable></section>
+        </div>
+    </div>;
+}
