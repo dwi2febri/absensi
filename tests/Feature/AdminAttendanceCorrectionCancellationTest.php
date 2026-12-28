@@ -225,6 +225,43 @@ class AdminAttendanceCorrectionCancellationTest extends TestCase
         $this->assertDatabaseCount('audit_logs', 1);
     }
 
+    public function test_legacy_admin_audit_without_source_has_cancel_button_and_restores_original_clock(): void
+    {
+        [$session] = $this->attendance();
+        $this->actingAs(User::factory()->create(['role' => 'super_admin']));
+        $audit = $this->correct($session);
+        $changes = $audit->getAttribute('changes');
+        unset($changes['source']);
+        $audit->update(['changes' => $changes]);
+
+        $this->getJson('/admin/attendance/'.$session->id.'/detail')->assertOk()
+            ->assertJsonPath('data.clocks.check-in.source', 'admin')
+            ->assertJsonPath('data.clocks.check-in.correction_id', $audit->id);
+        $this->cancel($session, $audit)->assertSessionHasNoErrors();
+
+        $this->assertDatabaseHas('attendance_sessions', ['id' => $session->id, 'check_in_at' => '2026-12-28 00:47:00']);
+        $this->assertDatabaseCount('audit_logs', 2);
+    }
+
+    public function test_legacy_request_without_source_still_cannot_be_cancelled_as_admin_correction(): void
+    {
+        [$session] = $this->attendance();
+        $this->actingAs(User::factory()->create(['role' => 'super_admin']));
+        $audit = $this->correct($session);
+        $changes = $audit->getAttribute('changes');
+        unset($changes['source']);
+        $changes['request_id'] = 123;
+        $audit->update(['changes' => $changes]);
+
+        $this->getJson('/admin/attendance/'.$session->id.'/detail')->assertOk()
+            ->assertJsonPath('data.clocks.check-in.source', 'request')
+            ->assertJsonPath('data.clocks.check-in.correction_id', null);
+        $this->cancel($session, $audit)->assertSessionHasErrors('operation');
+
+        $this->assertDatabaseHas('attendance_sessions', ['id' => $session->id, 'check_in_at' => '2026-12-28 00:45:00']);
+        $this->assertDatabaseCount('audit_logs', 1);
+    }
+
     public function test_cancellation_validates_clock_correction_identifier_and_reason(): void
     {
         [$session] = $this->attendance();

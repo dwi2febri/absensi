@@ -48,7 +48,7 @@ class AttendanceSession extends Record
 
             $matches = $after === null ? $this->{$column} === null : $this->{$column}?->equalTo($after);
 
-            return $matches && ($changes['source'] ?? null) === 'admin' && ! isset($changes['request_id']) ? $audit : null;
+            return $matches && ($changes['source'] ?? 'admin') === 'admin' && ! isset($changes['request_id']) ? $audit : null;
         }
 
         return null;
