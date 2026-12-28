@@ -70,6 +70,7 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::get('/admin/attendance/import-requests/template', [AttendanceRequestImportController::class, 'template'])->name('attendance.requests-import.template');
     Route::post('/admin/attendance/import-requests', [AttendanceRequestImportController::class, 'store'])->name('attendance.requests-import.store');
     Route::put('/admin/attendance/{attendance}/times', [AdminController::class, 'updateAttendanceTimes'])->name('attendance.times.update');
+    Route::post('/admin/attendance/{attendance}/cancel-correction', [AdminController::class, 'cancelAttendanceCorrection'])->name('attendance.corrections.cancel');
     Route::get('/admin/attendance-events/{event}/photo', [AdminController::class, 'attendancePhoto'])->name('attendance.photo');
     Route::get('/admin/location-assignment-options', [AdminController::class, 'locationAssignmentOptions'])->name('locations.options');
     Route::post('/admin/location-assignments/bulk', [AdminController::class, 'assign'])->name('locations.bulk');

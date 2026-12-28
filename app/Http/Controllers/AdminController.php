@@ -237,6 +237,59 @@ class AdminController extends Controller
         return back()->with('success', 'Jam kehadiran berhasil diperbarui.');
     }
 
+    public function cancelAttendanceCorrection(Request $r, AttendanceSession $attendance): RedirectResponse
+    {
+        Access::manage($r->user());
+        abort_unless(Access::scope(Office::withTrashed(), $r->user(), 'id')->whereKey($attendance->employee_snapshot['office_id'] ?? 0)->exists(), 404);
+        $data = $r->validate([
+            'clock' => ['required', Rule::in(['check-in', 'check-out'])],
+            'correction_id' => ['required', 'integer', 'min:1'],
+            'reason' => ['required', 'string', 'max:1000'],
+        ]);
+        DB::transaction(function () use ($r, $attendance, $data): void {
+            Employee::whereKey($attendance->employee_id)->lockForUpdate()->firstOrFail();
+            $session = AttendanceSession::whereKey($attendance->id)->lockForUpdate()->firstOrFail();
+            $audits = AuditLog::where('action', 'attendance.correct')->where('subject', (string) $session->id)->orderByDesc('id')->get(['id', 'changes']);
+            $correction = $session->adminCorrection($audits, $data['clock']);
+            if ($correction === null || $correction->id !== (int) $data['correction_id']) {
+                throw ValidationException::withMessages(['operation' => 'Koreksi admin sudah berubah atau sudah dibatalkan. Muat ulang detail kehadiran.']);
+            }
+            $column = $data['clock'] === 'check-in' ? 'check_in_at' : 'check_out_at';
+            $fields = ['check_in_at', 'check_out_at', 'late_minutes', 'early_minutes', 'status'];
+            $before = $session->only($fields);
+            $original = $correction->changes['before'][$column];
+            if ($original === null) {
+                $cameraEvents = AttendanceEvent::where('attendance_session_id', $session->id)->where('action', $data['clock'])->orderBy('id')->get();
+                $original = ($data['clock'] === 'check-in' ? $cameraEvents->first() : $cameraEvents->last())?->server_time;
+            }
+            $session->{$column} = $original;
+            if ($session->check_in_at && $session->check_out_at && $session->check_out_at->lte($session->check_in_at)) {
+                throw ValidationException::withMessages(['operation' => 'Pembatalan membuat Clock Out mendahului Clock In. Periksa koreksi jam pasangannya terlebih dahulu.']);
+            }
+            $schedule = $session->schedule_snapshot;
+            if (empty($schedule['start']) || empty($schedule['end'])) {
+                throw ValidationException::withMessages(['operation' => 'Jadwal pada catatan kehadiran belum tersedia.']);
+            }
+            [$late, $early] = AttendanceService::timingMinutes($schedule, $session->check_in_at, $session->check_out_at);
+            $previousStatus = $correction->changes['before']['status'] ?? 'alpha';
+            $session->fill([
+                'late_minutes' => $late, 'early_minutes' => $early,
+                'status' => $session->check_in_at || $session->check_out_at ? ($late > 0 ? 'terlambat' : 'hadir')
+                    : (in_array($previousStatus, ['hadir', 'terlambat'], true) ? 'alpha' : $previousStatus),
+            ]);
+            $events = AttendanceEvent::where('attendance_session_id', $session->id)->orderBy('id')->get();
+            $restoredSource = $session->clockSource($audits->filter(fn ($audit) => $audit->id < $correction->id), $data['clock'], $session->effectiveEvent($events, $data['clock']));
+            $session->save();
+            Access::audit($r->user(), 'attendance.correct', (string) $session->id, [
+                'before' => $before, 'after' => $session->only($fields), 'reason' => $data['reason'],
+                'source' => 'admin_cancel', 'cancel_clock' => $data['clock'],
+                'cancelled_correction_id' => $correction->id, 'restored_source' => $restoredSource,
+            ]);
+        });
+
+        return back()->with('success', 'Koreksi admin berhasil dibatalkan. Jam kehadiran dikembalikan.');
+    }
+
     public function attendanceRecapDetail(Request $r, Employee $employee, ReportService $reports): JsonResponse
     {
         abort_if($r->user()->role === 'pegawai', 403);
@@ -264,14 +317,16 @@ class AdminController extends Controller
         $events = AttendanceEvent::where('attendance_session_id', $attendance->id)->orderBy('id')->get();
         $photoIds = DB::table('attendance_event_photos')->whereNull('deleted_at')->whereIn('attendance_event_id', $events->modelKeys())->pluck('attendance_event_id')->flip();
         $effectiveIds = collect(['check-in', 'check-out'])->map(fn ($action) => $attendance->effectiveEvent($events, $action)?->id)->filter();
-        $audits = AuditLog::where('action', 'attendance.correct')->where('subject', (string) $attendance->id)->orderByDesc('id')->get(['changes']);
+        $audits = AuditLog::where('action', 'attendance.correct')->where('subject', (string) $attendance->id)->orderByDesc('id')->get(['id', 'changes']);
 
         return response()->json(['data' => [
             'employee' => $attendance->employee_snapshot, 'work_date' => $attendance->work_date,
             'clocks' => collect(['check-in' => 'check_in_at', 'check-out' => 'check_out_at'])->map(fn ($column, $action) => [
                 'time' => $attendance->{$column},
                 'source' => $attendance->clockSource($audits, $action, $attendance->effectiveEvent($events, $action)),
+                'correction_id' => Access::admin($r->user()) ? $attendance->adminCorrection($audits, $action)?->id : null,
             ]),
+            'cancel_correction_url' => route('attendance.corrections.cancel', $attendance),
             'events' => $events->map(fn ($event) => [
                 'id' => $event->id, 'action' => $event->action, 'server_time' => $event->server_time,
                 'latitude' => $event->latitude, 'longitude' => $event->longitude,

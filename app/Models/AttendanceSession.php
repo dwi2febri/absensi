@@ -28,6 +28,32 @@ class AttendanceSession extends Record
         return $isEntry ? $events->first($matches) : $events->last($matches);
     }
 
+    /** @param Collection<int, AuditLog> $audits Corrections ordered newest first, including their IDs. */
+    public function adminCorrection(Collection $audits, string $action): ?AuditLog
+    {
+        $column = $action === 'check-in' ? 'check_in_at' : 'check_out_at';
+        $cancelledIds = $audits->filter(fn (AuditLog $audit): bool => ($audit->getAttribute('changes')['cancel_clock'] ?? null) === $action)
+            ->pluck('changes.cancelled_correction_id');
+        foreach ($audits as $audit) {
+            $changes = $audit->getAttribute('changes');
+            if (($changes['source'] ?? null) === 'admin_cancel' || $cancelledIds->contains($audit->id)
+                || ! array_key_exists($column, $changes['after'] ?? []) || ! array_key_exists($column, $changes['before'] ?? [])) {
+                continue;
+            }
+            $after = $changes['after'][$column] ? CarbonImmutable::parse($changes['after'][$column]) : null;
+            $before = $changes['before'][$column] ? CarbonImmutable::parse($changes['before'][$column]) : null;
+            if ($after === null ? $before === null : $before !== null && $after->equalTo($before)) {
+                continue;
+            }
+
+            $matches = $after === null ? $this->{$column} === null : $this->{$column}?->equalTo($after);
+
+            return $matches && ($changes['source'] ?? null) === 'admin' && ! isset($changes['request_id']) ? $audit : null;
+        }
+
+        return null;
+    }
+
     /** @param Collection<int, AuditLog> $audits Corrections ordered newest first. */
     public function clockSource(Collection $audits, string $action, ?AttendanceEvent $event): ?string
     {
@@ -45,7 +71,9 @@ class AttendanceSession extends Record
             $before = $changes['before'][$column] ?? null;
             if ($after && CarbonImmutable::parse($after)->equalTo($time)
                 && (! $before || ! CarbonImmutable::parse($before)->equalTo($time))) {
-                return isset($changes['request_id']) ? 'request' : 'admin';
+                return ($changes['source'] ?? null) === 'admin_cancel'
+                    ? ($changes['restored_source'] ?? 'recorded')
+                    : (isset($changes['request_id']) ? 'request' : 'admin');
             }
         }
 
