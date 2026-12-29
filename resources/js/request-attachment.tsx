@@ -1,8 +1,107 @@
 import React, {useEffect, useId, useRef, useState} from 'react';
-import {Download, Eye, FileText, X} from 'lucide-react';
+import {Download, Eye, FileText, RotateCcw, X, ZoomIn, ZoomOut} from 'lucide-react';
 
 type Attachment = {url: string; name: string};
 const attachmentUrl = (url: string, mode: 'preview' | 'thumbnail') => `${url}${url.includes('?') ? '&' : '?'}${mode}=1`;
+
+type ImageView = {scale: number; x: number; y: number};
+
+function ZoomableImage({url, name, onError}: Attachment & {onError: () => void}) {
+    const viewport = useRef<HTMLDivElement>(null);
+    const drag = useRef<{pointerId: number; x: number; y: number; originX: number; originY: number} | null>(null);
+    const [view, setView] = useState<ImageView>({scale: 1, x: 0, y: 0});
+    const [dragging, setDragging] = useState(false);
+    const [size, setSize] = useState({width: 0, height: 0});
+    const [natural, setNatural] = useState({width: 0, height: 0});
+    const fit = natural.width && natural.height ? Math.min(size.width / natural.width, size.height / natural.height) : 0;
+    const width = natural.width * fit, height = natural.height * fit;
+    const constrain = (next: ImageView): ImageView => {
+        const maxX = Math.max(0, (width * next.scale - size.width) / 2);
+        const maxY = Math.max(0, (height * next.scale - size.height) / 2);
+        return {...next, x: Math.max(-maxX, Math.min(maxX, next.x)), y: Math.max(-maxY, Math.min(maxY, next.y))};
+    };
+    const zoom = (amount: number) => setView(current => constrain({...current, scale: Math.max(1, Math.min(5, Math.round((current.scale + amount) * 100) / 100))}));
+    const reset = () => {drag.current = null; setDragging(false); setView({scale: 1, x: 0, y: 0});};
+
+    useEffect(() => {
+        const element = viewport.current;
+        if (!element) return;
+        const observer = new ResizeObserver(([entry]) => setSize({width: entry.contentRect.width, height: entry.contentRect.height}));
+        observer.observe(element);
+        return () => observer.disconnect();
+    }, []);
+
+    useEffect(() => {
+        setView(current => constrain(current));
+        drag.current = null;
+        setDragging(false);
+    }, [size.width, size.height, width, height]);
+
+    useEffect(() => {
+        const element = viewport.current;
+        if (!element) return;
+        const wheel = (event: WheelEvent) => {
+            event.preventDefault();
+            if (event.deltaY === 0) return;
+            const bounds = element.getBoundingClientRect();
+            const point = {x: event.clientX - bounds.left - size.width / 2, y: event.clientY - bounds.top - size.height / 2};
+            setView(current => {
+                const scale = Math.max(1, Math.min(5, current.scale + (event.deltaY < 0 ? 0.25 : -0.25)));
+                const ratio = scale / current.scale;
+                return constrain({scale, x: point.x - (point.x - current.x) * ratio, y: point.y - (point.y - current.y) * ratio});
+            });
+        };
+        element.addEventListener('wheel', wheel, {passive: false});
+        return () => element.removeEventListener('wheel', wheel);
+    }, [size.width, size.height, width, height]);
+
+    return <div className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2" role="group" aria-label="Zoom lampiran gambar">
+                <button type="button" className="secondary" aria-label="Perkecil gambar" title="Perkecil gambar" disabled={view.scale <= 1} onClick={() => zoom(-0.25)}><ZoomOut size={18}/></button>
+                <output className="min-w-14 text-center text-sm font-semibold" aria-label="Tingkat zoom">{Math.round(view.scale * 100)}%</output>
+                <button type="button" className="secondary" aria-label="Perbesar gambar" title="Perbesar gambar" disabled={view.scale >= 5} onClick={() => zoom(0.25)}><ZoomIn size={18}/></button>
+                <button type="button" className="secondary" onClick={reset}><RotateCcw size={16}/>Reset</button>
+            </div>
+            <p className="muted text-sm">Scroll untuk zoom. Drag gambar yang diperbesar untuk menggeser.</p>
+        </div>
+        <div ref={viewport} role="region" aria-label={`Gambar lampiran ${name}. Gunakan tombol tambah dan kurang untuk zoom, tombol panah untuk menggeser, dan angka nol untuk reset.`} tabIndex={0}
+            className="relative grid w-full place-items-center overflow-hidden rounded-lg bg-slate-100 outline-offset-2"
+            style={{height: '60vh', cursor: view.scale > 1 ? (dragging ? 'grabbing' : 'grab') : 'default', touchAction: view.scale > 1 ? 'none' : 'pan-y', userSelect: 'none'}}
+            onDoubleClick={reset}
+            onKeyDown={event => {
+                if (['+', '=', '-', '0', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) event.preventDefault();
+                if (event.key === '+' || event.key === '=') zoom(0.25);
+                else if (event.key === '-') zoom(-0.25);
+                else if (event.key === '0') reset();
+                else if (event.key.startsWith('Arrow')) setView(current => constrain({...current, x: current.x + (event.key === 'ArrowLeft' ? 40 : event.key === 'ArrowRight' ? -40 : 0), y: current.y + (event.key === 'ArrowUp' ? 40 : event.key === 'ArrowDown' ? -40 : 0)}));
+            }}
+            onPointerDown={event => {
+                if (view.scale <= 1 || event.button !== 0 || !event.isPrimary) return;
+                event.preventDefault();
+                event.currentTarget.focus({preventScroll: true});
+                event.currentTarget.setPointerCapture(event.pointerId);
+                drag.current = {pointerId: event.pointerId, x: event.clientX, y: event.clientY, originX: view.x, originY: view.y};
+                setDragging(true);
+            }}
+            onPointerMove={event => {
+                const start = drag.current;
+                if (!start || start.pointerId !== event.pointerId) return;
+                setView(current => constrain({...current, x: start.originX + event.clientX - start.x, y: start.originY + event.clientY - start.y}));
+            }}
+            onPointerUp={event => {
+                if (drag.current?.pointerId !== event.pointerId) return;
+                drag.current = null;
+                setDragging(false);
+                if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+            }}
+            onPointerCancel={() => {drag.current = null; setDragging(false);}}
+            onLostPointerCapture={() => {drag.current = null; setDragging(false);}}>
+            <img src={url} alt={`Lampiran ${name}`} draggable={false} className="pointer-events-none block max-w-none object-contain" style={{width: width || '100%', height: height || '100%', transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`}}
+                onLoad={event => setNatural({width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight})} onError={onError}/>
+        </div>
+    </div>;
+}
 
 function AttachmentPreview({url, name, onClose}: Attachment & {onClose: () => void}) {
     const dialog = useRef<HTMLDialogElement>(null);
@@ -45,7 +144,7 @@ function AttachmentPreview({url, name, onClose}: Attachment & {onClose: () => vo
             {error && <div className="error" role="alert">{error}</div>}
             {preview && (preview.mime === 'application/pdf'
                 ? <><iframe src={preview.url} title={`Preview PDF ${name}`} className="w-full rounded-lg border-0 bg-white" style={{height: '60vh'}}/><p className="muted mt-3 text-sm">Jika PDF tidak tampil di browser Anda, gunakan tombol Unduh.</p></>
-                : <img src={preview.url} alt={`Lampiran ${name}`} className="mx-auto block w-full rounded-lg object-contain" style={{height: '60vh'}} onError={() => setError('Gambar belum dapat ditampilkan. Silakan unduh file.')}/>)}
+                : <ZoomableImage url={preview.url} name={name} onError={() => setError('Gambar belum dapat ditampilkan. Silakan unduh file.')}/>)}
         </div>
         <footer className="face-dialog-footer"><a href={url} className="primary"><Download size={17}/>Download</a><button type="button" className="secondary" onClick={onClose}>Tutup</button></footer>
     </dialog>;
