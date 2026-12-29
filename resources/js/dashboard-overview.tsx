@@ -12,7 +12,7 @@ type AttendanceTotals = {
     trend?: AttendanceDay[];
 };
 
-type AttendanceDay = { date: string; late: number; cuti: number; sakit: number; izin: number; alpha: number };
+type AttendanceDay = { date: string; is_holiday?: boolean; late: number; cuti: number; sakit: number; izin: number; alpha: number };
 
 const trendSeries = [
     { key: 'late', label: 'Terlambat', color: '#b36d15' },
@@ -186,6 +186,7 @@ function AttendanceTrend({ days }: { days: AttendanceDay[] }) {
                                     type="button"
                                     aria-label={describeDay(day)}
                                     data-active={day === activeDay}
+                                    data-holiday={day.is_holiday === true}
                                     onPointerEnter={event => {
                                         if (event.pointerType !== 'touch') setHoveredDate(day.date);
                                     }}

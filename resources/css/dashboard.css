@@ -244,6 +244,11 @@
     font-weight: 650;
 }
 
+.dashboard-trend-dates button[data-holiday="true"] {
+    color: #c13d4e;
+    font-weight: 650;
+}
+
 .dashboard-trend-dates button[data-active="true"]::before {
     border-left: 1px dashed #87a4af;
     bottom: 24px;

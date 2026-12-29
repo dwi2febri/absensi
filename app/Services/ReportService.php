@@ -452,17 +452,18 @@ class ReportService
         return ['total' => $employees->count(), 'present' => $presentIds->count(), 'late' => $sessions->where('status', 'terlambat')->count(), 'leave' => $absentIds->count(), 'missing' => $employees->pluck('id')->diff($presentIds)->diff($absentIds)->count(), 'branches' => $rows->values(), 'pending' => $pending, 'activity' => $sessions->sortByDesc('check_in_at')->take(10)->values(), 'trend' => $this->dashboardTrend($user, $filters, $ids)];
     }
 
-    /** @return list<array{date: string, late: int, cuti: int, sakit: int, izin: int, alpha: int}> */
+    /** @return list<array{date: string, is_holiday: bool, late: int, cuti: int, sakit: int, izin: int, alpha: int}> */
     private function dashboardTrend(User $user, array $filters, array $officeIds): array
     {
         $end = CarbonImmutable::parse($filters['from'], 'Asia/Jakarta');
         $start = $end->subDays(6);
         $filters = [...$filters, 'from' => $start->toDateString(), 'to' => $end->toDateString()];
         unset($filters['status'], $filters['similarity_range']);
+        $holidays = DB::table('holidays')->whereBetween('date', [$filters['from'], $filters['to']])->pluck('date')->flip();
         $trend = [];
         for ($day = $start; $day->lte($end); $day = $day->addDay()) {
             $date = $day->toDateString();
-            $trend[$date] = ['date' => $date, 'late' => 0, 'cuti' => 0, 'sakit' => 0, 'izin' => 0, 'alpha' => 0];
+            $trend[$date] = ['date' => $date, 'is_holiday' => $day->isSunday() || $holidays->has($date), 'late' => 0, 'cuti' => 0, 'sakit' => 0, 'izin' => 0, 'alpha' => 0];
         }
 
         foreach ($this->attendanceQueries($user, $filters) as $query) {

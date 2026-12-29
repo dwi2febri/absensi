@@ -73,16 +73,18 @@ class DashboardAttendanceTrendTest extends TestCase
         }
         $this->travelTo(CarbonImmutable::parse('2026-12-03 10:00:00', 'Asia/Jakarta'));
 
+        DB::table('holidays')->insert(['date' => '2026-11-27', 'name' => 'Hari libur uji', 'created_at' => now(), 'updated_at' => now()]);
+
         $response = $this->actingAs($admin)->get('/admin?from=2026-12-03');
 
         $response->assertOk()->assertInertia(fn (Assert $page) => $page->where('data.trend', [
-            ['date' => '2026-11-27', 'late' => 1, 'cuti' => 0, 'sakit' => 0, 'izin' => 0, 'alpha' => 0],
-            ['date' => '2026-11-28', 'late' => 0, 'cuti' => 0, 'sakit' => 0, 'izin' => 0, 'alpha' => 0],
-            ['date' => '2026-11-29', 'late' => 0, 'cuti' => 0, 'sakit' => 0, 'izin' => 0, 'alpha' => 0],
-            ['date' => '2026-11-30', 'late' => 0, 'cuti' => 1, 'sakit' => 0, 'izin' => 0, 'alpha' => 0],
-            ['date' => '2026-12-01', 'late' => 0, 'cuti' => 0, 'sakit' => 1, 'izin' => 0, 'alpha' => 0],
-            ['date' => '2026-12-02', 'late' => 0, 'cuti' => 0, 'sakit' => 0, 'izin' => 1, 'alpha' => 1],
-            ['date' => '2026-12-03', 'late' => 1, 'cuti' => 0, 'sakit' => 0, 'izin' => 0, 'alpha' => 0],
+            ['date' => '2026-11-27', 'is_holiday' => true, 'late' => 1, 'cuti' => 0, 'sakit' => 0, 'izin' => 0, 'alpha' => 0],
+            ['date' => '2026-11-28', 'is_holiday' => false, 'late' => 0, 'cuti' => 0, 'sakit' => 0, 'izin' => 0, 'alpha' => 0],
+            ['date' => '2026-11-29', 'is_holiday' => true, 'late' => 0, 'cuti' => 0, 'sakit' => 0, 'izin' => 0, 'alpha' => 0],
+            ['date' => '2026-11-30', 'is_holiday' => false, 'late' => 0, 'cuti' => 1, 'sakit' => 0, 'izin' => 0, 'alpha' => 0],
+            ['date' => '2026-12-01', 'is_holiday' => false, 'late' => 0, 'cuti' => 0, 'sakit' => 1, 'izin' => 0, 'alpha' => 0],
+            ['date' => '2026-12-02', 'is_holiday' => false, 'late' => 0, 'cuti' => 0, 'sakit' => 0, 'izin' => 1, 'alpha' => 1],
+            ['date' => '2026-12-03', 'is_holiday' => false, 'late' => 1, 'cuti' => 0, 'sakit' => 0, 'izin' => 0, 'alpha' => 0],
         ])->has('data.branches', 1)->where('data.branches.0.id', $office->id)
             ->where('data.branches.0.present', 1)->where('data.branches.0.late', 1));
     }
