@@ -1,4 +1,4 @@
-import { CalendarDays, ChartNoAxesCombined, CheckCircle2, Clock3, TrendingUp, Users } from 'lucide-react';
+import { CalendarDays, ChartColumn, ChartNoAxesCombined, CheckCircle2, Clock3, TrendingUp, Users } from 'lucide-react';
 import { type CSSProperties, useState } from 'react';
 import '../css/dashboard.css';
 
@@ -122,6 +122,7 @@ export default function DashboardOverview({ data }: { data: AttendanceTotals }) 
 }
 
 function AttendanceTrend({ days }: { days: AttendanceDay[] }) {
+    const [chartType, setChartType] = useState<'line' | 'bar'>('line');
     const [hoveredDate, setHoveredDate] = useState<string | null>(null);
     const [focusedDate, setFocusedDate] = useState<string | null>(null);
     const activeIndex = days.findIndex(day => day.date === (hoveredDate ?? focusedDate));
@@ -131,6 +132,8 @@ function AttendanceTrend({ days }: { days: AttendanceDay[] }) {
     const step = Math.ceil(peak / (4 * unit)) * unit;
     const ticks = [4, 3, 2, 1, 0].map(index => index * step);
     const coordinate = (count: number) => 150 - (count / (4 * step)) * 140;
+    const dayWidth = 700 / days.length;
+    const barWidth = Math.min(12, dayWidth / (trendSeries.length + 2));
     const dateLabel = (date: string) => shortDate.format(new Date(date));
     const describeDay = (day: AttendanceDay) => [
         fullDate.format(new Date(day.date)),
@@ -139,12 +142,15 @@ function AttendanceTrend({ days }: { days: AttendanceDay[] }) {
 
     return (
         <section className="panel dashboard-chart dashboard-trend" aria-labelledby="attendance-trend-title">
-            <div className="panel-heading">
+            <div className="panel-heading flex-wrap gap-3">
                 <div>
                     <h2 id="attendance-trend-title">Tren kehadiran</h2>
                     <p>Jumlah pegawai per hari selama 7 hari hingga tanggal terpilih</p>
                 </div>
-                <TrendingUp className="muted shrink-0" size={21} aria-hidden="true" />
+                <div className="segmented shrink-0" role="group" aria-label="Jenis grafik tren kehadiran">
+                    <button type="button" className={chartType === 'line' ? 'selected' : ''} aria-pressed={chartType === 'line'} onClick={() => setChartType('line')}><TrendingUp size={16} aria-hidden="true"/>Line</button>
+                    <button type="button" className={chartType === 'bar' ? 'selected' : ''} aria-pressed={chartType === 'bar'} onClick={() => setChartType('bar')}><ChartColumn size={16} aria-hidden="true"/>Bar</button>
+                </div>
             </div>
             <div className="dashboard-trend-content">
                 <ul className="dashboard-trend-legend">
@@ -159,12 +165,19 @@ function AttendanceTrend({ days }: { days: AttendanceDay[] }) {
                     <div className="dashboard-trend-interactive">
                         <svg className="dashboard-trend-plot" viewBox="0 0 700 160" preserveAspectRatio="none" aria-hidden="true">
                             {ticks.map(tick => <line className="dashboard-trend-gridline" key={tick} x1="0" x2="700" y1={coordinate(tick)} y2={coordinate(tick)} />)}
-                            <g className="dashboard-trend-lines">
+                            {chartType === 'line' ? <g className="dashboard-trend-lines">
                                 {trendSeries.map(({ key, color }) => (
                                     <polyline key={key} className="dashboard-trend-line" stroke={color}
-                                        points={days.map((day, index) => `${50 + index * 100},${coordinate(day[key])}`).join(' ')} />
+                                        points={days.map((day, index) => `${(index + .5) * dayWidth},${coordinate(day[key])}`).join(' ')} />
                                 ))}
-                            </g>
+                            </g> : <g className="dashboard-trend-columns">
+                                {days.map((day, dayIndex) => trendSeries.map(({ key, color }, seriesIndex) => (
+                                    <rect key={`${day.date}-${key}`} fill={color} rx="1.5"
+                                        x={(dayIndex + .5) * dayWidth + (seriesIndex - (trendSeries.length - 1) / 2) * (barWidth + 2) - barWidth / 2}
+                                        y={coordinate(day[key])} width={barWidth} height={150 - coordinate(day[key])}
+                                        opacity={activeDay && activeDay !== day ? .45 : .9}/>
+                                )))}
+                            </g>}
                         </svg>
                         <div className="dashboard-trend-dates" onPointerLeave={() => setHoveredDate(null)}>
                             {days.map(day => (
