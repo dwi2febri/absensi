@@ -14,6 +14,30 @@ function CopyButton({value, label = 'Salin'}: {value: string; label?: string}) {
     return <button type="button" className="secondary" onClick={()=>void navigator.clipboard.writeText(value).then(()=>setState('Tersalin')).catch(()=>setState('Salin manual'))}>{state==='Tersalin'?<Check size={14}/>:<Copy size={14}/>} {state||label}</button>;
 }
 
+const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
+const responseLabels: Record<string, string> = {employee_id:'ID pegawai',nip:'NIP',name:'Pegawai',work_unit:'Unit kerja',office_name:'Kantor',position:'Jabatan',job_level:'Level',employee_status:'Status pegawai',phone:'Nomor telepon',email:'Email',work_days:'Hari kerja',attendance_days:'Kehadiran',absent:'Absent',sakit:'Sakit',cuti:'Cuti',izin:'Izin',unrecorded:'Tanpa kode',late_clock_in:'Late Clock In',early_clock_out:'Early Clock Out',no_clock_in:'No Clock In',no_clock_out:'No Clock Out',holidays:'Hari libur',days_off:'Hari tidak kerja'};
+const responseCell = (value: unknown): string => value === null || value === undefined ? '—' : typeof value === 'object' ? JSON.stringify(value) : String(value);
+
+function ResponseTable({body}: {body: unknown}) {
+    if (!isRecord(body) || !Array.isArray(body.data) || !body.data.every(isRecord)) {
+        return <p className="info-line">Respons ini tidak berisi daftar data rekap. Pilih JSON untuk melihat detail respons.</p>;
+    }
+    const rows = body.data;
+    const identity = [...new Set(rows.flatMap(row => Object.keys(row).filter(key => !['daily_codes','totals'].includes(key))))];
+    const dates = [...new Set(rows.flatMap(row => isRecord(row.daily_codes) ? Object.keys(row.daily_codes) : []))].sort();
+    const totals = [...new Set(rows.flatMap(row => isRecord(row.totals) ? Object.keys(row.totals) : []))];
+    const pagination = isRecord(body.meta) && isRecord(body.meta.pagination) ? body.meta.pagination : null;
+    const offset = pagination && typeof pagination.current_page === 'number' && typeof pagination.per_page === 'number' ? (pagination.current_page - 1) * pagination.per_page : 0;
+    return <div className="min-w-0 space-y-3">
+        <p className="muted text-sm">{rows.length} pegawai pada halaman ini{pagination ? ` · Halaman ${responseCell(pagination.current_page)} dari ${responseCell(pagination.last_page)} · Total ${responseCell(pagination.total)} pegawai` : ''}.</p>
+        <div className="api-response-table" tabIndex={0} role="region" aria-label="Tabel respons rekap breakdown">
+            <DataTable headers={['No',...identity.map(key => responseLabels[key] || key),...dates,...totals.map(key => responseLabels[key] || key)]} empty={!rows.length} emptyTitle="Tidak ada data rekap" emptyDescription="Tidak ada pegawai yang cocok dengan filter pada halaman ini.">
+                {rows.map((row,index) => <tr key={index}><td>{offset + index + 1}</td>{identity.map(key => <td key={key}>{responseCell(row[key])}</td>)}{dates.map(date => <td key={date}>{responseCell(isRecord(row.daily_codes) ? row.daily_codes[date] ?? '-' : '-')}</td>)}{totals.map(key => <td key={key}>{responseCell(isRecord(row.totals) ? row.totals[key] : null)}</td>)}</tr>)}
+            </DataTable>
+        </div>
+    </div>;
+}
+
 export default function ApiDocumentation({data}: {data: Docs}) {
     const [token,setToken]=useState('');
     const [issued,setIssued]=useState<IssuedToken|null>(null);
@@ -27,6 +51,7 @@ export default function ApiDocumentation({data}: {data: Docs}) {
     const [search,setSearch]=useState('');
     const [page,setPage]=useState('1');
     const [result,setResult]=useState<{status: number; body: unknown}|null>(null);
+    const [responseView,setResponseView]=useState<'json'|'table'>('json');
     const [loading,setLoading]=useState(false);
     const controller=useRef<AbortController|null>(null);
     useEffect(()=>()=>controller.current?.abort(),[]);
@@ -87,7 +112,7 @@ export default function ApiDocumentation({data}: {data: Docs}) {
                 <div className="api-try-grid"><label>Periode<select value={mode} onChange={event=>setMode(event.target.value)}><option value="month">Bulan rekap (cutoff)</option><option value="range">Rentang tanggal</option></select></label>{mode==='month'?<label>Bulan rekap<input type="month" value={month} onChange={event=>setMonth(event.target.value)}/></label>:<><label>Dari tanggal<input type="date" value={from} onChange={event=>setFrom(event.target.value)}/></label><label>Sampai tanggal<input type="date" value={to} onChange={event=>setTo(event.target.value)}/></label></>}<label>ID kantor (opsional)<input type="number" min={1} value={office} onChange={event=>setOffice(event.target.value)}/></label><label>Kode kehadiran<select value={code} onChange={event=>setCode(event.target.value)}><option value="">Semua kode</option>{Object.entries(data.legend).map(([key,label])=><option key={key} value={key}>{key} - {label}</option>)}</select></label><label>Nama pegawai<input value={search} onChange={event=>setSearch(event.target.value)}/></label><label>Halaman<input type="number" min={1} value={page} onChange={event=>setPage(event.target.value)}/></label></div>
                 <div className="api-request-actions"><button type="button" className="primary" disabled={loading||!token.trim()||(mode==='month'?!month:!from||!to)} onClick={()=>void run()}><Play size={15}/>{loading?'Memuat...':'Jalankan request'}</button><CopyButton value={url.toString()} label="Salin URL"/></div>
                 <details open><summary>Contoh cURL</summary><CopyButton value={curl}/><pre className="api-code"><code>{curl}</code></pre></details><details><summary>Contoh JavaScript (server)</summary><CopyButton value={javascript}/><pre className="api-code"><code>{javascript}</code></pre></details>
-                {result&&<div aria-live="polite"><div className="api-request-actions"><strong>Respons</strong><span className={`badge ${result.status<400?'green':'red'}`}>{result.status}</span><CopyButton value={JSON.stringify(result.body,null,2)} label="Salin respons"/></div><pre className="api-code api-response"><code>{JSON.stringify(result.body,null,2)}</code></pre></div>}
+                {result&&<div aria-live="polite" className="min-w-0 space-y-3"><div className="api-request-actions"><strong>Respons</strong><span className={`badge ${result.status<400?'green':'red'}`}>{result.status}</span><div className="segmented" role="group" aria-label="Tampilan respons API"><button type="button" className={responseView==='json'?'selected':''} aria-pressed={responseView==='json'} onClick={()=>setResponseView('json')}>JSON</button><button type="button" className={responseView==='table'?'selected':''} aria-pressed={responseView==='table'} onClick={()=>setResponseView('table')}>Tabel</button></div><CopyButton value={JSON.stringify(result.body,null,2)} label="Salin respons"/></div>{responseView==='table'?<ResponseTable body={result.body}/>:<pre className="api-code api-response"><code>{JSON.stringify(result.body,null,2)}</code></pre>}</div>}
             </div></section>
             <section className="panel" id="api-parameters"><div className="panel-heading"><div><h2>Parameter query</h2><p className="muted">Rentang khusus maksimal {data.maxRangeDays} hari, dengan batas 100 pegawai per halaman.</p></div></div><DataTable headers={['Parameter','Tipe / nilai','Keterangan']}>{Object.entries(data.parameters).map(([name,[type,description]])=><tr key={name}><td><code>{name}</code></td><td>{type}</td><td>{description}</td></tr>)}</DataTable></section>
             <section className="panel" id="api-response"><div className="panel-heading"><h2>Format respons</h2></div><div className="api-docs-body"><p><code>data</code> berisi pegawai pada halaman ini, <code>daily_codes</code> berisi kode setiap tanggal, dan <code>totals</code> berisi jumlah hari/kejadian rekap. Tanggal tanpa kode ditulis <code>-</code>.</p><p><code>meta</code> berisi periode efektif, daftar tanggal, legenda kode, dan pagination. <code>links.next</code> bernilai null pada halaman terakhir.</p><p className="muted">Contoh rentang 21-22 Desember 2026 berikut memakai data ilustrasi.</p><pre className="api-code api-response"><code>{JSON.stringify(data.sampleResponse,null,2)}</code></pre><h3>Status HTTP</h3><dl className="api-status-list"><dt>200</dt><dd>Berhasil, termasuk jika hasil filter kosong.</dd><dt>401</dt><dd>Token tidak ada, tidak valid, kedaluwarsa, atau sudah dicabut.</dd><dt>403</dt><dd>Akun tidak aktif, bukan admin, atau token tidak memiliki izin endpoint ini.</dd><dt>422</dt><dd>Parameter tidak valid. Detail tersedia pada field errors.</dd><dt>429</dt><dd>Batas permintaan tercapai. Ulangi sesuai header Retry-After.</dd></dl></div></section>
