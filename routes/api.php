@@ -5,6 +5,7 @@ use App\Http\Controllers\AttendanceBreakdownApiController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\EmployeeAgendaController;
 use App\Http\Controllers\EmployeePasswordRecoveryController;
+use App\Http\Controllers\HomeBannerController;
 use App\Http\Controllers\MobileController;
 use App\Http\Middleware\EnsureSemarDataTokenScope;
 use Illuminate\Support\Facades\Route;
@@ -50,6 +51,7 @@ Route::prefix('v1')->group(function () {
         Route::post('attendance/challenges', [MobileController::class, 'challenge']);
         Route::post('attendance/location-failures', [MobileController::class, 'reportLocationFailure'])->middleware('throttle:10,1,location-failure:');
         Route::post('attendance/{action}', [MobileController::class, 'attendance'])->whereIn('action', ['check-in', 'check-out']);
+        Route::get('home/banners', [HomeBannerController::class, 'index']);
         Route::get('attendance/history', [MobileController::class, 'history']);
         Route::get('attendance/period', [MobileController::class, 'attendancePeriod']);
         Route::get('attendance/summary', [MobileController::class, 'attendanceSummary']);

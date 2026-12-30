@@ -1,3 +1,4 @@
+import HomeBannerSettings, {type BannerSettings} from './home-banner-settings';
 import React, { useState } from 'react';
 import { SelectControl } from './controls';
 import { useForm } from '@inertiajs/react';
@@ -5,7 +6,7 @@ import { Clock3, Palette, Save, PanelLeft, RotateCcw, LayoutDashboard, Headset, 
 import { colorFill, defaultAppearance, foreground, type Appearance } from './application-theme';
 
 type SupportContact = {name: string; phone: string};
-type Settings = Appearance & {token_days: number; attendance_cutoff_day: number; support_contacts: SupportContact[]};
+type Settings = Appearance & {token_days: number; attendance_cutoff_day: number; support_contacts: SupportContact[]; home_banners?: BannerSettings};
 function ApkPasswordSettings() {
     const form = useForm({password: ''});
     return <section className="panel">
@@ -41,7 +42,7 @@ export default function ApplicationSettingsForm({settings, canEdit}: {settings: 
             <div className={`settings-theme-preview ${field === 'sidebar_colors' ? 'sidebar-preview' : field === 'login_colors' ? 'login-preview' : ''}`} style={{background: colorFill(colors), color: foreground(colors)}}><span>Pratinjau</span><strong>{field === 'login_colors' ? 'Kehadiran tercatat. Layanan tetap dekat.' : field === 'sidebar_colors' ? 'Menu administrasi' : 'SEMAR'}</strong><small>{field === 'login_colors' ? 'Panel kiri halaman login' : field === 'sidebar_colors' ? 'Latar menu sidebar' : 'Warna utama tombol dan aksen dashboard'}</small>{field === 'sidebar_colors' && <div className="sidebar-preview-menu"><span><LayoutDashboard size={16}/>Dashboard</span><span><PanelLeft size={16}/>Pegawai</span></div>}</div>
         </div></section>;
     }
-    return <>{canEdit && <ApkPasswordSettings/>}<form className="application-settings" onSubmit={event => {event.preventDefault(); form.put('/admin/settings/application', {preserveScroll: true, onSuccess: () => setResetNotice(false)});}}>
+    return <>{canEdit && <ApkPasswordSettings/>}{settings.home_banners && <HomeBannerSettings settings={settings.home_banners} canEdit={canEdit}/>}<form className="application-settings" onSubmit={event => {event.preventDefault(); form.put('/admin/settings/application', {preserveScroll: true, onSuccess: () => setResetNotice(false)});}}>
         <section className="panel"><div className="panel-heading"><div><h2><Clock3 size={20}/>Sesi login aplikasi</h2><p>Masa berlaku login Android dan iOS</p></div></div><div className="settings-content session-setting"><label className="settings-label">Masa berlaku (hari)<input type="number" min={1} max={3650} required disabled={!canEdit} value={form.data.token_days} onChange={event => form.setData('token_days', event.target.valueAsNumber || 0)}/>{errors.token_days && <small className="error">{errors.token_days}</small>}</label><p>Dihitung sejak pegawai login. Perubahan berlaku untuk sesi aktif dan login berikutnya. Setelah masa berlaku berakhir, pegawai masuk kembali dengan akun mereka.</p></div></section>
         <section className="panel">
             <div className="panel-heading"><div><h2>Cutoff absensi</h2><p>Menentukan tanggal akhir periode pada Rekap breakdown.</p></div></div>

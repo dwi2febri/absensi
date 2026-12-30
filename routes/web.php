@@ -7,10 +7,13 @@ use App\Http\Controllers\ApkCatalogController;
 use App\Http\Controllers\AttendanceImportController;
 use App\Http\Controllers\AttendanceRequestImportController;
 use App\Http\Controllers\AuthController;
+use App\Http\Controllers\HomeBannerController;
 use App\Http\Controllers\ReportController;
 use App\Http\Controllers\SemarApiTokenController;
 use App\Http\Controllers\StorageController;
 use Illuminate\Support\Facades\Route;
+
+Route::get('/home-banners/{id}/image', [HomeBannerController::class, 'image'])->where('id', '[a-zA-Z0-9-]+')->name('home-banners.image');
 
 Route::get('/', function () {
     $entry = public_path('absen/index.html');
@@ -51,6 +54,7 @@ Route::middleware('guest')->group(function () {
     Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:5,1');
 });
 Route::middleware(['auth', 'active'])->group(function () {
+    Route::post('/admin/settings/home-banners', [HomeBannerController::class, 'store'])->name('settings.home-banners');
     Route::post('/admin/apk-releases', [AndroidReleaseController::class, 'store'])->middleware('throttle:android-release')->name('android.publish');
     Route::post('/admin/apk-releases/chunks', [AndroidReleaseController::class, 'uploadChunk']);
     Route::delete('/admin/apk-releases/{release}', [AndroidReleaseController::class, 'destroy'])->whereNumber('release')->name('android.release.destroy');

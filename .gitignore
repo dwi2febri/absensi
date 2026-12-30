@@ -35,3 +35,7 @@ _ide_helper.php
 Homestead.json
 Homestead.yaml
 Thumbs.db
+
+/outputs/anti-fraud-banners/
+
+/outputs/anti-fraud-banners-v2/

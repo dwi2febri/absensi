@@ -29,6 +29,7 @@ use App\Services\EmployeePhotos;
 use App\Services\EmployeeSso;
 use App\Services\FaceEnrollmentService;
 use App\Services\FailedAccessAudit;
+use App\Services\HomeBanners;
 use App\Services\NationalHolidayService;
 use App\Services\ReportService;
 use App\Services\RequestService;
@@ -527,7 +528,7 @@ class AdminController extends Controller
         Access::manage($r->user());
         $simpeg = app(SimpegService::class);
 
-        return ['applicationSettings' => app(ApplicationSettings::class)->values(), 'canConfigureApplication' => Access::global($r->user()), 'users' => User::query()->when($r->user()->role !== 'super_admin', fn ($q) => $q->where('id', $r->user()->id))->get(['id', 'name', 'email', 'role', 'active', 'all_offices']), 'userOffices' => DB::table('user_offices')->when($r->user()->role !== 'super_admin', fn ($q) => $q->where('user_id', $r->user()->id))->get(), 'audit' => AuditLog::whereNotIn('action', FailedAccessAudit::ACTIONS)->when(! Access::global($r->user()), fn ($q) => $q->where('user_id', $r->user()->id))->orderByDesc('id')->limit(100)->get(), 'simpegSync' => $simpeg->status(), 'simpegSource' => $simpeg->driver(), 'simpegLiveInterval' => SimpegService::LIVE_INTERVAL_SECONDS, 'simpegSources' => $simpeg->availableSources(), 'face_configured' => (bool) config('hadir.face_url')];
+        return ['applicationSettings' => [...app(ApplicationSettings::class)->values(), 'home_banners' => app(HomeBanners::class)->presentation()], 'canConfigureApplication' => Access::global($r->user()), 'users' => User::query()->when($r->user()->role !== 'super_admin', fn ($q) => $q->where('id', $r->user()->id))->get(['id', 'name', 'email', 'role', 'active', 'all_offices']), 'userOffices' => DB::table('user_offices')->when($r->user()->role !== 'super_admin', fn ($q) => $q->where('user_id', $r->user()->id))->get(), 'audit' => AuditLog::whereNotIn('action', FailedAccessAudit::ACTIONS)->when(! Access::global($r->user()), fn ($q) => $q->where('user_id', $r->user()->id))->orderByDesc('id')->limit(100)->get(), 'simpegSync' => $simpeg->status(), 'simpegSource' => $simpeg->driver(), 'simpegLiveInterval' => SimpegService::LIVE_INTERVAL_SECONDS, 'simpegSources' => $simpeg->availableSources(), 'face_configured' => (bool) config('hadir.face_url')];
     }
 
     public function updateSimpegSource(Request $request, SimpegService $simpeg): RedirectResponse
