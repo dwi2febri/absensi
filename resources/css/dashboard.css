@@ -338,3 +338,34 @@
     from { clip-path: inset(0 100% 0 0); }
     to { clip-path: inset(0); }
 }
+
+.dashboard-analytics {
+    margin-top: 24px;
+}
+
+.dashboard-analytics-heading {
+    align-items: baseline;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 16px;
+    justify-content: space-between;
+    margin-bottom: 14px;
+}
+
+.dashboard-analytics-heading h2 {
+    font-size: 1.15rem;
+}
+
+.dashboard-analytics-heading p,
+.dashboard-leave-types .dashboard-legend small {
+    color: #526075;
+    font-size: .78rem;
+}
+
+.dashboard-leave-types {
+    grid-column: 1 / -1;
+}
+
+.dashboard-leave-types .dashboard-legend {
+    max-width: 40rem;
+}

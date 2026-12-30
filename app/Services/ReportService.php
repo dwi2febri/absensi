@@ -449,7 +449,37 @@ class ReportService
             return ['id' => $office->id, 'name' => $office->name, 'total' => $staff->count(), 'present' => $attended->count(), 'late' => $late, 'leave' => $leave->count(), 'missing' => $staff->pluck('id')->diff($attended)->diff($leave)->count()];
         });
 
-        return ['total' => $employees->count(), 'present' => $presentIds->count(), 'late' => $sessions->where('status', 'terlambat')->count(), 'leave' => $absentIds->count(), 'missing' => $employees->pluck('id')->diff($presentIds)->diff($absentIds)->count(), 'branches' => $rows->values(), 'pending' => $pending, 'activity' => $sessions->sortByDesc('check_in_at')->take(10)->values(), 'trend' => $this->dashboardTrend($user, $filters, $ids)];
+        return ['total' => $employees->count(), 'present' => $presentIds->count(), 'late' => $sessions->where('status', 'terlambat')->count(), 'leave' => $absentIds->count(), 'missing' => $employees->pluck('id')->diff($presentIds)->diff($absentIds)->count(), 'branches' => $rows->values(), 'pending' => $pending, 'activity' => $sessions->sortByDesc('check_in_at')->take(10)->values(), 'trend' => $this->dashboardTrend($user, $filters, $ids), 'leave_types' => $this->dashboardLeaveTypes($date, $ids)];
+    }
+
+    /** @return list<array{label: string, count: int}> */
+    private function dashboardLeaveTypes(string $date, array $officeIds): array
+    {
+        $selectedDay = CarbonImmutable::parse($date, 'Asia/Jakarta');
+        $start = $selectedDay->subDays(6)->toDateString();
+        $end = min($date, today('Asia/Jakarta')->toDateString());
+        if ($start > $end) {
+            return [];
+        }
+
+        $requests = EmployeeRequest::query()->whereIn('office_id', $officeIds)
+            ->where('type', 'cuti')->where('status', 'approved')
+            ->where('start_date', '<=', $end)->where('end_date', '>=', $start)
+            ->get(['details']);
+        if ($requests->isEmpty()) {
+            return [];
+        }
+
+        $names = DB::table('leave_types')->pluck('name', 'id');
+
+        return $requests->countBy(function (EmployeeRequest $request) use ($names): string {
+            $typeId = (int) ($request->details['leave_type_id'] ?? AnnualLeaveService::ANNUAL_TYPE_ID);
+            $savedName = trim($request->details['leave_type_name'] ?? '');
+
+            return $names[$typeId] ?? ($savedName !== '' ? $savedName : 'Jenis tidak tercatat');
+        })->sortKeys(SORT_NATURAL | SORT_FLAG_CASE)->sortDesc()
+            ->map(fn (int $count, string $label): array => ['label' => $label, 'count' => $count])
+            ->values()->all();
     }
 
     /** @return list<array{date: string, is_holiday: bool, late: int, cuti: int, sakit: int, izin: int, alpha: int}> */

@@ -10,17 +10,28 @@ type AttendanceTotals = {
     missing: number;
     branches: { id: number; name: string; present: number }[];
     trend?: AttendanceDay[];
+    leave_types?: LeaveTypeCount[];
 };
 
 type AttendanceDay = { date: string; is_holiday?: boolean; late: number; cuti: number; sakit: number; izin: number; alpha: number };
+
+type LeaveTypeCount = { label: string; count: number };
 
 const trendSeries = [
     { key: 'late', label: 'Terlambat', color: '#b36d15' },
     { key: 'cuti', label: 'Cuti', color: '#087d81' },
     { key: 'sakit', label: 'Sakit', color: '#8856b6' },
     { key: 'izin', label: 'Izin', color: '#386bb3' },
-    { key: 'alpha', label: 'Alpha', color: '#c13d4e' },
+    { key: 'alpha', label: 'Absent', color: '#c13d4e' },
 ] as const;
+
+type TrendSeries = typeof trendSeries[number];
+const detailTrends: { key: TrendSeries['key']; title: string; description: string }[] = [
+    { key: 'late', title: 'Tren keterlambatan', description: 'Pegawai dengan Late Clock In' },
+    { key: 'alpha', title: 'Tren absent', description: 'Ketidakhadiran tercatat setelah hari berakhir' },
+    { key: 'sakit', title: 'Tren sakit', description: 'Pegawai dengan pengajuan sakit disetujui' },
+    { key: 'cuti', title: 'Tren cuti harian', description: 'Pegawai dengan pengajuan cuti disetujui' },
+];
 
 const number = new Intl.NumberFormat('id-ID');
 const shortDate = new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'short', timeZone: 'UTC' });
@@ -55,6 +66,7 @@ export default function DashboardOverview({ data }: { data: AttendanceTotals }) 
         .sort((first, second) => second.present - first.present || first.name.localeCompare(second.name, 'id'))
         .slice(0, 5);
     const highestCount = branches[0]?.present ?? 1;
+    const days = data.trend ?? [];
 
     return (
         <div className="dashboard-overview">
@@ -116,48 +128,106 @@ export default function DashboardOverview({ data }: { data: AttendanceTotals }) 
                     )}
                 </section>
             </div>
-            {data.trend?.length ? <AttendanceTrend days={data.trend} /> : null}
+            {days.length > 0 && <>
+                <AttendanceTrend days={days} />
+                <section className="dashboard-analytics" aria-labelledby="dashboard-analytics-title">
+                    <div className="dashboard-analytics-heading">
+                        <h2 id="dashboard-analytics-title">Analisis kehadiran & cuti</h2>
+                        <p>{shortDate.format(new Date(days[0].date))} &ndash; {shortDate.format(new Date(days[days.length - 1].date))}</p>
+                    </div>
+                    <div className="dashboard-charts grid grid-cols-1 gap-5">
+                        {detailTrends.map(({ key, title, description }) => (
+                            <AttendanceTrend key={key} id={`attendance-trend-${key}`} days={days}
+                                title={title} description={description} series={trendSeries.filter(item => item.key === key)} />
+                        ))}
+                        <LeaveTypeChart items={data.leave_types ?? []} />
+                    </div>
+                </section>
+            </>}
         </div>
     );
 }
 
-function AttendanceTrend({ days }: { days: AttendanceDay[] }) {
+function LeaveTypeChart({ items }: { items: LeaveTypeCount[] }) {
+    const palette = ['#087d81', '#5271bd', '#8856b6', '#b36d15', '#c13d4e', '#467a5a'];
+    const visible = items.slice(0, 6);
+    const remaining = items.slice(6).reduce((sum, item) => sum + item.count, 0);
+    if (remaining) visible.push({ label: 'Jenis lain', count: remaining });
+
+    const total = visible.reduce((sum, item) => sum + item.count, 0);
+    let angle = 0;
+    const categories = visible.map((item, index) => {
+        const color = palette[index] ?? '#8797a8';
+        const start = angle;
+        angle += item.count / total * 100;
+        return { ...item, color, segment: `${color} ${start}% ${angle}%` };
+    });
+
+    return (
+        <section className="panel dashboard-chart dashboard-leave-types" aria-labelledby="dashboard-leave-types">
+            <div className="panel-heading">
+                <div><h2 id="dashboard-leave-types">Komposisi jenis cuti</h2><p>Pengajuan disetujui yang mencakup periode ini</p></div>
+                <CalendarDays className="muted shrink-0" size={21} aria-hidden="true" />
+            </div>
+            {total > 0 ? <div className="dashboard-composition">
+                <div className="dashboard-ring">
+                    <div className="dashboard-ring-fill" style={{ background: `conic-gradient(${categories.map(item => item.segment).join(', ')})` }} aria-hidden="true" />
+                    <div className="dashboard-ring-center"><strong>{formatCount(total)}</strong><span>Pengajuan</span></div>
+                </div>
+                <ul className="dashboard-legend" aria-label="Jumlah pengajuan per jenis cuti">
+                    {categories.map(({ label, count, color }, index) => <li key={index}>
+                        <span className="dashboard-swatch" style={{ backgroundColor: color }} />
+                        <span>{label}</span><strong>{formatCount(count)} <small>({formatCount(Math.round(count / total * 100))}%)</small></strong>
+                    </li>)}
+                </ul>
+            </div> : <p className="dashboard-chart-empty">Tidak ada pengajuan cuti yang disetujui pada periode ini.</p>}
+        </section>
+    );
+}
+
+function AttendanceTrend({
+    days,
+    id = 'attendance-trend-title',
+    title = 'Tren kehadiran',
+    description = 'Jumlah pegawai per hari selama 7 hari hingga tanggal terpilih',
+    series = trendSeries,
+}: { days: AttendanceDay[]; id?: string; title?: string; description?: string; series?: readonly TrendSeries[] }) {
     const [chartType, setChartType] = useState<'line' | 'bar'>('line');
     const [hoveredDate, setHoveredDate] = useState<string | null>(null);
     const [focusedDate, setFocusedDate] = useState<string | null>(null);
     const activeIndex = days.findIndex(day => day.date === (hoveredDate ?? focusedDate));
     const activeDay = days[activeIndex];
-    const peak = Math.max(...days.flatMap(day => trendSeries.map(({ key }) => day[key])), 1);
+    const peak = Math.max(...days.flatMap(day => series.map(({ key }) => day[key])), 1);
     const unit = 10 ** Math.floor(Math.log10(Math.max(1, peak / 4)));
     const step = Math.ceil(peak / (4 * unit)) * unit;
     const ticks = [4, 3, 2, 1, 0].map(index => index * step);
     const coordinate = (count: number) => 150 - (count / (4 * step)) * 140;
     const dayWidth = 700 / days.length;
-    const barWidth = Math.min(12, dayWidth / (trendSeries.length + 2));
+    const barWidth = Math.min(series.length === 1 ? 34 : 12, dayWidth / (series.length + 2));
     const dateLabel = (date: string) => shortDate.format(new Date(date));
     const describeDay = (day: AttendanceDay) => [
         fullDate.format(new Date(day.date)),
-        ...trendSeries.map(({ key, label }) => `${label} ${formatCount(day[key])}`),
+        ...series.map(({ key, label }) => `${label} ${formatCount(day[key])}`),
     ].join(' · ');
 
     return (
-        <section className="panel dashboard-chart dashboard-trend" aria-labelledby="attendance-trend-title">
+        <section className="panel dashboard-chart dashboard-trend" aria-labelledby={id}>
             <div className="panel-heading flex-wrap gap-3">
                 <div>
-                    <h2 id="attendance-trend-title">Tren kehadiran</h2>
-                    <p>Jumlah pegawai per hari selama 7 hari hingga tanggal terpilih</p>
+                    <h2 id={id}>{title}</h2>
+                    <p>{description}</p>
                 </div>
-                <div className="segmented shrink-0" role="group" aria-label="Jenis grafik tren kehadiran">
+                <div className="segmented shrink-0" role="group" aria-label={`Jenis grafik ${title.toLowerCase()}`}>
                     <button type="button" className={chartType === 'line' ? 'selected' : ''} aria-pressed={chartType === 'line'} onClick={() => setChartType('line')}><TrendingUp size={16} aria-hidden="true"/>Line</button>
                     <button type="button" className={chartType === 'bar' ? 'selected' : ''} aria-pressed={chartType === 'bar'} onClick={() => setChartType('bar')}><ChartColumn size={16} aria-hidden="true"/>Bar</button>
                 </div>
             </div>
             <div className="dashboard-trend-content">
-                <ul className="dashboard-trend-legend">
-                    {trendSeries.map(({ key, label, color }) => (
+                {series.length > 1 && <ul className="dashboard-trend-legend">
+                    {series.map(({ key, label, color }) => (
                         <li key={key}><span className="dashboard-swatch" style={{ backgroundColor: color }} />{label}</li>
                     ))}
-                </ul>
+                </ul>}
                 <div className="dashboard-trend-grid">
                     <div className="dashboard-trend-axis" aria-hidden="true">
                         {ticks.map(tick => <span key={tick}>{formatCount(tick)}</span>)}
@@ -166,14 +236,14 @@ function AttendanceTrend({ days }: { days: AttendanceDay[] }) {
                         <svg className="dashboard-trend-plot" viewBox="0 0 700 160" preserveAspectRatio="none" aria-hidden="true">
                             {ticks.map(tick => <line className="dashboard-trend-gridline" key={tick} x1="0" x2="700" y1={coordinate(tick)} y2={coordinate(tick)} />)}
                             {chartType === 'line' ? <g className="dashboard-trend-lines">
-                                {trendSeries.map(({ key, color }) => (
+                                {series.map(({ key, color }) => (
                                     <polyline key={key} className="dashboard-trend-line" stroke={color}
                                         points={days.map((day, index) => `${(index + .5) * dayWidth},${coordinate(day[key])}`).join(' ')} />
                                 ))}
                             </g> : <g className="dashboard-trend-columns">
-                                {days.map((day, dayIndex) => trendSeries.map(({ key, color }, seriesIndex) => (
+                                {days.map((day, dayIndex) => series.map(({ key, color }, seriesIndex) => (
                                     <rect key={`${day.date}-${key}`} fill={color} rx="1.5"
-                                        x={(dayIndex + .5) * dayWidth + (seriesIndex - (trendSeries.length - 1) / 2) * (barWidth + 2) - barWidth / 2}
+                                        x={(dayIndex + .5) * dayWidth + (seriesIndex - (series.length - 1) / 2) * (barWidth + 2) - barWidth / 2}
                                         y={coordinate(day[key])} width={barWidth} height={150 - coordinate(day[key])}
                                         opacity={activeDay && activeDay !== day ? .45 : .9}/>
                                 )))}
@@ -217,7 +287,7 @@ function AttendanceTrend({ days }: { days: AttendanceDay[] }) {
                                 style={{ '--trend-point': `${(activeIndex + .5) / days.length * 100}%` } as CSSProperties}>
                                 <strong>{fullDate.format(new Date(activeDay.date))}</strong>
                                 <ul>
-                                    {trendSeries.map(({ key, label, color }) => (
+                                    {series.map(({ key, label, color }) => (
                                         <li key={key}>
                                             <span className="dashboard-swatch" style={{ backgroundColor: color }} />
                                             <span>{label}</span>

@@ -71,6 +71,18 @@ class DashboardAttendanceTrendTest extends TestCase
                 'start_date' => $from, 'end_date' => $to, 'reason' => 'Pengajuan tes',
             ]);
         }
+        foreach ([
+            [$absentEmployee, 'approved', '2026-11-26', '2026-11-28'],
+            [$absentEmployee, 'approved', '2026-11-25', '2026-11-26'],
+            [$absentEmployee, 'submitted', '2026-12-02', '2026-12-02'],
+            [$otherEmployee, 'approved', '2026-11-29', '2026-11-30'],
+        ] as [$staff, $status, $from, $to]) {
+            EmployeeRequest::create([
+                'employee_id' => $staff->id, 'office_id' => $staff->office_id, 'approver_id' => $admin->id,
+                'type' => 'cuti', 'status' => $status, 'start_date' => $from, 'end_date' => $to, 'reason' => 'Pengajuan tes',
+                'details' => ['leave_type_id' => 999, 'leave_type_name' => 'Cuti khusus'],
+            ]);
+        }
         $this->travelTo(CarbonImmutable::parse('2026-12-03 10:00:00', 'Asia/Jakarta'));
 
         DB::table('holidays')->insert(['date' => '2026-11-27', 'name' => 'Hari libur uji', 'created_at' => now(), 'updated_at' => now()]);
@@ -85,6 +97,9 @@ class DashboardAttendanceTrendTest extends TestCase
             ['date' => '2026-12-01', 'is_holiday' => false, 'late' => 0, 'cuti' => 0, 'sakit' => 1, 'izin' => 0, 'alpha' => 0],
             ['date' => '2026-12-02', 'is_holiday' => false, 'late' => 0, 'cuti' => 0, 'sakit' => 0, 'izin' => 1, 'alpha' => 1],
             ['date' => '2026-12-03', 'is_holiday' => false, 'late' => 1, 'cuti' => 0, 'sakit' => 0, 'izin' => 0, 'alpha' => 0],
+        ])->where('data.leave_types', [
+            ['label' => 'Cuti khusus', 'count' => 1],
+            ['label' => 'Cuti tahunan', 'count' => 1],
         ])->has('data.branches', 1)->where('data.branches.0.id', $office->id)
             ->where('data.branches.0.present', 1)->where('data.branches.0.late', 1));
     }
