@@ -1,4 +1,4 @@
-import { CalendarDays, ChartColumn, ChartNoAxesCombined, CheckCircle2, Clock3, TrendingUp, Users } from 'lucide-react';
+import { CalendarDays, ChartColumn, CheckCircle2, Clock3, TrendingUp, Users } from 'lucide-react';
 import { createContext, useContext, useEffect, useMemo, type CSSProperties, useState } from 'react';
 import '../css/dashboard.css';
 
@@ -42,9 +42,9 @@ const formatCount = (value: number) => number.format(value);
 
 type ChartPeriod = 'daily' | 'monthly' | 'yearly';
 type ChartResult = { days?: AttendanceDay[]; items?: LeaveTypeCount[] };
-const ChartLoader = createContext<(period: ChartPeriod, chart: string, group: string) => Promise<ChartResult>>(async () => ({}));
+const ChartLoader = createContext<(period: ChartPeriod, chart: string) => Promise<ChartResult>>(async () => ({}));
 
-function useChartData(period: ChartPeriod, chart: string, group = 'type') {
+function useChartData(period: ChartPeriod, chart: string) {
     const load = useContext(ChartLoader);
     const [result, setResult] = useState<ChartResult | null>(null);
     const [loading, setLoading] = useState(false);
@@ -53,12 +53,12 @@ function useChartData(period: ChartPeriod, chart: string, group = 'type') {
         let active = true;
         setResult(null);
         setError('');
-        if (period === 'daily' && group === 'type') {
+        if (period === 'daily') {
             setLoading(false);
             return;
         }
         setLoading(true);
-        load(period, chart, group).then(value => {
+        load(period, chart).then(value => {
             if (active) setResult(value);
         }).catch(() => {
             if (active) setError('Data belum berhasil dimuat. Pilih ulang periode untuk mencoba lagi.');
@@ -66,7 +66,7 @@ function useChartData(period: ChartPeriod, chart: string, group = 'type') {
             if (active) setLoading(false);
         });
         return () => { active = false; };
-    }, [period, chart, group, load]);
+    }, [period, chart, load]);
     return { result, loading, error };
 }
 
@@ -79,11 +79,11 @@ function ChartPeriodSelect({ value, onChange, title }: { value: ChartPeriod; onC
 export default function DashboardOverview({ data }: { data: AttendanceTotals }) {
     const loadChart = useMemo(() => {
         const pending = new Map<string, Promise<ChartResult>>();
-        return (period: ChartPeriod, chart: string, group: string) => {
+        return (period: ChartPeriod, chart: string) => {
             const params = new URLSearchParams(window.location.search);
             const query = new URLSearchParams({
                 from: data.trend?.at(-1)?.date ?? params.get('from') ?? new Date().toISOString().slice(0, 10),
-                chart_period: period, chart, group,
+                chart_period: period, chart,
             });
             for (const key of ['branch_id', 'office_id']) {
                 if (params.get(key)) query.set(key, params.get(key)!);
@@ -118,10 +118,6 @@ export default function DashboardOverview({ data }: { data: AttendanceTotals }) 
         return `${colors[index]} ${start}% ${cumulative}%`;
     });
     const ring = statusTotal > 0 ? `conic-gradient(${segments.join(', ')})` : '#eaf0f4';
-    const branches = data.branches.filter(({ present }) => present > 0)
-        .sort((first, second) => second.present - first.present || first.name.localeCompare(second.name, 'id'))
-        .slice(0, 5);
-    const highestCount = branches[0]?.present ?? 1;
     const days = data.trend ?? [];
 
     return (
@@ -163,26 +159,7 @@ export default function DashboardOverview({ data }: { data: AttendanceTotals }) 
                         </ul>
                     </div>
                 </section>
-                <section className="panel dashboard-chart" aria-labelledby="attendance-comparison">
-                    <div className="panel-heading">
-                        <div><h2 id="attendance-comparison">Perbandingan kehadiran</h2><p>Hingga 5 cabang dengan jumlah hadir terbanyak</p></div>
-                        <ChartNoAxesCombined className="muted shrink-0" size={21} aria-hidden="true" />
-                    </div>
-                    {branches.length > 0 ? (
-                        <ol className="dashboard-bars">
-                            {branches.map(({ id, name, present }) => (
-                                <li key={id}>
-                                    <div className="dashboard-bar-label"><span>{name}</span><strong>{formatCount(present)} hadir</strong></div>
-                                    <div className="dashboard-bar-track" aria-hidden="true">
-                                        <div key={present} className="dashboard-bar-value" style={{ width: `${present / highestCount * 100}%` }} />
-                                    </div>
-                                </li>
-                            ))}
-                        </ol>
-                    ) : (
-                        <p className="dashboard-chart-empty">Belum ada Clock In dalam ringkasan cabang untuk pilihan ini.</p>
-                    )}
-                </section>
+                <LeaveTypeChart items={data.leave_types ?? []} />
             </div>
             {days.length > 0 && <>
                 <AttendanceTrend days={days} />
@@ -195,7 +172,6 @@ export default function DashboardOverview({ data }: { data: AttendanceTotals }) 
                             <AttendanceTrend key={key} id={`attendance-trend-${key}`} days={days}
                                 title={title} description={description} series={trendSeries.filter(item => item.key === key)} />
                         ))}
-                        <LeaveTypeChart items={data.leave_types ?? []} />
                     </div>
                 </section>
             </>}
@@ -205,10 +181,8 @@ export default function DashboardOverview({ data }: { data: AttendanceTotals }) 
 
 function LeaveTypeChart({ items: initialItems }: { items: LeaveTypeCount[] }) {
     const [period, setPeriod] = useState<ChartPeriod>('daily');
-    const [group, setGroup] = useState('type');
-    const { result, loading, error } = useChartData(period, 'leave', group);
-    const items = result?.items ?? (group === 'type' && period === 'daily' ? initialItems : []);
-    const title = group === 'gender' ? 'Komposisi cuti menurut jenis kelamin' : 'Komposisi jenis cuti';
+    const { result, loading, error } = useChartData(period, 'leave');
+    const items = result?.items ?? (period === 'daily' ? initialItems : []);
     const palette = ['#087d81', '#5271bd', '#8856b6', '#b36d15', '#c13d4e', '#467a5a'];
     const visible = items.slice(0, 6);
     const remaining = items.slice(6).reduce((sum, item) => sum + item.count, 0);
@@ -226,11 +200,8 @@ function LeaveTypeChart({ items: initialItems }: { items: LeaveTypeCount[] }) {
     return (
         <section className="panel dashboard-chart dashboard-leave-types" aria-labelledby="dashboard-leave-types">
             <div className="panel-heading flex-wrap gap-3">
-                <div><h2 id="dashboard-leave-types">{title}</h2><p>Pengajuan disetujui yang mencakup periode ini</p></div>
+                <div><h2 id="dashboard-leave-types">Komposisi jenis cuti</h2><p>Pengajuan disetujui yang mencakup periode ini</p></div>
                 <div className="flex flex-wrap gap-2">
-                    <select className="dashboard-period-select" aria-label="Kelompok komposisi cuti" value={group} onChange={event => setGroup(event.target.value)}>
-                        <option value="type">Jenis cuti</option><option value="gender">Jenis kelamin</option>
-                    </select>
                     <ChartPeriodSelect value={period} onChange={setPeriod} title="komposisi cuti" />
                 </div>
             </div>

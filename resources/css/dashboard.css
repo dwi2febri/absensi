@@ -358,10 +358,6 @@
     font-size: .78rem;
 }
 
-.dashboard-leave-types {
-    grid-column: 1 / -1;
-}
-
 .dashboard-leave-types .dashboard-legend {
     max-width: 40rem;
 }

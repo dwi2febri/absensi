@@ -463,7 +463,7 @@ class ReportService
         };
         $officeIds = $this->offices($user, $filters);
         if ($filters['chart'] === 'leave') {
-            return ['items' => $this->dashboardLeaveTypes($date->toDateString(), $officeIds, $start->toDateString(), ($filters['group'] ?? 'type') === 'gender')];
+            return ['items' => $this->dashboardLeaveTypes($date->toDateString(), $officeIds, $start->toDateString())];
         }
         $days = $this->dashboardTrend($user, $filters, $officeIds, $start);
         if ($period === 'yearly') {
@@ -482,7 +482,7 @@ class ReportService
     }
 
     /** @return list<array{label: string, count: int}> */
-    private function dashboardLeaveTypes(string $date, array $officeIds, ?string $from = null, bool $byGender = false): array
+    private function dashboardLeaveTypes(string $date, array $officeIds, ?string $from = null): array
     {
         $selectedDay = CarbonImmutable::parse($date, 'Asia/Jakarta');
         $start = $from ?? $selectedDay->subDays(6)->toDateString();
@@ -499,15 +499,6 @@ class ReportService
             return [];
         }
 
-        if ($byGender) {
-            $genders = Employee::whereIn('id', $requests->pluck('employee_id'))->pluck('gender', 'id');
-
-            return $requests->countBy(fn (EmployeeRequest $request): string => match ($genders[$request->employee_id] ?? null) {
-                'male' => 'Laki-laki',
-                'female' => 'Perempuan',
-                default => 'Belum tercatat',
-            })->map(fn (int $count, string $label): array => ['label' => $label, 'count' => $count])->values()->all();
-        }
         $names = DB::table('leave_types')->pluck('name', 'id');
 
         return $requests->countBy(function (EmployeeRequest $request) use ($names): string {

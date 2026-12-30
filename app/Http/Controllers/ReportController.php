@@ -34,7 +34,6 @@ class ReportController extends Controller
             'office_id' => 'nullable|integer',
             'chart_period' => 'required|in:daily,monthly,yearly',
             'chart' => 'required|in:trend,leave',
-            'group' => 'nullable|in:type,gender',
         ]);
 
         return response()->json($reports->dashboardChart($request->user(), $filters))->header('Cache-Control', 'no-store, private');
