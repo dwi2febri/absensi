@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\User;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\DB;
 
 class SemarDataApi
 {
@@ -15,12 +16,34 @@ class SemarDataApi
 
     public const MAX_RANGE_DAYS = 93;
 
+    public function requestsPerMinute(): int
+    {
+        $stored = DB::table('application_settings')->where('key', 'semar_data_api')->value('value');
+        $settings = $stored ? json_decode($stored, true, flags: JSON_THROW_ON_ERROR) : [];
+
+        return max(1, min(10000, (int) ($settings['requests_per_minute'] ?? 30)));
+    }
+
+    public function saveRequestsPerMinute(User $actor, int $limit): void
+    {
+        DB::transaction(function () use ($actor, $limit): void {
+            DB::table('application_settings')->updateOrInsert(['key' => 'semar_data_api'], [
+                'value' => json_encode(['requests_per_minute' => $limit], JSON_THROW_ON_ERROR),
+                'updated_at' => now(),
+            ]);
+            Access::audit($actor, 'data-api.rate_limit_updated', 'semar_data_api', ['requests_per_minute' => $limit]);
+        });
+    }
+
     public function documentation(User $user): array
     {
         $period = AttendanceBreakdown::period([]);
         $legend = AttendanceBreakdown::legend();
 
         $documentation = [
+            'rateLimit' => $this->requestsPerMinute(),
+            'canConfigureRateLimit' => Access::admin($user) && Access::global($user),
+            'rateLimitUrl' => route('api-docs.rate-limit.update'),
             'endpoint' => route('api.attendance-breakdown'), 'tokenUrl' => route('api-docs.tokens.store'),
             'dashboard' => [
                 'endpoint' => route('api.dashboard'), 'defaultDate' => today('Asia/Jakarta')->toDateString(),

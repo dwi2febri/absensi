@@ -197,4 +197,49 @@ class SemarDataApiTest extends TestCase
         }
         $this->getJson('/api/v1/reports/attendance-breakdown')->assertTooManyRequests()->assertHeader('Retry-After');
     }
+
+    public function test_global_admin_can_configure_rate_limit_and_other_accounts_cannot(): void
+    {
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $url = '/admin/api-docs/rate-limit';
+        $this->actingAs($admin)->putJson($url, ['requests_per_minute' => 250])->assertOk()->assertJsonPath('data.requests_per_minute', 250);
+        $this->assertSame(250, app(SemarDataApi::class)->requestsPerMinute());
+        $this->assertDatabaseHas('audit_logs', ['action' => 'data-api.rate_limit_updated', 'user_id' => $admin->id]);
+        $this->withoutVite()->get('/admin/api-docs')->assertInertia(fn (Assert $page) => $page
+            ->where('data.rateLimit', 250)->where('data.canConfigureRateLimit', true));
+        foreach ([0, 10001, 1.5] as $value) {
+            $this->putJson($url, ['requests_per_minute' => $value])->assertUnprocessable();
+        }
+        foreach (['admin_sdm', 'admin', 'pegawai'] as $role) {
+            $this->actingAs(User::factory()->create(['role' => $role, 'all_offices' => false]))
+                ->putJson($url, ['requests_per_minute' => 100])->assertForbidden();
+        }
+        $this->assertSame(250, app(SemarDataApi::class)->requestsPerMinute());
+    }
+
+    public function test_configured_rate_limit_is_shared_across_data_endpoints_and_tokens(): void
+    {
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        app(SemarDataApi::class)->saveRequestsPerMinute($admin, 2);
+        $abilities = [SemarDataApi::ABILITY, SemarDataApi::DASHBOARD_ABILITY];
+        $first = $this->token($admin, $abilities);
+        $second = $this->token($admin, $abilities);
+        $this->withToken($first)->getJson('/api/v1/reports/dashboard')->assertOk()->assertHeader('X-RateLimit-Limit', '2');
+        $this->getJson('/api/v1/reports/attendance-breakdown')->assertOk();
+        Auth::forgetGuards();
+        $this->withToken($second)->getJson('/api/v1/reports/dashboard/branches')->assertTooManyRequests()->assertHeader('Retry-After');
+        app(SemarDataApi::class)->saveRequestsPerMinute($admin, 3);
+        $this->getJson('/api/v1/reports/dashboard/branches')->assertOk()->assertHeader('X-RateLimit-Limit', '3');
+        $this->getJson('/api/v1/reports/dashboard')->assertTooManyRequests();
+    }
+
+    public function test_configured_data_limit_can_exceed_the_mobile_api_limit(): void
+    {
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        app(SemarDataApi::class)->saveRequestsPerMinute($admin, 200);
+        $this->withToken($this->token($admin, [SemarDataApi::DASHBOARD_ABILITY]));
+        for ($count = 0; $count < 121; $count++) {
+            $this->getJson('/api/v1/reports/dashboard?date=invalid')->assertUnprocessable();
+        }
+    }
 }

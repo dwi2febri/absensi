@@ -11,6 +11,16 @@ use Illuminate\Validation\ValidationException;
 
 class SemarApiTokenController extends Controller
 {
+    public function updateRateLimit(Request $request, SemarDataApi $api): JsonResponse
+    {
+        Access::manage($request->user());
+        abort_unless(Access::global($request->user()), 403);
+        $data = $request->validate(['requests_per_minute' => 'required|integer|min:1|max:10000']);
+        $api->saveRequestsPerMinute($request->user(), (int) $data['requests_per_minute']);
+
+        return response()->json(['data' => ['requests_per_minute' => $api->requestsPerMinute()]])->header('Cache-Control', 'no-store, private');
+    }
+
     public function store(Request $request): JsonResponse
     {
         Access::manage($request->user());

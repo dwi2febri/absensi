@@ -64,6 +64,7 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::post('/logout', [AuthController::class, 'logout']);
     Route::get('/admin/dashboard/chart', [ReportController::class, 'dashboardChart'])->middleware('throttle:30,1')->name('dashboard.chart');
     Route::get('/admin', [AdminController::class, 'index'])->name('dashboard');
+    Route::put('/admin/api-docs/rate-limit', [SemarApiTokenController::class, 'updateRateLimit'])->middleware('throttle:5,1,semar-data-settings:')->name('api-docs.rate-limit.update');
     Route::post('/admin/api-docs/tokens', [SemarApiTokenController::class, 'store'])->middleware('throttle:5,1,semar-data-tokens:')->name('api-docs.tokens.store');
     Route::delete('/admin/api-docs/tokens/{token}', [SemarApiTokenController::class, 'destroy'])->whereNumber('token')->name('api-docs.tokens.destroy');
     Route::get('/admin/offices/export', [ReportController::class, 'exportOffices'])->name('offices.export');

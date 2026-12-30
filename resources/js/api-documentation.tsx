@@ -8,7 +8,7 @@ import '../css/api-documentation.css';
 type Token = {id: number; name: string; created_at: string; last_used_at: string | null; expires_at: string | null; revoke_url: string};
 type IssuedToken = {id: number; name: string; token: string; expires_at: string | null};
 type DashboardDocs = {endpoint: string; defaultDate: string; parameters: Record<string,[string,string]>; sampleResponse: unknown};
-type Docs = {dashboardEndpoints?: (DashboardDocs & {id: string; name: string})[]; dashboard?: DashboardDocs; endpoint: string; tokenUrl: string; defaultMonth: string; cutoffDay: number; ability: string; maxRangeDays: number; legend: Record<string,string>; canManageTokens: boolean; tokens: Token[]; parameters: Record<string,[string,string]>; sampleResponse: unknown};
+type Docs = {rateLimit?: number; canConfigureRateLimit?: boolean; rateLimitUrl?: string; dashboardEndpoints?: (DashboardDocs & {id: string; name: string})[]; dashboard?: DashboardDocs; endpoint: string; tokenUrl: string; defaultMonth: string; cutoffDay: number; ability: string; maxRangeDays: number; legend: Record<string,string>; canManageTokens: boolean; tokens: Token[]; parameters: Record<string,[string,string]>; sampleResponse: unknown};
 
 function usageMarkdown(catalog: Docs, selected: Pick<Docs, 'endpoint' | 'parameters' | 'sampleResponse'>, name: string, isBreakdown: boolean): string {
     const endpoints = [{...selected, name}];
@@ -44,7 +44,7 @@ function usageMarkdown(catalog: Docs, selected: Pick<Docs, 'endpoint' | 'paramet
         '5. Gunakan HTTPS untuk domain produksi. Token dapat dicabut melalui tab Autentikasi & token.', '',
         '## Aturan data dan periode', '',
         '- Akses dibatasi role admin, akun aktif, izin token, dan cakupan kantor akun pemilik token.',
-        '- Batas endpoint laporan adalah 30 request per menit. Semua endpoint pada panduan memakai GET.',
+        `- Batas endpoint laporan adalah ${catalog.rateLimit ?? 30} request per menit per akun, dibagi untuk seluruh endpoint data SEMAR. Semua endpoint pada panduan memakai GET.`,
         '- Zona waktu bisnis Asia/Jakarta (WIB). Gunakan format tanggal YYYY-MM-DD.',
         ...(isBreakdown ? [
             '- Rekap breakdown memakai cutoff tanggal ' + catalog.cutoffDay + '. Rentang khusus maksimal ' + catalog.maxRangeDays + ' hari dan pagination maksimal 100 pegawai per halaman. Ikuti links.next hingga null.',
@@ -87,6 +87,26 @@ function downloadMarkdown(markdown: string, filename: string) {
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function ApiRateLimitSettings({limit, url}: {limit: number; url: string}) {
+    const form = useHttp<{requests_per_minute: number}, {data: {requests_per_minute: number}}>({requests_per_minute: limit});
+    const [notice, setNotice] = useState('');
+    return <form className="flex flex-wrap items-end gap-3" onSubmit={event => {
+        event.preventDefault();
+        setNotice('');
+        void form.put(url, {
+            onSuccess: () => {setNotice('Batas permintaan berhasil disimpan.'); router.reload({only: ['data']});},
+            onError: errors => setNotice(Object.values(errors).flat().join(' ')),
+            onHttpException: () => {setNotice('Pengaturan belum dapat disimpan. Periksa sesi dan izin akun.'); return false;},
+            onNetworkError: () => {setNotice('Koneksi terputus. Coba simpan kembali.'); return false;},
+        });
+    }}>
+        <label className="min-w-0 max-w-xs">Batas permintaan per menit<input aria-label="Batas permintaan per menit" type="number" min={1} max={10000} required value={form.data.requests_per_minute} onChange={event => form.setData('requests_per_minute', event.target.valueAsNumber || 0)}/></label>
+        <button type="submit" className="primary" disabled={form.processing}>{form.processing ? 'Menyimpan...' : 'Simpan batas'}</button>
+        <p className="basis-full muted">Berlaku per akun untuk seluruh endpoint data SEMAR. Rentang 1 sampai 10.000 permintaan per menit.</p>
+        {notice && <p className="basis-full" role="status">{notice}</p>}
+    </form>;
 }
 
 function CopyButton({value, label = 'Salin'}: {value: string; label?: string}) {
@@ -230,7 +250,7 @@ export default function ApiDocumentation({data: catalog}: {data: Docs}) {
                 document.getElementById(`api-tab-${tabs[next].id}`)?.focus();
             }}>{tabs.map(tab=><button type="button" key={tab.id} id={`api-tab-${tab.id}`} role="tab" aria-selected={activeTab===tab.id} aria-controls={`api-${tab.id}`} tabIndex={activeTab===tab.id?0:-1} className={activeTab===tab.id?'active':''} onClick={()=>setActiveTab(tab.id)}>{tab.label}</button>)}</div></div>
             {notice&&<div className="error notice" role="alert">{notice}</div>}
-            <section className="panel" {...panelProps('overview')}><div className="panel-heading"><div><h2>Dokumentasi API SEMAR</h2><p className="muted">{isDashboard ? 'Komposisi kehadiran, komposisi jenis cuti, tren, dan tabel kehadiran per cabang.' : 'Ambil data rekap kehadiran SEMAR untuk integrasi aplikasi Anda.'}</p></div><ShieldCheck size={23}/></div><div className="api-docs-body"><div className="api-docs-facts"><div><small>Format data</small><strong>JSON</strong></div><div><small>Zona waktu</small><strong>Asia/Jakarta (WIB)</strong></div><div><small>Batas permintaan</small><strong>30 kali / menit</strong></div></div><ol className="api-docs-steps"><li>Buat token baca-saja pada tab Autentikasi &amp; token, lalu simpan token untuk aplikasi integrasi.</li><li>Kirim token melalui header <code>Authorization: Bearer TOKEN_ANDA</code>.</li><li>{isDashboard ? 'Pilih tanggal acuan, periode grafik, dan filter kantor.' : <>Pilih periode dan filter, lalu ambil halaman berikutnya melalui <code>links.next</code>.</>}</li></ol><p className="muted">{isDashboard ? 'Komposisi kehadiran dan cabang mengikuti tanggal acuan. Komposisi cuti dan tren mengikuti periode. Harian mencakup 7 hari terakhir, bulanan sejak awal bulan, tahunan sejak awal tahun. Tren tahunan berisi jumlah pegawai-hari per bulan.' : <>Data mengikuti perhitungan rekap breakdown pada Laporan Kehadiran dan cakupan kantor akun pemilik token. Periode bulanan memakai cutoff tanggal {data.cutoffDay}.</>}</p></div></section>
+            <section className="panel" {...panelProps('overview')}><div className="panel-heading"><div><h2>Dokumentasi API SEMAR</h2><p className="muted">{isDashboard ? 'Komposisi kehadiran, komposisi jenis cuti, tren, dan tabel kehadiran per cabang.' : 'Ambil data rekap kehadiran SEMAR untuk integrasi aplikasi Anda.'}</p></div><ShieldCheck size={23}/></div><div className="api-docs-body"><div className="api-docs-facts"><div><small>Format data</small><strong>JSON</strong></div><div><small>Zona waktu</small><strong>Asia/Jakarta (WIB)</strong></div><div><small>Batas permintaan</small><strong>{catalog.rateLimit ?? 30} kali / menit</strong></div></div>{catalog.canConfigureRateLimit && catalog.rateLimitUrl && <ApiRateLimitSettings limit={catalog.rateLimit ?? 30} url={catalog.rateLimitUrl}/>}<ol className="api-docs-steps"><li>Buat token baca-saja pada tab Autentikasi &amp; token, lalu simpan token untuk aplikasi integrasi.</li><li>Kirim token melalui header <code>Authorization: Bearer TOKEN_ANDA</code>.</li><li>{isDashboard ? 'Pilih tanggal acuan, periode grafik, dan filter kantor.' : <>Pilih periode dan filter, lalu ambil halaman berikutnya melalui <code>links.next</code>.</>}</li></ol><p className="muted">{isDashboard ? 'Komposisi kehadiran dan cabang mengikuti tanggal acuan. Komposisi cuti dan tren mengikuti periode. Harian mencakup 7 hari terakhir, bulanan sejak awal bulan, tahunan sejak awal tahun. Tren tahunan berisi jumlah pegawai-hari per bulan.' : <>Data mengikuti perhitungan rekap breakdown pada Laporan Kehadiran dan cakupan kantor akun pemilik token. Periode bulanan memakai cutoff tanggal {data.cutoffDay}.</>}</p></div></section>
             <section className="panel" {...panelProps('auth')}><div className="panel-heading"><div><h2>Autentikasi & token</h2><p className="muted">Token baru dapat membaca rekap breakdown dan dashboard. Buat token baru jika token lama belum memiliki izin dashboard.</p></div><KeyRound size={21}/></div><div className="api-docs-body"><pre className="api-code"><code>Accept: application/json{'\n'}Authorization: Bearer TOKEN_ANDA</code></pre>
                 {data.canManageTokens?<><form className="api-token-form" onSubmit={createToken}><label>Nama integrasi<input required maxLength={80} placeholder="Contoh: Dashboard internal" value={create.data.name} onChange={event=>create.setData('name',event.target.value)}/></label><label>Masa berlaku (hari)<input required={!create.data.unlimited} disabled={create.data.unlimited} type="number" min={1} max={90} placeholder={create.data.unlimited?'Unlimited':undefined} value={create.data.unlimited?'':create.data.expires_days} onChange={event=>create.setData('expires_days',Number(event.target.value))}/></label><button type="submit" className="primary" disabled={create.processing}>{create.processing?'Membuat...':'Buat token'}</button><label className="api-token-unlimited"><input type="checkbox" checked={create.data.unlimited} onChange={event=>create.setData('unlimited',event.target.checked)}/><span>Tanpa kedaluwarsa (unlimited)</span></label></form>
                 {issued&&<div className="api-issued-token" role="status"><strong>Token berhasil dibuat</strong><p>Token ditampilkan sekali. Simpan sekarang. {issued.expires_at?`Berlaku hingga ${dateTime(issued.expires_at)} WIB.`:'Tanpa kedaluwarsa, berlaku sampai dicabut manual.'}</p><div className="api-token-copy"><input aria-label="Token baru" type="password" readOnly autoComplete="off" value={issued.token}/><CopyButton value={issued.token} label="Salin token"/></div></div>}
