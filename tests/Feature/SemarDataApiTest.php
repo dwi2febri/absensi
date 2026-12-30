@@ -49,7 +49,7 @@ class SemarDataApiTest extends TestCase
         $this->token($other);
         $this->actingAs($admin)->get('/admin/api-docs')->assertOk()->assertInertia(fn (Assert $page) => $page
             ->where('page', 'api-docs')->where('data.endpoint', route('api.attendance-breakdown'))
-            ->where('data.cutoffDay', 20)->where('data.canManageTokens', true)->has('data.tokens', 1)
+            ->where('data.dashboard.endpoint', route('api.dashboard'))->where('data.cutoffDay', 20)->where('data.canManageTokens', true)->has('data.tokens', 1)
             ->missing('data.tokens.0.token')->missing('data.tokens.0.abilities'));
         $this->assertNotContains($mine, session()->all());
         $this->actingAs(User::factory()->create(['role' => 'pegawai']))->get('/admin/api-docs')->assertForbidden();
@@ -64,7 +64,7 @@ class SemarDataApiTest extends TestCase
         $id = $response->json('data.id');
         $plain = $response->json('data.token');
         $record = $admin->tokens()->findOrFail($id);
-        $this->assertSame([SemarDataApi::ABILITY], $record->abilities);
+        $this->assertSame([SemarDataApi::ABILITY, SemarDataApi::DASHBOARD_ABILITY], $record->abilities);
         $this->assertTrue($record->expires_at->equalTo(now()->addDays(7)));
         $this->assertNotSame($plain, $record->token);
         $this->assertStringContainsString('no-store', $response->headers->get('Cache-Control'));
@@ -96,7 +96,7 @@ class SemarDataApiTest extends TestCase
         $plain = $response->json('data.token');
         $record = $admin->tokens()->findOrFail($id);
         $this->assertNull($record->expires_at);
-        $this->assertSame([SemarDataApi::ABILITY], $record->abilities);
+        $this->assertSame([SemarDataApi::ABILITY, SemarDataApi::DASHBOARD_ABILITY], $record->abilities);
         $this->withoutVite();
         $this->get('/admin/api-docs')->assertInertia(fn (Assert $page) => $page->where('data.tokens.0.expires_at', null));
         $this->travel(10)->years();

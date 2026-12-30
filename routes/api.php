@@ -3,6 +3,7 @@
 use App\Http\Controllers\AndroidReleaseController;
 use App\Http\Controllers\AttendanceBreakdownApiController;
 use App\Http\Controllers\AuthController;
+use App\Http\Controllers\DashboardApiController;
 use App\Http\Controllers\EmployeeAgendaController;
 use App\Http\Controllers\EmployeePasswordRecoveryController;
 use App\Http\Controllers\HomeBannerController;
@@ -22,6 +23,7 @@ Route::prefix('v1')->group(function () {
         Route::post('reset', [EmployeePasswordRecoveryController::class, 'reset']);
     });
     Route::middleware(['auth:sanctum', 'active', EnsureSemarDataTokenScope::class, 'throttle:120,1'])->group(function () {
+        Route::get('reports/dashboard', [DashboardApiController::class, 'index'])->middleware('throttle:30,1,semar-data:')->name('api.dashboard');
         Route::get('reports/attendance-breakdown', [AttendanceBreakdownApiController::class, 'index'])->middleware('throttle:30,1,semar-data:')->name('api.attendance-breakdown');
         Route::post('auth/logout', [AuthController::class, 'logout']);
         Route::match(['get', 'post'], 'face/enrollments', [MobileController::class, 'enrollment']);

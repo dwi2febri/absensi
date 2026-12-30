@@ -9,6 +9,8 @@ class SemarDataApi
 {
     public const ABILITY = 'reports:attendance-breakdown:read';
 
+    public const DASHBOARD_ABILITY = 'reports:dashboard:read';
+
     public const TOKEN_PREFIX = 'semar-data:';
 
     public const MAX_RANGE_DAYS = 93;
@@ -20,6 +22,24 @@ class SemarDataApi
 
         return [
             'endpoint' => route('api.attendance-breakdown'), 'tokenUrl' => route('api-docs.tokens.store'),
+            'dashboard' => [
+                'endpoint' => route('api.dashboard'), 'defaultDate' => today('Asia/Jakarta')->toDateString(),
+                'parameters' => [
+                    'date' => ['YYYY-MM-DD', 'Tanggal acuan. Default hari ini dalam WIB. Komposisi kehadiran dan tabel cabang memakai tanggal ini.'],
+                    'chart_period' => ['daily | monthly | yearly', 'Default daily, 7 hari terakhir. monthly dari awal bulan sampai date. yearly dari awal tahun sampai date, tren dijumlah per bulan.'],
+                    'branch_id' => ['integer', 'ID cabang, atau negatif ID kantor untuk KP/KW. Mengikuti cakupan akun.'],
+                    'office_id' => ['integer', 'ID kantor dalam cakupan akun pemilik token.'],
+                ],
+                'sampleResponse' => [
+                    'data' => [
+                        'attendance_composition' => ['total' => 10, 'present_percentage' => 80, 'items' => [['key' => 'on_time', 'label' => 'Hadir tepat waktu', 'count' => 7, 'percentage' => 70], ['key' => 'late', 'label' => 'Terlambat', 'count' => 1, 'percentage' => 10], ['key' => 'leave', 'label' => 'Cuti / sakit / izin', 'count' => 1, 'percentage' => 10], ['key' => 'missing', 'label' => 'Belum absen', 'count' => 1, 'percentage' => 10]]],
+                        'leave_composition' => ['total' => 1, 'items' => [['label' => 'Cuti tahunan', 'count' => 1, 'percentage' => 100]]],
+                        'attendance_trend' => [['date' => '2026-12-30', 'is_holiday' => false, 'late' => 1, 'cuti' => 1, 'sakit' => 0, 'izin' => 0, 'alpha' => 0]],
+                        'branches' => [['id' => 1, 'name' => 'Kantor Contoh', 'total' => 10, 'present' => 8, 'late' => 1, 'leave' => 1, 'missing' => 1, 'present_percentage' => 80]],
+                    ],
+                    'meta' => ['timezone' => 'Asia/Jakarta', 'date' => '2026-12-30', 'period' => ['mode' => 'daily', 'from' => '2026-12-24', 'to' => '2026-12-30', 'interval' => 'day']],
+                ],
+            ],
             'defaultMonth' => $period['period_month'], 'cutoffDay' => $period['cutoff_day'],
             'ability' => self::ABILITY, 'maxRangeDays' => self::MAX_RANGE_DAYS, 'legend' => $legend,
             'canManageTokens' => Access::admin($user),
