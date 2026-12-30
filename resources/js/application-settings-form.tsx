@@ -1,5 +1,5 @@
 import HomeBannerSettings, {type BannerSettings} from './home-banner-settings';
-import React, { useState } from 'react';
+import React, { useState, type ReactNode } from 'react';
 import { SelectControl } from './controls';
 import { useForm } from '@inertiajs/react';
 import { Clock3, Palette, Save, PanelLeft, RotateCcw, LayoutDashboard, Headset, Plus, Trash2 } from 'lucide-react';
@@ -25,7 +25,28 @@ function ApkPasswordSettings() {
     </section>;
 }
 
-export default function ApplicationSettingsForm({settings, canEdit}: {settings: Settings; canEdit: boolean}) {
+type SettingsTab = 'banners' | 'session' | 'cutoff' | 'appearance' | 'support' | 'apk' | 'simpeg' | 'api';
+
+export default function ApplicationSettingsForm({settings, canEdit, simpeg, mobileApi}: {settings: Settings; canEdit: boolean; simpeg: ReactNode; mobileApi: ReactNode}) {
+    const [activeTab, setActiveTab] = useState<SettingsTab>(settings.home_banners ? 'banners' : 'session');
+    const tabs: {id: SettingsTab; label: string}[] = [
+        ...(settings.home_banners ? [{id: 'banners' as const, label: 'Banner beranda PWA'}] : []),
+        {id: 'session', label: 'Sesi login aplikasi'},
+        {id: 'cutoff', label: 'Cutoff absensi'},
+        {id: 'appearance', label: 'Tampilan'},
+        {id: 'support', label: 'Call center WhatsApp'},
+        ...(canEdit ? [{id: 'apk' as const, label: 'Kata sandi APK'}] : []),
+        {id: 'simpeg', label: 'Integrasi SIMPEG'},
+        {id: 'api', label: 'API mobile & biometrik'},
+    ];
+    const isApplicationTab = ['session', 'cutoff', 'appearance', 'support'].includes(activeTab);
+    function panelProps(id: SettingsTab) {
+        return {id: `settings-panel-${id}`, role: 'tabpanel', 'aria-labelledby': `settings-tab-${id}`, tabIndex: 0, style: {display: activeTab === id ? 'contents' : 'none'}};
+    }
+    function selectErrorTab(errors: Record<string, string>) {
+        const field = Object.keys(errors)[0] ?? '';
+        setActiveTab(field === 'token_days' ? 'session' : field === 'attendance_cutoff_day' ? 'cutoff' : field.startsWith('support_contacts') ? 'support' : 'appearance');
+    }
     const form = useForm<Settings>({...defaultAppearance, ...settings, sidebar_icon_color: settings.sidebar_icon_color ?? null, support_contacts: settings.support_contacts ?? []});
     const [resetNotice, setResetNotice] = useState(false);
     const errors = form.errors as Record<string, string>;
@@ -42,12 +63,28 @@ export default function ApplicationSettingsForm({settings, canEdit}: {settings: 
             <div className={`settings-theme-preview ${field === 'sidebar_colors' ? 'sidebar-preview' : field === 'login_colors' ? 'login-preview' : ''}`} style={{background: colorFill(colors), color: foreground(colors)}}><span>Pratinjau</span><strong>{field === 'login_colors' ? 'Kehadiran tercatat. Layanan tetap dekat.' : field === 'sidebar_colors' ? 'Menu administrasi' : 'SEMAR'}</strong><small>{field === 'login_colors' ? 'Panel kiri halaman login' : field === 'sidebar_colors' ? 'Latar menu sidebar' : 'Warna utama tombol dan aksen dashboard'}</small>{field === 'sidebar_colors' && <div className="sidebar-preview-menu"><span><LayoutDashboard size={16}/>Dashboard</span><span><PanelLeft size={16}/>Pegawai</span></div>}</div>
         </div></section>;
     }
-    return <>{canEdit && <ApkPasswordSettings/>}{settings.home_banners && <HomeBannerSettings settings={settings.home_banners} canEdit={canEdit}/>}<form className="application-settings" onSubmit={event => {event.preventDefault(); form.put('/admin/settings/application', {preserveScroll: true, onSuccess: () => setResetNotice(false)});}}>
+    return <>
+        <div className="tabs flex-wrap gap-x-1 gap-y-0" role="tablist" aria-label="Kategori pengaturan" onKeyDown={event => {
+            if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {return;}
+            event.preventDefault();
+            const index = tabs.findIndex(tab => `settings-tab-${tab.id}` === (event.target as HTMLElement).closest('[role="tab"]')?.id);
+            const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : (index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+            setActiveTab(tabs[next].id);
+            document.getElementById(`settings-tab-${tabs[next].id}`)?.focus();
+        }}>{tabs.map(tab => <button key={tab.id} id={`settings-tab-${tab.id}`} type="button" role="tab" aria-selected={activeTab === tab.id} aria-controls={`settings-panel-${tab.id}`} tabIndex={activeTab === tab.id ? 0 : -1} className={activeTab === tab.id ? 'active' : ''} onClick={() => setActiveTab(tab.id)}>{tab.label}</button>)}</div>
+        <div {...panelProps('apk')}>{canEdit && <ApkPasswordSettings/>}</div>
+        <div {...panelProps('banners')}>{settings.home_banners && <HomeBannerSettings settings={settings.home_banners} canEdit={canEdit}/>}</div>
+        <form className="application-settings" style={{display: isApplicationTab ? 'grid' : 'none'}} onSubmit={event => {event.preventDefault(); form.put('/admin/settings/application', {preserveScroll: true, onSuccess: () => setResetNotice(false), onError: selectErrorTab});}}>
+        <fieldset {...panelProps('session')} disabled={activeTab !== 'session'}>
         <section className="panel"><div className="panel-heading"><div><h2><Clock3 size={20}/>Sesi login aplikasi</h2><p>Masa berlaku login Android dan iOS</p></div></div><div className="settings-content session-setting"><label className="settings-label">Masa berlaku (hari)<input type="number" min={1} max={3650} required disabled={!canEdit} value={form.data.token_days} onChange={event => form.setData('token_days', event.target.valueAsNumber || 0)}/>{errors.token_days && <small className="error">{errors.token_days}</small>}</label><p>Dihitung sejak pegawai login. Perubahan berlaku untuk sesi aktif dan login berikutnya. Setelah masa berlaku berakhir, pegawai masuk kembali dengan akun mereka.</p></div></section>
+        </fieldset>
+        <fieldset {...panelProps('cutoff')} disabled={activeTab !== 'cutoff'}>
         <section className="panel">
             <div className="panel-heading"><div><h2>Cutoff absensi</h2><p>Menentukan tanggal akhir periode pada Rekap breakdown.</p></div></div>
             <div className="settings-content session-setting"><label className="settings-label">Tanggal cutoff<input type="number" min={1} max={31} required disabled={!canEdit} value={form.data.attendance_cutoff_day} onChange={event => form.setData('attendance_cutoff_day', event.target.valueAsNumber || 0)}/>{errors.attendance_cutoff_day && <small className="error">{errors.attendance_cutoff_day}</small>}</label><p>Contoh cutoff 20. Periode Desember dimulai 21 November dan berakhir 20 Desember.</p></div>
         </section>
+        </fieldset>
+        <fieldset {...panelProps('appearance')} disabled={activeTab !== 'appearance'}>
         <div className="appearance-grid">{palette('theme_colors', 'Tema aplikasi web', 'Pilih warna utama dashboard, satu hingga tiga warna.', Palette)}{palette('sidebar_colors', 'Warna sidebar', 'Atur latar menu dan gradasinya secara terpisah.', PanelLeft)}{palette('login_colors', 'Panel kiri halaman login', 'Atur latar panel ilustrasi secara terpisah.', PanelLeft)}</div>
         <section className="panel">
             <div className="panel-heading"><div><h2><Palette size={20}/>Warna ikon sidebar</h2><p>Pilih warna ikon menu administrasi.</p></div><button type="button" className="text-button appearance-reset" disabled={!canEdit || form.processing} onClick={() => {form.setData('sidebar_icon_color', null); setResetNotice(true);}}><RotateCcw size={15}/>Default</button></div>
@@ -56,6 +93,8 @@ export default function ApplicationSettingsForm({settings, canEdit}: {settings: 
                 <div className="settings-theme-preview" style={{background: colorFill(form.data.sidebar_colors), color: foreground(form.data.sidebar_colors)}}><span>Pratinjau</span><div className="sidebar-preview-menu"><span><LayoutDashboard size={20} style={{color: form.data.sidebar_icon_color || 'inherit'}}/>Dashboard</span><span><PanelLeft size={20} style={{color: form.data.sidebar_icon_color || 'inherit'}}/>Pegawai</span></div></div>
             </div>
         </section>
+        </fieldset>
+        <fieldset {...panelProps('support')} disabled={activeTab !== 'support'}>
         <section className="panel">
             <div className="panel-heading"><div><h2><Headset size={20}/>Call center WhatsApp</h2><p>Kontak ini tampil di menu Bantuan pada halaman masuk dan Profil pegawai.</p></div></div>
             <div className="settings-content">
@@ -71,7 +110,11 @@ export default function ApplicationSettingsForm({settings, canEdit}: {settings: 
                 {canEdit && <div><button type="button" className="secondary" disabled={form.processing || form.data.support_contacts.length >= 10} onClick={() => form.setData('support_contacts', [...form.data.support_contacts, {name: '', phone: ''}])}><Plus size={16}/>Tambah kontak</button></div>}
             </div>
         </section>
-        {resetNotice && <p className="settings-reset-note" role="status">Warna dikembalikan ke default. Klik Simpan pengaturan untuk menerapkannya.</p>}
-        <div className="settings-save"><button type="button" className="secondary" disabled={!canEdit || form.processing} onClick={()=>{form.setData(current=>({...current, sidebar_icon_color:null, theme_colors:[...defaultAppearance.theme_colors], sidebar_colors:[...defaultAppearance.sidebar_colors], login_colors:[...defaultAppearance.login_colors]})); form.clearErrors(); setResetNotice(true);}}><RotateCcw size={16}/>Reset semua warna</button>{!canEdit && <p>Pengaturan global dikelola administrator dengan akses seluruh kantor.</p>}<button type="submit" className="primary" disabled={!canEdit || form.processing}><Save size={17}/>{form.processing ? 'Menyimpan...' : 'Simpan pengaturan'}</button></div>
-    </form></>;
+        </fieldset>
+        {activeTab === 'appearance' && resetNotice && <p className="settings-reset-note" role="status">Warna dikembalikan ke default. Klik Simpan pengaturan untuk menerapkannya.</p>}
+        <div className="settings-save">{activeTab === 'appearance' && <button type="button" className="secondary" disabled={!canEdit || form.processing} onClick={()=>{form.setData(current=>({...current, sidebar_icon_color:null, theme_colors:[...defaultAppearance.theme_colors], sidebar_colors:[...defaultAppearance.sidebar_colors], login_colors:[...defaultAppearance.login_colors]})); form.clearErrors(); setResetNotice(true);}}><RotateCcw size={16}/>Reset semua warna</button>}{!canEdit && <p>Pengaturan global dikelola administrator dengan akses seluruh kantor.</p>}<button type="submit" className="primary" disabled={!canEdit || form.processing}><Save size={17}/>{form.processing ? 'Menyimpan...' : 'Simpan pengaturan'}</button></div>
+    </form>
+        <div {...panelProps('simpeg')}>{simpeg}</div>
+        <div {...panelProps('api')}>{mobileApi}</div>
+    </>;
 }
