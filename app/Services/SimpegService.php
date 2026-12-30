@@ -33,6 +33,7 @@ class SimpegService
     private const PROFILE_FIELDS = [
         'email' => 'email',
         'phone' => 'phone',
+        'gender' => 'gender',
         'jabatan' => 'position',
         'work_unit' => 'work_unit',
         'job_level' => 'job_level',
@@ -187,6 +188,17 @@ class SimpegService
                 if (! is_array($row)) {
                     return $row;
                 }
+                foreach (['gender', 'jenis_kelamin', 'jk', 'sex'] as $genderField) {
+                    if (array_key_exists($genderField, $row)) {
+                        $value = is_string($row[$genderField]) ? mb_strtolower(trim($row[$genderField])) : '';
+                        $row['gender'] = match ($value) {
+                            'l', 'laki-laki', 'laki laki', 'male', 'm', 'pria' => 'male',
+                            'p', 'perempuan', 'female', 'f', 'wanita' => 'female',
+                            default => null,
+                        };
+                        break;
+                    }
+                }
                 foreach (self::BIRTH_DATE_FIELDS as $key) {
                     if (array_key_exists($key, $row)) {
                         $row['birth_date'] = $row[$key];
@@ -218,7 +230,7 @@ class SimpegService
         }
         $data = Validator::make($response ?? [], [
             'data' => 'required|array|min:1', 'data.*.id' => 'required|string|max:100|distinct', 'data.*.nip' => 'required|string|max:100|distinct',
-            'data.*.nama' => 'required|string|max:255', 'data.*.email' => 'nullable|email|max:255', 'data.*.phone' => 'nullable|string|max:32', 'data.*.jabatan' => 'nullable|string|max:255',
+            'data.*.gender' => 'nullable|in:male,female', 'data.*.nama' => 'required|string|max:255', 'data.*.email' => 'nullable|email|max:255', 'data.*.phone' => 'nullable|string|max:32', 'data.*.jabatan' => 'nullable|string|max:255',
             'data.*.kode_kantor_detail' => $driver === 'api' ? 'required|string' : 'required|string|exists:offices,code', 'data.*.aktif' => 'required|boolean',
             'data.*.work_unit' => 'nullable|string|max:255', 'data.*.job_level' => 'nullable|string|max:255', 'data.*.job_group' => 'nullable|string|max:255', 'data.*.birth_date' => 'nullable',
         ])->validate()['data'];
@@ -302,6 +314,7 @@ class SimpegService
             'data.*.kode_kantor_detail' => ['required', 'string', 'regex:/^\d{1,6}$/D'],
             'data.*.email' => 'nullable',
             'data.*.telp' => 'nullable',
+            'data.*.gender' => 'nullable', 'data.*.jenis_kelamin' => 'nullable', 'data.*.jk' => 'nullable', 'data.*.sex' => 'nullable',
             'data.*.job_position' => 'nullable|string|max:255',
             'data.*.unit_kerja' => 'nullable|string|max:255',
             'data.*.level' => 'nullable|string|max:255',
@@ -321,7 +334,7 @@ class SimpegService
             $profile = [
                 'id' => 'api:'.trim($row['employee_id']), 'nip' => trim($row['employee_id']), 'nama' => trim($row['full_name']),
                 'kode_kantor_detail' => str_pad($row['kode_kantor_detail'], 6, '0', STR_PAD_LEFT), 'aktif' => true,
-                ...array_intersect_key($row, array_flip(self::BIRTH_DATE_FIELDS)),
+                ...array_intersect_key($row, array_flip([...self::BIRTH_DATE_FIELDS, 'gender', 'jenis_kelamin', 'jk', 'sex'])),
             ];
             foreach (self::API_PROFILE_FIELDS as $source => $field) {
                 if (array_key_exists($source, $row)) {

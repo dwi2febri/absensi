@@ -103,4 +103,42 @@ class DashboardAttendanceTrendTest extends TestCase
         ])->has('data.branches', 1)->where('data.branches.0.id', $office->id)
             ->where('data.branches.0.present', 1)->where('data.branches.0.late', 1));
     }
+
+    public function test_chart_periods_and_leave_gender_respect_office_scope(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-02-03 18:00', 'Asia/Jakarta'));
+        $admin = User::factory()->create(['role' => 'admin_sdm', 'all_offices' => false]);
+        $office = Office::factory()->create();
+        DB::table('user_offices')->insert(['user_id' => $admin->id, 'office_id' => $office->id]);
+        $shift = Shift::create(['name' => 'Pagi', 'start_time' => '08:00', 'end_time' => '16:00']);
+        foreach (['male', 'female', null] as $gender) {
+            $employee = Employee::factory()->create(['office_id' => $office->id, 'gender' => $gender]);
+            foreach (['2026-02-02', '2026-02-03'] as $date) {
+                WorkSchedule::create(['employee_id' => $employee->id, 'shift_id' => $shift->id, 'work_date' => $date]);
+            }
+            EmployeeRequest::create([
+                'employee_id' => $employee->id, 'office_id' => $office->id, 'approver_id' => $admin->id,
+                'type' => 'cuti', 'status' => 'approved', 'start_date' => '2026-02-02', 'end_date' => '2026-02-03',
+                'reason' => 'Cuti tes',
+            ]);
+        }
+        $outside = Employee::factory()->create(['gender' => 'male']);
+        EmployeeRequest::create([
+            'employee_id' => $outside->id, 'office_id' => $outside->office_id, 'approver_id' => $admin->id,
+            'type' => 'cuti', 'status' => 'approved', 'start_date' => '2026-02-02', 'end_date' => '2026-02-03',
+            'reason' => 'Cuti kantor lain',
+        ]);
+        $base = '/admin/dashboard/chart?from=2026-02-03&chart_period=monthly';
+        $this->getJson($base.'&chart=leave')->assertUnauthorized();
+        $this->actingAs($admin)->getJson($base.'&chart=leave&group=gender')->assertOk()->assertExactJson([
+            'items' => [['label' => 'Laki-laki', 'count' => 1], ['label' => 'Perempuan', 'count' => 1], ['label' => 'Belum tercatat', 'count' => 1]],
+        ]);
+        $this->getJson($base.'&chart=trend')->assertOk()->assertJsonCount(3, 'days')->assertJsonPath('days.0.date', '2026-02-01');
+        $this->getJson('/admin/dashboard/chart?from=2026-02-03&chart_period=yearly&chart=trend')
+            ->assertOk()->assertJsonCount(2, 'days')->assertJsonPath('days.0.date', '2026-01-01')
+            ->assertJsonPath('days.1.cuti', 6);
+        $this->getJson($base.'&chart=leave&group=gender&office_id='.$outside->office_id)->assertOk()->assertJsonPath('items', []);
+        $this->getJson('/admin/dashboard/chart?from=2026-02-03&chart_period=invalid&chart=trend')->assertUnprocessable();
+        $this->actingAs(User::findOrFail($outside->user_id))->getJson($base.'&chart=leave')->assertForbidden();
+    }
 }

@@ -452,11 +452,40 @@ class ReportService
         return ['total' => $employees->count(), 'present' => $presentIds->count(), 'late' => $sessions->where('status', 'terlambat')->count(), 'leave' => $absentIds->count(), 'missing' => $employees->pluck('id')->diff($presentIds)->diff($absentIds)->count(), 'branches' => $rows->values(), 'pending' => $pending, 'activity' => $sessions->sortByDesc('check_in_at')->take(10)->values(), 'trend' => $this->dashboardTrend($user, $filters, $ids), 'leave_types' => $this->dashboardLeaveTypes($date, $ids)];
     }
 
+    public function dashboardChart(User $user, array $filters): array
+    {
+        $date = CarbonImmutable::parse($filters['from'], 'Asia/Jakarta');
+        $period = $filters['chart_period'];
+        $start = match ($period) {
+            'monthly' => $date->startOfMonth(),
+            'yearly' => $date->startOfYear(),
+            default => $date->subDays(6),
+        };
+        $officeIds = $this->offices($user, $filters);
+        if ($filters['chart'] === 'leave') {
+            return ['items' => $this->dashboardLeaveTypes($date->toDateString(), $officeIds, $start->toDateString(), ($filters['group'] ?? 'type') === 'gender')];
+        }
+        $days = $this->dashboardTrend($user, $filters, $officeIds, $start);
+        if ($period === 'yearly') {
+            $days = collect($days)->groupBy(fn (array $day): string => substr($day['date'], 0, 7))
+                ->map(function (Collection $month, string $key): array {
+                    $row = ['date' => $key.'-01', 'is_holiday' => false];
+                    foreach (['late', 'cuti', 'sakit', 'izin', 'alpha'] as $metric) {
+                        $row[$metric] = (int) $month->sum($metric);
+                    }
+
+                    return $row;
+                })->values()->all();
+        }
+
+        return ['days' => $days];
+    }
+
     /** @return list<array{label: string, count: int}> */
-    private function dashboardLeaveTypes(string $date, array $officeIds): array
+    private function dashboardLeaveTypes(string $date, array $officeIds, ?string $from = null, bool $byGender = false): array
     {
         $selectedDay = CarbonImmutable::parse($date, 'Asia/Jakarta');
-        $start = $selectedDay->subDays(6)->toDateString();
+        $start = $from ?? $selectedDay->subDays(6)->toDateString();
         $end = min($date, today('Asia/Jakarta')->toDateString());
         if ($start > $end) {
             return [];
@@ -465,11 +494,20 @@ class ReportService
         $requests = EmployeeRequest::query()->whereIn('office_id', $officeIds)
             ->where('type', 'cuti')->where('status', 'approved')
             ->where('start_date', '<=', $end)->where('end_date', '>=', $start)
-            ->get(['details']);
+            ->get(['details', 'employee_id']);
         if ($requests->isEmpty()) {
             return [];
         }
 
+        if ($byGender) {
+            $genders = Employee::whereIn('id', $requests->pluck('employee_id'))->pluck('gender', 'id');
+
+            return $requests->countBy(fn (EmployeeRequest $request): string => match ($genders[$request->employee_id] ?? null) {
+                'male' => 'Laki-laki',
+                'female' => 'Perempuan',
+                default => 'Belum tercatat',
+            })->map(fn (int $count, string $label): array => ['label' => $label, 'count' => $count])->values()->all();
+        }
         $names = DB::table('leave_types')->pluck('name', 'id');
 
         return $requests->countBy(function (EmployeeRequest $request) use ($names): string {
@@ -483,10 +521,10 @@ class ReportService
     }
 
     /** @return list<array{date: string, is_holiday: bool, late: int, cuti: int, sakit: int, izin: int, alpha: int}> */
-    private function dashboardTrend(User $user, array $filters, array $officeIds): array
+    private function dashboardTrend(User $user, array $filters, array $officeIds, ?CarbonImmutable $start = null): array
     {
         $end = CarbonImmutable::parse($filters['from'], 'Asia/Jakarta');
-        $start = $end->subDays(6);
+        $start ??= $end->subDays(6);
         $filters = [...$filters, 'from' => $start->toDateString(), 'to' => $end->toDateString()];
         unset($filters['status'], $filters['similarity_range']);
         $holidays = DB::table('holidays')->whereBetween('date', [$filters['from'], $filters['to']])->pluck('date')->flip();

@@ -62,6 +62,7 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::put('/admin/settings/application', [AdminController::class, 'updateApplicationSettings'])->name('settings.application.update');
     Route::put('/admin/settings/simpeg-source', [AdminController::class, 'updateSimpegSource'])->name('settings.simpeg-source.update');
     Route::post('/logout', [AuthController::class, 'logout']);
+    Route::get('/admin/dashboard/chart', [ReportController::class, 'dashboardChart'])->middleware('throttle:30,1')->name('dashboard.chart');
     Route::get('/admin', [AdminController::class, 'index'])->name('dashboard');
     Route::post('/admin/api-docs/tokens', [SemarApiTokenController::class, 'store'])->middleware('throttle:5,1,semar-data-tokens:')->name('api-docs.tokens.store');
     Route::delete('/admin/api-docs/tokens/{token}', [SemarApiTokenController::class, 'destroy'])->whereNumber('token')->name('api-docs.tokens.destroy');

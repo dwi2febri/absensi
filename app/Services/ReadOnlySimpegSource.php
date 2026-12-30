@@ -25,6 +25,12 @@ class ReadOnlySimpegSource
                     $profileSelect .= ", p.`{$column}` AS `{$field}`";
                 }
             }
+            foreach (['jenis_kelamin', 'jk', 'gender'] as $column) {
+                if (in_array($column, $columns, true)) {
+                    $profileSelect .= ", p.`{$column}` AS gender";
+                    break;
+                }
+            }
             $query = $pdo->query("SELECT CAST(j.id_peg AS CHAR) AS id, CAST(p.`{$nipColumn}` AS CHAR) AS nip, p.nama AS nama, mj.kode_jabatan AS master_job_code, mj.nama_jabatan AS jabatan, mj.nama_unit_kerja AS work_unit, mj.level AS job_level, mj.group_jabatan AS job_group, CAST(k.kode_kantor_detail AS CHAR) AS kode_kantor_detail{$profileSelect} FROM tb_jabatan j LEFT JOIN tb_pegawai p ON j.id_peg=p.id_peg LEFT JOIN tb_master_jabatan mj ON CAST(j.kode_jabatan AS CHAR)=CAST(mj.kode_jabatan AS CHAR) LEFT JOIN tb_kantor k ON CAST(j.unit_kerja AS CHAR)=CAST(k.kode_kantor_detail AS CHAR) WHERE j.status_jab='Aktif' ORDER BY j.id_peg LIMIT 10001");
             $rows = $query->fetchAll(PDO::FETCH_ASSOC);
             if (count($rows) > 10000 || ! $rows) {

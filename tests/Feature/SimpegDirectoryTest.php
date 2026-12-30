@@ -26,14 +26,14 @@ class SimpegDirectoryTest extends TestCase
         $originalHash = $user->password;
         $employee = Employee::factory()->create(['user_id' => $user->id, 'simpeg_id' => 'SIM001', 'nip' => 'SIM001', 'office_id' => $office->id]);
         config(['hadir.simpeg_driver' => 'mysql']);
-        $rows = [['id' => 'SIM001', 'nip' => 'SIM001', 'nama' => 'Pegawai Dari SIMPEG', 'jabatan' => 'Analis', 'work_unit' => 'Operasional', 'job_level' => 'Staf', 'job_group' => 'Layanan', 'kode_kantor_detail' => $office->code, 'aktif' => true]];
+        $rows = [['id' => 'SIM001', 'nip' => 'SIM001', 'nama' => 'Pegawai Dari SIMPEG', 'jenis_kelamin' => 'Laki-laki', 'jabatan' => 'Analis', 'work_unit' => 'Operasional', 'job_level' => 'Staf', 'job_group' => 'Layanan', 'kode_kantor_detail' => $office->code, 'aktif' => true]];
         $this->mock(ReadOnlySimpegSource::class)->shouldReceive('fetch')->twice()->andReturn($rows);
 
         app(SimpegService::class)->sync();
         app(SimpegService::class)->sync();
 
         $this->assertDatabaseCount('employees', 1);
-        $this->assertDatabaseHas('employees', ['id' => $employee->id, 'name' => 'Pegawai Dari SIMPEG', 'work_unit' => 'Operasional', 'job_level' => 'Staf', 'job_group' => 'Layanan', 'position' => 'Analis', 'user_id' => $user->id]);
+        $this->assertDatabaseHas('employees', ['id' => $employee->id, 'name' => 'Pegawai Dari SIMPEG', 'gender' => 'male', 'work_unit' => 'Operasional', 'job_level' => 'Staf', 'job_group' => 'Layanan', 'position' => 'Analis', 'user_id' => $user->id]);
         $this->assertDatabaseHas('users', ['id' => $user->id, 'password' => $originalHash, 'role' => 'approver']);
         $this->assertDatabaseCount('employee_attendance_locations', 0);
     }

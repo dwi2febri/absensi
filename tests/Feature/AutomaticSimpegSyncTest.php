@@ -46,7 +46,7 @@ class AutomaticSimpegSyncTest extends TestCase
         $admin = User::factory()->create(['role' => 'super_admin']);
         $monitor = User::factory()->create(['role' => 'admin', 'all_offices' => false]);
         DB::table('user_offices')->insert(['user_id' => $monitor->id, 'office_id' => $office->id]);
-        $row = ['employee_id' => $employee->nip, 'kode_kantor_detail' => $office->code, 'full_name' => 'Profil dari API'];
+        $row = ['employee_id' => $employee->nip, 'kode_kantor_detail' => $office->code, 'full_name' => 'Profil dari API', 'jenis_kelamin' => 'Perempuan'];
         Http::fake([$url => Http::sequence()
             ->push(['status' => 200, 'data' => [$row]])
             ->pushStatus(503)
@@ -83,6 +83,7 @@ class AutomaticSimpegSyncTest extends TestCase
             ->where('data.simpegSync.state', 'success')
             ->where('data.rows.data.0.name', 'Profil terbaru'));
         Http::assertSentCount(3);
+        $this->assertSame('female', $employee->fresh()->gender);
     }
 
     public function test_failed_sync_retains_last_success_and_employee_profile(): void

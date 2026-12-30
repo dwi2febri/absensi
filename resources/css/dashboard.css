@@ -365,3 +365,15 @@
 .dashboard-leave-types .dashboard-legend {
     max-width: 40rem;
 }
+
+.dashboard-period-select {
+    width: auto;
+    min-width: 108px;
+    max-width: 100%;
+    padding: 9px 28px 9px 10px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: white;
+    color: #344c62;
+    font-size: .8rem;
+}

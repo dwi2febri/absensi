@@ -11,6 +11,7 @@ use App\Services\AttendanceBreakdown;
 use App\Services\EmployeeDirectory;
 use App\Services\ReportService;
 use App\Services\ReportWriter;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -24,6 +25,21 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class ReportController extends Controller
 {
+    public function dashboardChart(Request $request, ReportService $reports): JsonResponse
+    {
+        abort_if($request->user()->role === 'pegawai', 403);
+        $filters = $request->validate([
+            'from' => 'required|date_format:Y-m-d',
+            'branch_id' => 'nullable|integer',
+            'office_id' => 'nullable|integer',
+            'chart_period' => 'required|in:daily,monthly,yearly',
+            'chart' => 'required|in:trend,leave',
+            'group' => 'nullable|in:type,gender',
+        ]);
+
+        return response()->json($reports->dashboardChart($request->user(), $filters))->header('Cache-Control', 'no-store, private');
+    }
+
     public function exportOffices(Request $request): StreamedResponse
     {
         abort_if($request->user()->role === 'pegawai', 403);
