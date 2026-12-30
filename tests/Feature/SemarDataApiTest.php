@@ -290,4 +290,25 @@ class SemarDataApiTest extends TestCase
         $this->actingAs($admin)->get('/admin/api-docs')->assertOk()->assertInertia(fn (Assert $page) => $page
             ->has('data.offices', 1)->where('data.offices.0.id', $office->id)->where('data.offices.0.name', $office->name));
     }
+
+    public function test_app_header_must_match_bound_token_and_legacy_tokens_remain_usable(): void
+    {
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $issued = $this->actingAs($admin)->postJson('/admin/api-docs/tokens', [
+            'name' => 'Dashboard SDM', 'app_code' => 'dashboard_sdm', 'expires_days' => 7,
+        ])->assertCreated()->assertJsonPath('data.app_code', 'dashboard_sdm')->json('data');
+        Auth::forgetGuards();
+        $this->withToken($issued['token'])->getJson('/api/v1/reports/dashboard')->assertForbidden();
+        $this->withHeader('App', 'wrong_app')->getJson('/api/v1/reports/dashboard')->assertForbidden();
+        $this->withHeader('App', 'dashboard_sdm')->getJson('/api/v1/reports/dashboard')->assertOk();
+        $this->getJson('/api/v1/reports/attendance-breakdown')->assertOk();
+        $this->getJson('/api/v1/reports/dashboard/attendance-composition')->assertOk();
+        Auth::forgetGuards();
+        $legacy = $this->token($admin, [SemarDataApi::DASHBOARD_ABILITY]);
+        $this->withToken($legacy)->withHeader('App', '')->getJson('/api/v1/reports/dashboard')->assertOk();
+        Auth::forgetGuards();
+        $this->actingAs($admin)->withHeader('Authorization', '')->postJson('/admin/api-docs/tokens', [
+            'name' => 'Invalid', 'app_code' => 'spaces not allowed', 'expires_days' => 7,
+        ])->assertUnprocessable();
+    }
 }

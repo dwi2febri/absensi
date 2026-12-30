@@ -26,7 +26,7 @@ class SemarApiTokenController extends Controller
     public function store(Request $request): JsonResponse
     {
         Access::manage($request->user());
-        $data = $request->validate(['name' => 'required|string|max:80', 'unlimited' => 'sometimes|boolean', 'expires_days' => 'exclude_if:unlimited,true|required|integer|min:1|max:90']);
+        $data = $request->validate(['app_code' => ['nullable', 'string', 'max:80', 'regex:/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/D'], 'name' => 'required|string|max:80', 'unlimited' => 'sometimes|boolean', 'expires_days' => 'exclude_if:unlimited,true|required|integer|min:1|max:90']);
         if ($request->boolean('unlimited') && (int) config('sanctum.expiration') > 0) {
             throw ValidationException::withMessages(['unlimited' => 'Token tanpa kedaluwarsa tidak tersedia selama batas masa berlaku token global masih aktif.']);
         }
@@ -38,13 +38,14 @@ class SemarApiTokenController extends Controller
             $token = $request->user()->createToken(SemarDataApi::TOKEN_PREFIX.$data['name'], [SemarDataApi::ABILITY, SemarDataApi::DASHBOARD_ABILITY], $expires);
             DB::table('personal_access_tokens')->where('id', $token->accessToken->id)->update([
                 'encrypted_token' => Crypt::encryptString($token->plainTextToken),
+                'app_code' => $data['app_code'] ?? null,
             ]);
 
             return $token;
         });
-        Access::audit($request->user(), 'data-api.token_created', (string) $token->accessToken->id, ['name' => $data['name'], 'expires_at' => $expires?->toIso8601String()]);
+        Access::audit($request->user(), 'data-api.token_created', (string) $token->accessToken->id, ['app_code' => $data['app_code'] ?? null, 'name' => $data['name'], 'expires_at' => $expires?->toIso8601String()]);
 
-        return response()->json(['data' => ['id' => $token->accessToken->id, 'name' => $data['name'], 'token' => $token->plainTextToken, 'token_type' => 'Bearer', 'expires_at' => $expires?->toIso8601String()]], 201)->header('Cache-Control', 'no-store, private');
+        return response()->json(['data' => ['app_code' => $data['app_code'] ?? null, 'id' => $token->accessToken->id, 'name' => $data['name'], 'token' => $token->plainTextToken, 'token_type' => 'Bearer', 'expires_at' => $expires?->toIso8601String()]], 201)->header('Cache-Control', 'no-store, private');
     }
 
     public function copy(Request $request, int $token): JsonResponse
