@@ -279,4 +279,15 @@ class SemarDataApiTest extends TestCase
         $this->postJson('/admin/api-docs/tokens/'.$issued['id'].'/copy')->assertConflict();
         $this->withoutVite()->get('/admin/api-docs')->assertInertia(fn (Assert $page) => $page->where('data.tokens.0.copy_available', false));
     }
+
+    public function test_documentation_office_options_are_limited_to_account_scope(): void
+    {
+        $this->withoutVite();
+        $office = Office::factory()->create();
+        Office::factory()->create();
+        $admin = User::factory()->create(['role' => 'admin_sdm', 'all_offices' => false]);
+        DB::table('user_offices')->insert(['user_id' => $admin->id, 'office_id' => $office->id]);
+        $this->actingAs($admin)->get('/admin/api-docs')->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->has('data.offices', 1)->where('data.offices.0.id', $office->id)->where('data.offices.0.name', $office->name));
+    }
 }

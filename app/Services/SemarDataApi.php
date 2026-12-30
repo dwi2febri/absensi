@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\Office;
 use App\Models\User;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
@@ -41,6 +42,7 @@ class SemarDataApi
         $legend = AttendanceBreakdown::legend();
 
         $documentation = [
+            'offices' => Access::scope(Office::query(), $user, 'id')->orderBy('name')->get(['id', 'code', 'name']),
             'rateLimit' => $this->requestsPerMinute(),
             'canConfigureRateLimit' => Access::admin($user) && Access::global($user),
             'rateLimitUrl' => route('api-docs.rate-limit.update'),
