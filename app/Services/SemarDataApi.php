@@ -67,8 +67,8 @@ class SemarDataApi
             'ability' => self::ABILITY, 'maxRangeDays' => self::MAX_RANGE_DAYS, 'legend' => $legend,
             'canManageTokens' => Access::admin($user),
             'tokens' => Access::admin($user) ? $user->tokens()->where('name', 'like', self::TOKEN_PREFIX.'%')->latest('id')
-                ->get(['id', 'name', 'created_at', 'last_used_at', 'expires_at'])
-                ->map(fn ($token) => ['id' => $token->id, 'name' => substr($token->name, strlen(self::TOKEN_PREFIX)), 'created_at' => $token->created_at, 'last_used_at' => $token->last_used_at, 'expires_at' => $token->expires_at, 'revoke_url' => route('api-docs.tokens.destroy', $token->id)]) : [],
+                ->get(['id', 'name', 'created_at', 'last_used_at', 'expires_at', 'encrypted_token'])
+                ->map(fn ($token) => ['id' => $token->id, 'name' => substr($token->name, strlen(self::TOKEN_PREFIX)), 'created_at' => $token->created_at, 'last_used_at' => $token->last_used_at, 'expires_at' => $token->expires_at, 'copy_available' => $token->getAttribute('encrypted_token') !== null && ! $token->expires_at?->isPast(), 'copy_url' => route('api-docs.tokens.copy', $token->id), 'revoke_url' => route('api-docs.tokens.destroy', $token->id)]) : [],
             'parameters' => [
                 'period_mode' => ['month | range', 'Default month. Pilih range untuk rentang tanggal khusus.'],
                 'period_month' => ['YYYY-MM', 'Bulan rekap cutoff, misalnya 2027-01. Default bulan rekap berjalan.'],

@@ -14,6 +14,7 @@ use App\Services\WorkCalendarService;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Inertia\Testing\AssertableInertia as Assert;
@@ -241,5 +242,41 @@ class SemarDataApiTest extends TestCase
         for ($count = 0; $count < 121; $count++) {
             $this->getJson('/api/v1/reports/dashboard?date=invalid')->assertUnprocessable();
         }
+    }
+
+    public function test_token_copy_decrypts_only_owned_integration_tokens_and_keeps_secrets_out_of_metadata(): void
+    {
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $issued = $this->actingAs($admin)->postJson('/admin/api-docs/tokens', ['name' => 'Salin ulang', 'expires_days' => 7])
+            ->assertCreated()->json('data');
+        $record = $admin->tokens()->findOrFail($issued['id']);
+        $ciphertext = $record->getAttribute('encrypted_token');
+        $this->assertNotSame($issued['token'], $ciphertext);
+        $this->assertSame($issued['token'], Crypt::decryptString($ciphertext));
+        $this->assertSame(hash('sha256', explode('|', $issued['token'], 2)[1]), $record->token);
+        $url = '/admin/api-docs/tokens/'.$record->id.'/copy';
+        $this->postJson($url)->assertOk()->assertJsonPath('data.token', $issued['token'])->assertHeader('Cache-Control', 'no-store, private');
+        $this->withoutVite()->get('/admin/api-docs')->assertInertia(fn (Assert $page) => $page
+            ->where('data.tokens.0.copy_available', true)->where('data.tokens.0.copy_url', route('api-docs.tokens.copy', $record->id))
+            ->missing('data.tokens.0.token')->missing('data.tokens.0.encrypted_token'));
+        $this->assertStringNotContainsString($issued['token'], DB::table('audit_logs')->where('action', 'data-api.token_copied')->value('changes'));
+        $other = User::factory()->create(['role' => 'super_admin']);
+        $this->actingAs($other)->postJson($url)->assertNotFound();
+        $this->actingAs(User::factory()->create(['role' => 'pegawai']))->postJson($url)->assertForbidden();
+        $this->actingAs($admin)->deleteJson('/admin/api-docs/tokens/'.$record->id)->assertNoContent();
+        $this->postJson($url)->assertNotFound();
+    }
+
+    public function test_old_expired_and_mobile_tokens_cannot_be_copied(): void
+    {
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $old = $admin->createToken(SemarDataApi::TOKEN_PREFIX.'lama', [SemarDataApi::ABILITY]);
+        $mobile = $admin->createToken('mobile', ['mobile']);
+        $this->actingAs($admin)->postJson('/admin/api-docs/tokens/'.$old->accessToken->id.'/copy')->assertConflict();
+        $this->postJson('/admin/api-docs/tokens/'.$mobile->accessToken->id.'/copy')->assertNotFound();
+        $issued = $this->postJson('/admin/api-docs/tokens', ['name' => 'Expired', 'expires_days' => 1])->assertCreated()->json('data');
+        DB::table('personal_access_tokens')->where('id', $issued['id'])->update(['expires_at' => now()->subMinute()]);
+        $this->postJson('/admin/api-docs/tokens/'.$issued['id'].'/copy')->assertConflict();
+        $this->withoutVite()->get('/admin/api-docs')->assertInertia(fn (Assert $page) => $page->where('data.tokens.0.copy_available', false));
     }
 }

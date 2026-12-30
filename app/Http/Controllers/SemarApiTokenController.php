@@ -7,6 +7,8 @@ use App\Services\SemarDataApi;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 class SemarApiTokenController extends Controller
@@ -32,10 +34,29 @@ class SemarApiTokenController extends Controller
         if ($expires !== null && config('sanctum.expiration') !== null) {
             $expires = $expires->min(now()->addMinutes((int) config('sanctum.expiration')));
         }
-        $token = $request->user()->createToken(SemarDataApi::TOKEN_PREFIX.$data['name'], [SemarDataApi::ABILITY, SemarDataApi::DASHBOARD_ABILITY], $expires);
+        $token = DB::transaction(function () use ($request, $data, $expires) {
+            $token = $request->user()->createToken(SemarDataApi::TOKEN_PREFIX.$data['name'], [SemarDataApi::ABILITY, SemarDataApi::DASHBOARD_ABILITY], $expires);
+            DB::table('personal_access_tokens')->where('id', $token->accessToken->id)->update([
+                'encrypted_token' => Crypt::encryptString($token->plainTextToken),
+            ]);
+
+            return $token;
+        });
         Access::audit($request->user(), 'data-api.token_created', (string) $token->accessToken->id, ['name' => $data['name'], 'expires_at' => $expires?->toIso8601String()]);
 
         return response()->json(['data' => ['id' => $token->accessToken->id, 'name' => $data['name'], 'token' => $token->plainTextToken, 'token_type' => 'Bearer', 'expires_at' => $expires?->toIso8601String()]], 201)->header('Cache-Control', 'no-store, private');
+    }
+
+    public function copy(Request $request, int $token): JsonResponse
+    {
+        Access::manage($request->user());
+        $record = $request->user()->tokens()->whereKey($token)->where('name', 'like', SemarDataApi::TOKEN_PREFIX.'%')->firstOrFail();
+        abort_unless($record->getAttribute('encrypted_token'), 409, 'Token lama hanya tersedia sebagai hash. Buat token baru agar bisa disalin kembali.');
+        abort_if($record->expires_at?->isPast(), 409, 'Token sudah kedaluwarsa. Buat token baru.');
+        $plain = Crypt::decryptString($record->getAttribute('encrypted_token'));
+        Access::audit($request->user(), 'data-api.token_copied', (string) $record->id, []);
+
+        return response()->json(['data' => ['token' => $plain]])->header('Cache-Control', 'no-store, private');
     }
 
     public function destroy(Request $request, int $token): Response
