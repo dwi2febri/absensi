@@ -49,7 +49,7 @@ class SemarDataApiTest extends TestCase
         $this->token($other);
         $this->actingAs($admin)->get('/admin/api-docs')->assertOk()->assertInertia(fn (Assert $page) => $page
             ->where('page', 'api-docs')->where('data.endpoint', route('api.attendance-breakdown'))
-            ->where('data.dashboard.endpoint', route('api.dashboard'))->where('data.cutoffDay', 20)->where('data.canManageTokens', true)->has('data.tokens', 1)
+            ->has('data.dashboardEndpoints', 4)->where('data.dashboardEndpoints.0.endpoint', route('api.dashboard.section', ['section' => 'attendance-composition']))->where('data.dashboard.endpoint', route('api.dashboard'))->where('data.cutoffDay', 20)->where('data.canManageTokens', true)->has('data.tokens', 1)
             ->missing('data.tokens.0.token')->missing('data.tokens.0.abilities'));
         $this->assertNotContains($mine, session()->all());
         $this->actingAs(User::factory()->create(['role' => 'pegawai']))->get('/admin/api-docs')->assertForbidden();

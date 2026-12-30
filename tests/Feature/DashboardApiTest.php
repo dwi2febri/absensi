@@ -43,6 +43,10 @@ class DashboardApiTest extends TestCase
             ->assertJsonCount(1, 'data.branches')->assertJsonPath('data.branches.0.present_percentage', 50)
             ->assertJsonPath('meta.period.from', '2026-01-28')->assertJsonMissingPath('data.activity')
             ->assertHeader('Cache-Control', 'no-store, private');
+        foreach (['attendance-composition' => 'attendance_composition', 'leave-composition' => 'leave_composition', 'attendance-trend' => 'attendance_trend', 'branches' => 'branches'] as $section => $key) {
+            $response = $this->getJson('/api/v1/reports/dashboard/'.$section.'?date=2026-02-03')->assertOk();
+            $this->assertSame([$key], array_keys($response->json('data')));
+        }
         $this->getJson($url.'&chart_period=yearly')->assertOk()->assertJsonCount(2, 'data.attendance_trend')
             ->assertJsonPath('meta.period.interval', 'month');
         $this->getJson($url.'&office_id='.$outside->office_id)->assertOk()->assertJsonPath('data.attendance_composition.total', 0)->assertJsonCount(0, 'data.branches');
@@ -66,6 +70,7 @@ class DashboardApiTest extends TestCase
             $user = User::factory()->create(['role' => $role, 'active' => $active]);
             $token = $user->createToken('test', $abilities)->plainTextToken;
             $this->withToken($token)->getJson($url)->assertForbidden();
+            $this->getJson('/api/v1/reports/dashboard/attendance-composition?date=2026-02-03')->assertForbidden();
         }
     }
 }

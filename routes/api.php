@@ -23,6 +23,7 @@ Route::prefix('v1')->group(function () {
         Route::post('reset', [EmployeePasswordRecoveryController::class, 'reset']);
     });
     Route::middleware(['auth:sanctum', 'active', EnsureSemarDataTokenScope::class, 'throttle:120,1'])->group(function () {
+        Route::get('reports/dashboard/{section}', [DashboardApiController::class, 'index'])->whereIn('section', ['attendance-composition', 'leave-composition', 'attendance-trend', 'branches'])->middleware('throttle:30,1,semar-data:')->name('api.dashboard.section');
         Route::get('reports/dashboard', [DashboardApiController::class, 'index'])->middleware('throttle:30,1,semar-data:')->name('api.dashboard');
         Route::get('reports/attendance-breakdown', [AttendanceBreakdownApiController::class, 'index'])->middleware('throttle:30,1,semar-data:')->name('api.attendance-breakdown');
         Route::post('auth/logout', [AuthController::class, 'logout']);

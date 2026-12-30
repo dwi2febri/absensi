@@ -20,7 +20,7 @@ class SemarDataApi
         $period = AttendanceBreakdown::period([]);
         $legend = AttendanceBreakdown::legend();
 
-        return [
+        $documentation = [
             'endpoint' => route('api.attendance-breakdown'), 'tokenUrl' => route('api-docs.tokens.store'),
             'dashboard' => [
                 'endpoint' => route('api.dashboard'), 'defaultDate' => today('Asia/Jakarta')->toDateString(),
@@ -67,6 +67,23 @@ class SemarDataApi
                 'links' => ['first' => route('api.attendance-breakdown', ['period_mode' => 'range', 'from' => '2026-12-21', 'to' => '2026-12-22', 'page' => 1]), 'last' => route('api.attendance-breakdown', ['period_mode' => 'range', 'from' => '2026-12-21', 'to' => '2026-12-22', 'page' => 1]), 'prev' => null, 'next' => null],
             ],
         ];
+        $documentation['dashboardEndpoints'] = [];
+        foreach ([
+            'attendance-composition' => 'Komposisi kehadiran',
+            'leave-composition' => 'Komposisi jenis cuti',
+            'attendance-trend' => 'Tren kehadiran',
+            'branches' => 'Kehadiran per cabang',
+        ] as $section => $name) {
+            $key = str_replace('-', '_', $section);
+            $entry = [...$documentation['dashboard'], 'id' => $section, 'name' => $name, 'endpoint' => route('api.dashboard.section', ['section' => $section])];
+            $entry['sampleResponse']['data'] = [$key => $entry['sampleResponse']['data'][$key]];
+            if (in_array($section, ['attendance-composition', 'branches'], true)) {
+                unset($entry['parameters']['chart_period']);
+            }
+            $documentation['dashboardEndpoints'][] = $entry;
+        }
+
+        return $documentation;
     }
 
     /** @param list<string> $dates */

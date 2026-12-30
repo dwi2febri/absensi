@@ -9,7 +9,7 @@ use Illuminate\Http\JsonResponse;
 
 class DashboardApiController extends Controller
 {
-    public function index(DashboardApiRequest $request, ReportService $reports): JsonResponse
+    public function index(DashboardApiRequest $request, ReportService $reports, ?string $section = null): JsonResponse
     {
         $date = $request->input('date', today('Asia/Jakarta')->toDateString());
         $period = $request->input('chart_period', 'daily');
@@ -39,7 +39,7 @@ class DashboardApiController extends Controller
             default => CarbonImmutable::parse($date)->subDays(6)->toDateString(),
         };
 
-        return response()->json([
+        $payload = [
             'data' => [
                 'attendance_composition' => $attendance,
                 'leave_composition' => ['total' => $leaveTotal, 'items' => array_map(fn (array $item): array => [...$item, 'percentage' => $leaveTotal ? round($item['count'] / $leaveTotal * 100, 1) : 0], $leave)],
@@ -53,6 +53,16 @@ class DashboardApiController extends Controller
                 'period' => ['mode' => $period, 'from' => $start, 'to' => $date, 'interval' => $period === 'yearly' ? 'month' : 'day'],
                 'units' => ['attendance_composition' => 'pegawai pada date', 'leave_composition' => 'pengajuan disetujui yang mencakup periode', 'attendance_trend' => $period === 'yearly' ? 'jumlah pegawai-hari per bulan' : 'pegawai per tanggal', 'branches' => 'pegawai pada date'],
             ],
-        ])->header('Cache-Control', 'no-store, private');
+        ];
+        if ($section !== null) {
+            $key = str_replace('-', '_', $section);
+            $payload['data'] = [$key => $payload['data'][$key]];
+            $payload['meta']['units'] = [$key => $payload['meta']['units'][$key]];
+            if (in_array($section, ['attendance-composition', 'branches'], true)) {
+                $payload['meta']['period'] = ['mode' => 'daily', 'from' => $date, 'to' => $date, 'interval' => 'day'];
+            }
+        }
+
+        return response()->json($payload)->header('Cache-Control', 'no-store, private');
     }
 }

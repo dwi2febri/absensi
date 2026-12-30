@@ -8,7 +8,7 @@ import '../css/api-documentation.css';
 type Token = {id: number; name: string; created_at: string; last_used_at: string | null; expires_at: string | null; revoke_url: string};
 type IssuedToken = {id: number; name: string; token: string; expires_at: string | null};
 type DashboardDocs = {endpoint: string; defaultDate: string; parameters: Record<string,[string,string]>; sampleResponse: unknown};
-type Docs = {dashboard?: DashboardDocs; endpoint: string; tokenUrl: string; defaultMonth: string; cutoffDay: number; ability: string; maxRangeDays: number; legend: Record<string,string>; canManageTokens: boolean; tokens: Token[]; parameters: Record<string,[string,string]>; sampleResponse: unknown};
+type Docs = {dashboardEndpoints?: (DashboardDocs & {id: string; name: string})[]; dashboard?: DashboardDocs; endpoint: string; tokenUrl: string; defaultMonth: string; cutoffDay: number; ability: string; maxRangeDays: number; legend: Record<string,string>; canManageTokens: boolean; tokens: Token[]; parameters: Record<string,[string,string]>; sampleResponse: unknown};
 
 function CopyButton({value, label = 'Salin'}: {value: string; label?: string}) {
     const [state,setState] = useState('');
@@ -55,9 +55,10 @@ const documentationTabs: {id: DocumentationTab; label: string}[] = [
 
 export default function ApiDocumentation({data: catalog}: {data: Docs}) {
     const [selectedEndpoint, setSelectedEndpoint] = useState('breakdown');
-    const isDashboard = selectedEndpoint === 'dashboard';
-    const data = isDashboard && catalog.dashboard ? {...catalog, ...catalog.dashboard} : catalog;
-    const endpointName = isDashboard ? 'Dashboard kehadiran' : 'Rekap breakdown';
+    const isDashboard = selectedEndpoint !== 'breakdown';
+    const selectedDashboard = catalog.dashboardEndpoints?.find(item => item.id === selectedEndpoint) ?? catalog.dashboard;
+    const data = isDashboard && selectedDashboard ? {...catalog, ...selectedDashboard} : catalog;
+    const endpointName = isDashboard ? catalog.dashboardEndpoints?.find(item => item.id === selectedEndpoint)?.name ?? 'Dashboard kehadiran' : 'Rekap breakdown';
     const tabs = isDashboard ? documentationTabs.filter(tab => tab.id !== 'codes') : documentationTabs;
     const [dashboardDate, setDashboardDate] = useState(catalog.dashboard?.defaultDate ?? '');
     const [chartPeriod, setChartPeriod] = useState('daily');
@@ -92,7 +93,7 @@ export default function ApiDocumentation({data: catalog}: {data: Docs}) {
     const url=new URL(data.endpoint);
     if (isDashboard) {
         url.searchParams.set('date', dashboardDate);
-        url.searchParams.set('chart_period', chartPeriod);
+        if (data.parameters.chart_period) url.searchParams.set('chart_period', chartPeriod);
         if (office) url.searchParams.set('office_id', office);
     } else {
     url.searchParams.set('period_mode',mode);
@@ -137,9 +138,9 @@ export default function ApiDocumentation({data: catalog}: {data: Docs}) {
     }
 
     return <div className="api-docs-layout">
-        <aside className="panel api-docs-nav"><div className="panel-heading"><div><h2><BookOpen size={18}/> SEMAR Data API</h2><p>Daftar API tersedia</p></div></div><nav aria-label="Daftar API"><button type="button" aria-current={!isDashboard ? 'true' : undefined} className={`api-docs-endpoint ${!isDashboard ? 'selected' : ''}`} onClick={()=>setSelectedEndpoint('breakdown')}><span className="api-method">GET</span><span>Rekap breakdown</span></button>{catalog.dashboard && <button type="button" aria-current={isDashboard ? 'true' : undefined} className={`api-docs-endpoint ${isDashboard ? 'selected' : ''}`} onClick={()=>setSelectedEndpoint('dashboard')}><span className="api-method">GET</span><span>Dashboard kehadiran</span></button>}</nav><div className="api-docs-nav-note"><span className="badge teal">v1</span><p>{catalog.dashboard ? 2 : 1} endpoint data tersedia</p></div></aside>
+        <aside className="panel api-docs-nav"><div className="panel-heading"><div><h2><BookOpen size={18}/> SEMAR Data API</h2><p>Daftar API tersedia</p></div></div><nav aria-label="Daftar API"><button type="button" aria-current={!isDashboard ? 'true' : undefined} className={`api-docs-endpoint ${!isDashboard ? 'selected' : ''}`} onClick={()=>setSelectedEndpoint('breakdown')}><span className="api-method">GET</span><span>Rekap breakdown</span></button>{catalog.dashboard && <button type="button" aria-current={selectedEndpoint === 'dashboard' ? 'true' : undefined} className={`api-docs-endpoint ${selectedEndpoint === 'dashboard' ? 'selected' : ''}`} onClick={()=>setSelectedEndpoint('dashboard')}><span className="api-method">GET</span><span>Dashboard kehadiran</span></button>}{catalog.dashboardEndpoints?.map(item => <button type="button" key={item.id} aria-current={selectedEndpoint === item.id ? 'true' : undefined} className={`api-docs-endpoint ${selectedEndpoint === item.id ? 'selected' : ''}`} onClick={() => setSelectedEndpoint(item.id)}><span className="api-method">GET</span><span>{item.name}</span></button>)}</nav><div className="api-docs-nav-note"><span className="badge teal">v1</span><p>{1 + (catalog.dashboard ? 1 : 0) + (catalog.dashboardEndpoints?.length ?? 0)} endpoint data tersedia</p></div></aside>
         <div className="api-docs-content">
-            <div className="min-w-0"><h2 className="mb-3 text-base font-semibold">{endpointName}</h2><div className="tabs mb-0 flex-wrap gap-x-1 gap-y-0" role="tablist" aria-label="Dokumentasi API rekap breakdown" onKeyDown={event=>{
+            <div className="min-w-0"><h2 className="mb-3 text-base font-semibold">{endpointName}</h2><div className="tabs mb-0 flex-wrap gap-x-1 gap-y-0" role="tablist" aria-label={`Dokumentasi API ${endpointName}`} onKeyDown={event=>{
                 if (!['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) {return;}
                 event.preventDefault();
                 const index=tabs.findIndex(tab=>`api-tab-${tab.id}`===(event.target as HTMLElement).closest('[role="tab"]')?.id);
@@ -155,7 +156,7 @@ export default function ApiDocumentation({data: catalog}: {data: Docs}) {
                 <p className="muted">Token di bawah hanya milik akun Anda. Pencabutan token menghentikan akses integrasi yang menggunakannya.</p></>:<p className="info-line">Pembuatan dan pencabutan token tersedia untuk Super Admin dan Admin SDM.</p>}
             </div>{data.canManageTokens&&<DataTable headers={['Integrasi','Terakhir dipakai','Berlaku sampai','Tindakan']} empty={!data.tokens.length} emptyTitle="Belum ada token integrasi" emptyDescription="Buat token untuk mulai menggunakan API.">{data.tokens.map(item=><tr key={item.id}><td>{item.name}</td><td>{dateTime(item.last_used_at ?? undefined)}</td><td>{item.expires_at?dateTime(item.expires_at):'Tanpa kedaluwarsa'}</td><td><button type="button" className="secondary" disabled={revoke.processing} onClick={()=>revokeToken(item)}><Trash2 size={14}/>Cabut</button></td></tr>)}</DataTable>}</section>
             <section className="panel" {...panelProps('breakdown')}><div className="panel-heading"><div><h2><span className="api-method">GET</span> {endpointName}</h2><p className="muted">{isDashboard ? 'Data grafik dan ringkasan cabang untuk dashboard integrasi.' : 'Identitas pegawai, kode kehadiran per tanggal, dan total rekap.'}</p></div></div><div className="api-docs-body"><div className="api-endpoint"><code>{data.endpoint}</code><CopyButton value={data.endpoint}/></div><h3>Coba permintaan</h3><label>Bearer token<input type="password" autoComplete="off" spellCheck={false} placeholder="Tempel token integrasi Anda" value={token} onChange={event=>setToken(event.target.value)}/></label><p className="muted">Token hanya digunakan dari halaman ini dan tidak disimpan di browser.</p>
-                {isDashboard ? <div className="api-try-grid"><label>Tanggal acuan<DateControl required label="Tanggal acuan API dashboard" value={dashboardDate} onChange={setDashboardDate}/></label><label>Periode grafik<select aria-label="Periode grafik" value={chartPeriod} onChange={event=>setChartPeriod(event.target.value)}><option value="daily">Harian</option><option value="monthly">Bulanan</option><option value="yearly">Tahunan</option></select></label><label>ID kantor (opsional)<input type="number" min={1} value={office} onChange={event=>setOffice(event.target.value)}/></label></div> : <>
+                {isDashboard ? <div className="api-try-grid"><label>Tanggal acuan<DateControl required label="Tanggal acuan API dashboard" value={dashboardDate} onChange={setDashboardDate}/></label>{data.parameters.chart_period && <label>Periode grafik<select aria-label="Periode grafik" value={chartPeriod} onChange={event=>setChartPeriod(event.target.value)}><option value="daily">Harian</option><option value="monthly">Bulanan</option><option value="yearly">Tahunan</option></select></label>}<label>ID kantor (opsional)<input type="number" min={1} value={office} onChange={event=>setOffice(event.target.value)}/></label></div> : <>
                 <div className="api-try-grid"><label>Periode<select value={mode} onChange={event=>setMode(event.target.value)}><option value="month">Bulan rekap (cutoff)</option><option value="range">Rentang tanggal</option></select></label>{mode==='month'?<label>Bulan rekap<input type="month" value={month} onChange={event=>setMonth(event.target.value)}/></label>:<><label>Dari tanggal<input type="date" value={from} onChange={event=>setFrom(event.target.value)}/></label><label>Sampai tanggal<input type="date" value={to} onChange={event=>setTo(event.target.value)}/></label></>}<label>ID kantor (opsional)<input type="number" min={1} value={office} onChange={event=>setOffice(event.target.value)}/></label><label>Kode kehadiran<select value={code} onChange={event=>setCode(event.target.value)}><option value="">Semua kode</option>{Object.entries(data.legend).map(([key,label])=><option key={key} value={key}>{key} - {label}</option>)}</select></label><label>Nama pegawai<input value={search} onChange={event=>setSearch(event.target.value)}/></label><label>Halaman<input type="number" min={1} value={page} onChange={event=>setPage(event.target.value)}/></label></div>
                 </>}
                 <div className="api-request-actions"><button type="button" className="primary" disabled={loading||!token.trim()||(isDashboard ? !dashboardDate : mode==='month'?!month:!from||!to)} onClick={()=>void run()}><Play size={15}/>{loading?'Memuat...':'Jalankan request'}</button><CopyButton value={url.toString()} label="Salin URL"/></div>
