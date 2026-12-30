@@ -1,6 +1,6 @@
 import {useEffect, useRef, useState} from 'react';
 import {router, useHttp} from '@inertiajs/react';
-import {BookOpen, Check, Copy, KeyRound, Play, ShieldCheck, Trash2} from 'lucide-react';
+import {BookOpen, Check, Copy, Download, KeyRound, Play, ShieldCheck, Trash2} from 'lucide-react';
 import {DateControl} from './controls';
 import {DataTable, dateTime} from './components';
 import '../css/api-documentation.css';
@@ -9,6 +9,84 @@ type Token = {id: number; name: string; created_at: string; last_used_at: string
 type IssuedToken = {id: number; name: string; token: string; expires_at: string | null};
 type DashboardDocs = {endpoint: string; defaultDate: string; parameters: Record<string,[string,string]>; sampleResponse: unknown};
 type Docs = {dashboardEndpoints?: (DashboardDocs & {id: string; name: string})[]; dashboard?: DashboardDocs; endpoint: string; tokenUrl: string; defaultMonth: string; cutoffDay: number; ability: string; maxRangeDays: number; legend: Record<string,string>; canManageTokens: boolean; tokens: Token[]; parameters: Record<string,[string,string]>; sampleResponse: unknown};
+
+function usageMarkdown(catalog: Docs): string {
+    const endpoints = [
+        {name: 'Rekap breakdown', ...catalog},
+        ...(catalog.dashboard ? [{name: 'Dashboard kehadiran', ...catalog.dashboard}] : []),
+        ...(catalog.dashboardEndpoints ?? []),
+    ];
+    const sections = endpoints.map(item => {
+        const url = new URL(item.endpoint);
+        const isBreakdown = item.endpoint === catalog.endpoint;
+        if (isBreakdown) {
+            url.searchParams.set('period_mode', 'month');
+            url.searchParams.set('period_month', catalog.defaultMonth);
+        } else {
+            url.searchParams.set('date', catalog.dashboard?.defaultDate ?? '2026-12-30');
+            if (item.parameters.chart_period) url.searchParams.set('chart_period', 'daily');
+        }
+        const parameters = Object.entries(item.parameters).map(([key, [type, description]]) =>
+            `| ${key} | ${type.replaceAll('|', '\\|')} | ${description.replaceAll('|', '\\|')} |`).join('\n');
+        return [
+            `## ${item.name}`, '', `GET ${item.endpoint}`, '',
+            '| Parameter | Tipe / nilai | Keterangan |', '| --- | --- | --- |', parameters, '',
+            '### Contoh request', '', '```bash',
+            `curl --get '${url.toString()}' \\`,
+            "  --header 'Accept: application/json' \\",
+            '  --header "Authorization: Bearer $SEMAR_API_TOKEN"', '```', '',
+            '### Contoh respons ilustrasi', '', '```json', JSON.stringify(item.sampleResponse, null, 2), '```', '',
+        ].join('\n');
+    });
+    return [
+        '# Panduan integrasi SEMAR Data API', '',
+        'Dokumen ini dapat dilampirkan sebagai konteks prompt untuk membuat aplikasi integrasi SEMAR.', '',
+        '## Autentikasi', '',
+        '1. Masuk ke SEMAR sebagai Super Admin atau Admin SDM, buka Dokumentasi API, lalu buat token integrasi.',
+        '2. Simpan token pada environment server dengan nama SEMAR_API_TOKEN.',
+        '3. Kirim header Accept: application/json dan Authorization: Bearer TOKEN_ANDA pada setiap request.',
+        '4. Token baru memiliki izin reports:attendance-breakdown:read dan reports:dashboard:read. Buat token baru jika token lama belum memiliki izin dashboard.',
+        '5. Gunakan HTTPS untuk domain produksi. Token dapat dicabut melalui tab Autentikasi & token.', '',
+        '## Aturan data dan periode', '',
+        '- Akses dibatasi role admin, akun aktif, izin token, dan cakupan kantor akun pemilik token.',
+        '- Batas endpoint laporan adalah 30 request per menit. Semua endpoint pada panduan memakai GET.',
+        '- Zona waktu bisnis Asia/Jakarta (WIB). Gunakan format tanggal YYYY-MM-DD.',
+        '- Rekap breakdown memakai cutoff tanggal ' + catalog.cutoffDay + '. Rentang khusus maksimal ' + catalog.maxRangeDays + ' hari dan pagination maksimal 100 pegawai per halaman. Ikuti links.next hingga null.',
+        '- Dashboard memakai date sebagai tanggal acuan. daily mencakup 7 hari terakhir. monthly mencakup awal bulan hingga date. yearly mencakup awal tahun hingga date dan tren dijumlahkan per bulan.',
+        '- Komposisi kehadiran dan kehadiran per cabang memakai satu tanggal acuan. Komposisi cuti menghitung pengajuan disetujui yang mencakup periode. Tren tahunan menghitung pegawai-hari per bulan.',
+        '- Dalam tren, late berarti terlambat dan alpha berarti Absent. Persentase tersedia pada field percentage atau present_percentage.', '',
+        '## Penggunaan dalam prompt', '',
+        '```text',
+        'Gunakan spesifikasi SEMAR Data API pada dokumen ini untuk membuat integrasi sesuai kebutuhan berikut: [ISI KEBUTUHAN].',
+        'Pilih endpoint yang sesuai, ikuti parameter dan bentuk respons yang didokumentasikan, serta pertahankan pembatasan cakupan akses.',
+        'Baca token dari environment SEMAR_API_TOKEN pada backend. Sediakan endpoint backend/proxy untuk frontend.',
+        'Tangani kondisi kosong, pagination rekap, status loading, error HTTP, dan 429 sesuai Retry-After. Gunakan zona waktu Asia/Jakarta.',
+        'Gunakan token placeholder selama penulisan kode. Jangan meminta token asli dimasukkan ke dalam prompt, kode frontend, URL, atau log.',
+        '```', '',
+        '## Penyimpanan token', '',
+        'Masukkan token asli melalui konfigurasi environment server. Berkas Markdown ini menggunakan placeholder dan contoh respons ilustrasi. Jangan menempelkan token asli atau data pribadi pegawai ke prompt.', '',
+        ...sections,
+        '## Status HTTP', '',
+        '- 200: berhasil, termasuk hasil kosong.',
+        '- 401: token tidak ada, tidak valid, kedaluwarsa, atau dicabut.',
+        '- 403: akun nonaktif, role tidak diizinkan, atau izin token tidak sesuai.',
+        '- 422: parameter tidak valid, baca field errors.',
+        '- 429: batas request tercapai, ulangi sesuai header Retry-After.', '',
+        '## Legenda kode rekap', '',
+        ...Object.entries(catalog.legend).map(([key, label]) => `- ${key}: ${label}`), '',
+    ].join('\n');
+}
+
+function downloadMarkdown(markdown: string) {
+    const url = URL.createObjectURL(new Blob([markdown], {type: 'text/markdown;charset=utf-8'}));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'panduan-api-semar.md';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 function CopyButton({value, label = 'Salin'}: {value: string; label?: string}) {
     const [state,setState] = useState('');
@@ -58,6 +136,7 @@ export default function ApiDocumentation({data: catalog}: {data: Docs}) {
     const isDashboard = selectedEndpoint !== 'breakdown';
     const selectedDashboard = catalog.dashboardEndpoints?.find(item => item.id === selectedEndpoint) ?? catalog.dashboard;
     const data = isDashboard && selectedDashboard ? {...catalog, ...selectedDashboard} : catalog;
+    const markdown = usageMarkdown(catalog);
     const endpointName = isDashboard ? catalog.dashboardEndpoints?.find(item => item.id === selectedEndpoint)?.name ?? 'Dashboard kehadiran' : 'Rekap breakdown';
     const tabs = isDashboard ? documentationTabs.filter(tab => tab.id !== 'codes') : documentationTabs;
     const [dashboardDate, setDashboardDate] = useState(catalog.dashboard?.defaultDate ?? '');
@@ -138,7 +217,7 @@ export default function ApiDocumentation({data: catalog}: {data: Docs}) {
     }
 
     return <div className="api-docs-layout">
-        <aside className="panel api-docs-nav"><div className="panel-heading"><div><h2><BookOpen size={18}/> SEMAR Data API</h2><p>Daftar API tersedia</p></div></div><nav aria-label="Daftar API"><button type="button" aria-current={!isDashboard ? 'true' : undefined} className={`api-docs-endpoint ${!isDashboard ? 'selected' : ''}`} onClick={()=>setSelectedEndpoint('breakdown')}><span className="api-method">GET</span><span>Rekap breakdown</span></button>{catalog.dashboard && <button type="button" aria-current={selectedEndpoint === 'dashboard' ? 'true' : undefined} className={`api-docs-endpoint ${selectedEndpoint === 'dashboard' ? 'selected' : ''}`} onClick={()=>setSelectedEndpoint('dashboard')}><span className="api-method">GET</span><span>Dashboard kehadiran</span></button>}{catalog.dashboardEndpoints?.map(item => <button type="button" key={item.id} aria-current={selectedEndpoint === item.id ? 'true' : undefined} className={`api-docs-endpoint ${selectedEndpoint === item.id ? 'selected' : ''}`} onClick={() => setSelectedEndpoint(item.id)}><span className="api-method">GET</span><span>{item.name}</span></button>)}</nav><div className="api-docs-nav-note"><span className="badge teal">v1</span><p>{1 + (catalog.dashboard ? 1 : 0) + (catalog.dashboardEndpoints?.length ?? 0)} endpoint data tersedia</p></div></aside>
+        <aside className="panel api-docs-nav"><div className="panel-heading"><div><h2><BookOpen size={18}/> SEMAR Data API</h2><p>Daftar API tersedia</p></div></div><nav aria-label="Daftar API"><button type="button" aria-current={!isDashboard ? 'true' : undefined} className={`api-docs-endpoint ${!isDashboard ? 'selected' : ''}`} onClick={()=>setSelectedEndpoint('breakdown')}><span className="api-method">GET</span><span>Rekap breakdown</span></button>{catalog.dashboard && <button type="button" aria-current={selectedEndpoint === 'dashboard' ? 'true' : undefined} className={`api-docs-endpoint ${selectedEndpoint === 'dashboard' ? 'selected' : ''}`} onClick={()=>setSelectedEndpoint('dashboard')}><span className="api-method">GET</span><span>Dashboard kehadiran</span></button>}{catalog.dashboardEndpoints?.map(item => <button type="button" key={item.id} aria-current={selectedEndpoint === item.id ? 'true' : undefined} className={`api-docs-endpoint ${selectedEndpoint === item.id ? 'selected' : ''}`} onClick={() => setSelectedEndpoint(item.id)}><span className="api-method">GET</span><span>{item.name}</span></button>)}</nav><div className="api-docs-nav-note"><button type="button" className="text-button" onClick={() => {const guide = document.getElementById('api-markdown-guide'); guide?.scrollIntoView({block: 'start'}); guide?.focus({preventScroll: true});}}><BookOpen size={15}/>Panduan Markdown</button><span className="badge teal">v1</span><p>{1 + (catalog.dashboard ? 1 : 0) + (catalog.dashboardEndpoints?.length ?? 0)} endpoint data tersedia</p></div></aside>
         <div className="api-docs-content">
             <div className="min-w-0"><h2 className="mb-3 text-base font-semibold">{endpointName}</h2><div className="tabs mb-0 flex-wrap gap-x-1 gap-y-0" role="tablist" aria-label={`Dokumentasi API ${endpointName}`} onKeyDown={event=>{
                 if (!['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) {return;}
@@ -166,6 +245,10 @@ export default function ApiDocumentation({data: catalog}: {data: Docs}) {
             <section className="panel" {...panelProps('parameters')}><div className="panel-heading"><div><h2>Parameter query</h2><p className="muted">{isDashboard ? 'Seluruh hasil mengikuti cakupan kantor akun. API dashboard mengembalikan semua cabang yang diizinkan dalam satu respons.' : <>Rentang khusus maksimal {data.maxRangeDays} hari, dengan batas 100 pegawai per halaman.</>}</p></div></div><DataTable headers={['Parameter','Tipe / nilai','Keterangan']}>{Object.entries(data.parameters).map(([name,[type,description]])=><tr key={name}><td><code>{name}</code></td><td>{type}</td><td>{description}</td></tr>)}</DataTable></section>
             <section className="panel" {...panelProps('response')}><div className="panel-heading"><h2>Format respons</h2></div><div className="api-docs-body">{isDashboard ? <><p><code>data.attendance_composition</code> berisi total pegawai, persentase hadir, dan kategori status pada tanggal acuan.</p><p><code>data.leave_composition</code> berisi jumlah pengajuan yang disetujui per jenis cuti dalam periode. <code>data.attendance_trend</code> berisi late, cuti, sakit, izin, alpha per tanggal atau bulan. <code>alpha</code> adalah Absent pada dashboard.</p><p><code>data.branches</code> berisi id, name, total, present, late, leave, missing, dan present_percentage per cabang. <code>meta</code> menjelaskan tanggal, periode, zona waktu, dan satuan data.</p></> : <><p><code>data</code> berisi pegawai pada halaman ini, <code>daily_codes</code> berisi kode setiap tanggal, dan <code>totals</code> berisi jumlah hari/kejadian rekap. Tanggal tanpa kode ditulis <code>-</code>.</p><p><code>meta</code> berisi periode efektif, daftar tanggal, legenda kode, dan pagination. <code>links.next</code> bernilai null pada halaman terakhir.</p></>}<p className="muted">Contoh respons memakai data ilustrasi.</p><pre className="api-code api-response"><code>{JSON.stringify(data.sampleResponse,null,2)}</code></pre><h3>Status HTTP</h3><dl className="api-status-list"><dt>200</dt><dd>Berhasil, termasuk jika hasil filter kosong.</dd><dt>401</dt><dd>Token tidak ada, tidak valid, kedaluwarsa, atau sudah dicabut.</dd><dt>403</dt><dd>Akun tidak aktif, bukan admin, atau token tidak memiliki izin endpoint ini.</dd><dt>422</dt><dd>Parameter tidak valid. Detail tersedia pada field errors.</dd><dt>429</dt><dd>Batas permintaan tercapai. Ulangi sesuai header Retry-After.</dd></dl></div></section>
             <section className="panel" {...panelProps('codes')}><div className="panel-heading"><h2>Legenda kode kehadiran</h2></div><DataTable headers={['Kode','Keterangan']}>{Object.entries(data.legend).map(([code,label])=><tr key={code}><td><code>{code}</code></td><td>{label}</td></tr>)}</DataTable></section>
+            <section className="panel" id="api-markdown-guide" tabIndex={-1} aria-labelledby="api-markdown-title">
+                <div className="panel-heading flex-wrap gap-3"><div><h2 id="api-markdown-title">Panduan penggunaan Markdown</h2><p>Panduan seluruh API dan contoh prompt untuk integrasi.</p></div><button type="button" className="primary" onClick={() => downloadMarkdown(markdown)}><Download size={16}/>Unduh .md</button></div>
+                <div className="api-docs-body"><p>Lampirkan berkas ini ke prompt untuk membantu membuat integrasi. Isi token asli melalui environment server.</p><div><CopyButton value={markdown} label="Salin Markdown"/></div><details><summary>Lihat isi Markdown</summary><pre className="api-code api-response"><code>{markdown}</code></pre></details></div>
+            </section>
         </div>
     </div>;
 }
