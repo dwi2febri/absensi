@@ -130,9 +130,8 @@ export default function DashboardOverview({ data }: { data: AttendanceTotals }) 
             </div>
             {days.length > 0 && <>
                 <AttendanceTrend days={days} />
-                <section className="dashboard-analytics" aria-labelledby="dashboard-analytics-title">
+                <section className="dashboard-analytics" aria-label="Grafik kehadiran dan cuti">
                     <div className="dashboard-analytics-heading">
-                        <h2 id="dashboard-analytics-title">Analisis kehadiran & cuti</h2>
                         <p>{shortDate.format(new Date(days[0].date))} &ndash; {shortDate.format(new Date(days[days.length - 1].date))}</p>
                     </div>
                     <div className="dashboard-charts grid grid-cols-1 gap-5">
@@ -204,6 +203,18 @@ function AttendanceTrend({
     const coordinate = (count: number) => 150 - (count / (4 * step)) * 140;
     const dayWidth = 700 / days.length;
     const barWidth = Math.min(series.length === 1 ? 34 : 12, dayWidth / (series.length + 2));
+    function curvePath(key: TrendSeries['key']): string {
+        return days.map((day, index) => {
+            const x = (index + .5) * dayWidth;
+            const y = coordinate(day[key]);
+            if (index === 0) {
+                return `M ${x},${y}`;
+            }
+            const midpoint = index * dayWidth;
+            const previousY = coordinate(days[index - 1][key]);
+            return `C ${midpoint},${previousY} ${midpoint},${y} ${x},${y}`;
+        }).join(' ');
+    }
     const dateLabel = (date: string) => shortDate.format(new Date(date));
     const describeDay = (day: AttendanceDay) => [
         fullDate.format(new Date(day.date)),
@@ -237,8 +248,7 @@ function AttendanceTrend({
                             {ticks.map(tick => <line className="dashboard-trend-gridline" key={tick} x1="0" x2="700" y1={coordinate(tick)} y2={coordinate(tick)} />)}
                             {chartType === 'line' ? <g className="dashboard-trend-lines">
                                 {series.map(({ key, color }) => (
-                                    <polyline key={key} className="dashboard-trend-line" stroke={color}
-                                        points={days.map((day, index) => `${(index + .5) * dayWidth},${coordinate(day[key])}`).join(' ')} />
+                                    <path key={key} className="dashboard-trend-line" stroke={color} d={curvePath(key)} />
                                 ))}
                             </g> : <g className="dashboard-trend-columns">
                                 {days.map((day, dayIndex) => series.map(({ key, color }, seriesIndex) => (
