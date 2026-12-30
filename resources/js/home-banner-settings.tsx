@@ -32,7 +32,7 @@ export default function HomeBannerSettings({settings, canEdit}: {settings: Banne
                 </div>
             </div>)}</div>
             {form.data.items.length===0&&<p>Belum ada banner. Unggah gambar untuk menambahkan slide.</p>}
-            <label className="settings-label">Upload banner<input ref={input} type="file" multiple accept="image/jpeg,image/png,image/webp" disabled={disabled} onChange={event => form.setData('images', Array.from(event.target.files||[]))}/><small className="muted">JPG, PNG, atau WebP; maksimal 2 MB per gambar dan 10 banner. Disarankan rasio 3:1, minimal 600 ? 200 piksel.</small></label>
+            <label className="settings-label">Upload banner<input ref={input} type="file" multiple accept="image/jpeg,image/png,image/webp" disabled={disabled} onChange={event => form.setData('images', Array.from(event.target.files||[]))}/><small className="muted">JPG, PNG, atau WebP; maksimal 2 MB per gambar dan 10 banner. Disarankan rasio 3:1, minimal 600 &times; 200 piksel. Gambar otomatis dikompresi menjadi WebP dengan lebar maksimal 1600 piksel; rasio gambar tetap dipertahankan.</small></label>
             {form.data.images.length>0&&<p>{form.data.images.length} gambar akan ditambahkan di urutan terakhir.</p>}
             {Object.entries(form.errors).map(([key,error]) => <p key={key} className="error" role="alert">{error}</p>)}
             {form.progress&&<p role="status">Mengunggah {form.progress.percentage}%</p>}

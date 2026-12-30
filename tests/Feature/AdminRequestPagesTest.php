@@ -276,36 +276,35 @@ class AdminRequestPagesTest extends TestCase
         $branch = $this->requestFor($branchApprover, $employee, 'cuti', '2026-12-08', '2026-12-08');
         $outside = $this->requestFor($admin, Employee::factory()->create(), 'cuti', '2026-12-09', '2026-12-09');
         $sick = $this->requestFor($admin, $employee, 'sakit', '2026-12-10', '2026-12-10');
-        $eligible = [$correction->id, $leave->id, $sick->id];
-        $ids = [...$eligible, $recorded->id, $insufficient->id, $branch->id, $outside->id];
+        $eligible = [$correction->id, $recorded->id, $leave->id, $sick->id];
+        $ids = [...$eligible, $insufficient->id, $branch->id, $outside->id];
 
         $this->actingAs($admin)->get('/admin/requests?status=submitted')->assertInertia(fn (Assert $page) => $page
-            ->where('data.bulkApprovalIds', $eligible)->where('data.bulkApprovalBlockedCount', 3));
+            ->where('data.bulkApprovalIds', $eligible)->where('data.bulkApprovalBlockedCount', 2));
         $this->get('/admin/requests?approval_blocked=1&status=submitted')->assertInertia(fn (Assert $page) => $page
-            ->where('data.rows.total', 3)
+            ->where('data.rows.total', 2)
             ->where('data.rows.data.0.id', $branch->id)
             ->where('data.rows.data.1.id', $insufficient->id)
-            ->where('data.rows.data.2.id', $recorded->id)
-            ->where('data.bulkApprovalIds', [])->where('data.bulkApprovalBlockedCount', 3));
+            ->where('data.bulkApprovalIds', [])->where('data.bulkApprovalBlockedCount', 2));
         $this->get('/admin/requests?approval_blocked=1&request_type=koreksi')->assertInertia(fn (Assert $page) => $page
-            ->where('data.rows.total', 1)->where('data.rows.data.0.id', $recorded->id));
+            ->where('data.rows.total', 0));
         $this->get('/admin/requests?approval_blocked=1&request_type=sakit')->assertInertia(fn (Assert $page) => $page
             ->where('data.rows.total', 0)->where('data.bulkApprovalBlockedCount', 0));
 
         $this->from('/admin/requests')->post(route('requests.approve-all'), ['confirmed' => true, 'request_ids' => $ids])
-            ->assertRedirect('/admin/requests')->assertSessionHas('success', '3 pengajuan berhasil disetujui.')
-            ->assertSessionHas('warning', '2 pengajuan dilewati karena status atau aksesnya tidak sesuai. 2 pengajuan masih menunggu. Semua jam yang diajukan sudah tercatat. Saldo cuti tidak mencukupi.');
+            ->assertRedirect('/admin/requests')->assertSessionHas('success', '4 pengajuan berhasil disetujui.')
+            ->assertSessionHas('warning', '2 pengajuan dilewati karena status atau aksesnya tidak sesuai. 1 pengajuan masih menunggu. Saldo cuti tidak mencukupi.');
 
         $this->assertSame('07:40', $session->fresh()->check_in_at->setTimezone('Asia/Jakarta')->format('H:i'));
-        $this->assertSame('16:00', $session->fresh()->check_out_at->setTimezone('Asia/Jakarta')->format('H:i'));
-        foreach ([$correction, $leave, $sick] as $approved) {
+        $this->assertSame('16:15', $session->fresh()->check_out_at->setTimezone('Asia/Jakarta')->format('H:i'));
+        foreach ([$correction, $recorded, $leave, $sick] as $approved) {
             $this->assertDatabaseHas('employee_requests', ['id' => $approved->id, 'status' => 'approved']);
         }
-        foreach ([$recorded, $insufficient, $branch, $outside] as $pending) {
+        foreach ([$insufficient, $branch, $outside] as $pending) {
             $this->assertDatabaseHas('employee_requests', ['id' => $pending->id, 'status' => 'submitted']);
         }
         $this->post(route('requests.approve-all'), ['confirmed' => true, 'request_ids' => $ids])->assertSessionMissing('success');
-        $this->assertDatabaseCount('approval_actions', 3);
+        $this->assertDatabaseCount('approval_actions', 4);
         $this->assertDatabaseCount('leave_ledger', 1);
         $this->assertDatabaseHas('leave_ledger', ['employee_request_id' => $leave->id, 'change' => -1]);
     }

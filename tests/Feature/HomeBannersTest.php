@@ -41,8 +41,9 @@ class HomeBannersTest extends TestCase
     {
         Storage::fake('local');
         $admin = User::factory()->create(['role' => 'admin_sdm', 'all_offices' => true]);
+        $upload = UploadedFile::fake()->image('Banner baru.png', 1200, 400);
         $this->actingAs($admin)->post('/admin/settings/home-banners', [
-            'enabled' => true, 'items_json' => '[]', 'images' => [UploadedFile::fake()->image('Banner baru.png', 1200, 400)],
+            'enabled' => true, 'items_json' => '[]', 'images' => [$upload],
         ])->assertSessionHasNoErrors();
         $items = app(HomeBanners::class)->values()['items'];
         $this->assertCount(1, $items);
@@ -50,7 +51,26 @@ class HomeBannersTest extends TestCase
         $this->assertSame('Banner baru', $items[0]['title']);
         $bytes = Storage::disk('local')->get($items[0]['path']);
         $this->assertSame('image/webp', getimagesizefromstring($bytes)['mime']);
+        $this->assertLessThan($upload->getSize(), strlen($bytes));
         $this->get(route('home-banners.image', $items[0]['id']))->assertOk()->assertHeader('Content-Type', 'image/webp');
+    }
+
+    public function test_jpg_upload_is_compressed_to_webp_and_resized_proportionally(): void
+    {
+        Storage::fake('local');
+        $upload = UploadedFile::fake()->image('Banner.jpg', 2400, 800);
+
+        $this->actingAs(User::factory()->create(['role' => 'super_admin']))
+            ->post('/admin/settings/home-banners', ['enabled' => true, 'items' => [], 'images' => [$upload]])
+            ->assertSessionHasNoErrors();
+
+        $item = app(HomeBanners::class)->values()['items'][0];
+        $bytes = Storage::disk('local')->get($item['path']);
+        $size = getimagesizefromstring($bytes);
+        $this->assertSame('image/webp', $size['mime']);
+        $this->assertSame(1600, $size[0]);
+        $this->assertSame(533, $size[1]);
+        $this->assertLessThan($upload->getSize(), strlen($bytes));
     }
 
     public function test_only_global_managers_can_change_banners(): void

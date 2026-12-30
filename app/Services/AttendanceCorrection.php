@@ -52,7 +52,7 @@ class AttendanceCorrection
         $date = substr((string) $request->start_date, 0, 10);
         $session = $this->session($employee, $date, $details);
         $date = $session?->work_date ?? $date;
-        [$changes, $schedule] = $this->changes($employee, $date, $details, $session, fillMissingOnly: true);
+        [$changes, $schedule] = $this->changes($employee, $date, $details, $session, allowRecorded: true);
         $before = $session?->only(array_keys($changes));
         if ($session) {
             $session->update($changes);
@@ -79,7 +79,7 @@ class AttendanceCorrection
         $details = $request->details ?? [];
         $session = $this->session($employee, $date, $details, lock: false);
         $date = $session?->work_date ?? $date;
-        $this->changes($employee, $date, $details, $session, fillMissingOnly: true);
+        $this->changes($employee, $date, $details, $session, allowRecorded: true);
     }
 
     private function session(Employee $employee, string $date, array $details, bool $lock = true): ?AttendanceSession
@@ -115,7 +115,7 @@ class AttendanceCorrection
         return $previous;
     }
 
-    private function changes(Employee $employee, string $date, array $details, ?AttendanceSession $session, bool $fillMissingOnly = false): array
+    private function changes(Employee $employee, string $date, array $details, ?AttendanceSession $session, bool $allowRecorded = false): array
     {
         $legacy = isset($details['session_id']);
         $proposedEntry = $this->time($details['proposed_check_in'] ?? null);
@@ -131,16 +131,8 @@ class AttendanceCorrection
             if (! $validFields || ! $recorded || ! $original || ! $recorded->equalTo($original)) {
                 ApiError::fail('CLOCK_ADJUSTMENT_UNAVAILABLE', 'Jam yang akan dikoreksi sudah berubah atau jenis koreksi tidak sesuai.', 409);
             }
-        } elseif (! $legacy && (($proposedEntry && $session?->check_in_at) || ($proposedExit && $session?->check_out_at && ! $this->canCorrectOvernightExit($employee, $date, $session, $proposedExit)))) {
-            if ($fillMissingOnly) {
-                $proposedEntry = $session->check_in_at ? null : $proposedEntry;
-                $proposedExit = $session->check_out_at && (! $proposedExit || ! $this->canCorrectOvernightExit($employee, $date, $session, $proposedExit)) ? null : $proposedExit;
-            }
-            if (! $fillMissingOnly || (! $proposedEntry && ! $proposedExit)) {
-                ApiError::fail('CLOCK_ALREADY_RECORDED', $fillMissingOnly
-                    ? 'Semua jam yang diajukan sudah tercatat.'
-                    : 'Waktu yang diajukan sudah tercatat. Ajukan hanya waktu absensi yang kosong.', 409);
-            }
+        } elseif (! $legacy && ! $allowRecorded && (($proposedEntry && $session?->check_in_at) || ($proposedExit && $session?->check_out_at && ! $this->canCorrectOvernightExit($employee, $date, $session, $proposedExit)))) {
+            ApiError::fail('CLOCK_ALREADY_RECORDED', 'Waktu yang diajukan sudah tercatat. Ajukan hanya waktu absensi yang kosong.', 409);
         }
         $entry = $proposedEntry ?? $session?->check_in_at;
         $exit = $proposedExit ?? ($legacy ? null : $session?->check_out_at);

@@ -2,6 +2,8 @@
 
 namespace Tests\Feature;
 
+use App\Models\AttendanceEvent;
+use App\Models\AttendanceLocation;
 use App\Models\AttendanceSession;
 use App\Models\Employee;
 use App\Models\EmployeeRequest;
@@ -211,6 +213,90 @@ class AttendanceCorrectionRequestTest extends TestCase
         $this->assertSame(6, $session->fresh()->late_minutes);
     }
 
+    #[DataProvider('recordedClockProposals')]
+    public function test_approval_replaces_recorded_clocks_with_proposals_and_preserves_camera_evidence(array $details, string $expectedEntry, string $expectedExit, string $entrySource, string $exitSource): void
+    {
+        [$admin, $employee] = $this->workday();
+        $this->withHeader('Idempotency-Key', 'pending-before-camera')->postJson('/api/v1/requests', [
+            'type' => 'koreksi', 'start_date' => '2026-12-01', 'end_date' => '2026-12-01',
+            'reason' => 'Jam kehadiran perlu diperbaiki.', 'details' => $details,
+        ])->assertOk();
+        $request = EmployeeRequest::sole();
+        $calendar = app(WorkCalendarService::class);
+        $session = AttendanceSession::create([
+            'employee_id' => $employee->id, 'work_date' => '2026-12-01', 'status' => 'terlambat',
+            'check_in_at' => '2026-12-01 09:09:00', 'check_out_at' => '2026-12-01 09:10:00',
+            'late_minutes' => 489, 'early_minutes' => 50,
+            'employee_snapshot' => ['office_id' => $employee->office_id, 'name' => $employee->name, 'nip' => $employee->nip],
+            'schedule_snapshot' => $calendar->snapshot($calendar->range($employee, '2026-12-01', '2026-12-01')[0]),
+        ]);
+        $location = AttendanceLocation::factory()->create(['office_id' => $employee->office_id]);
+        $events = [];
+        foreach (['check-in' => $session->check_in_at, 'check-out' => $session->check_out_at] as $action => $time) {
+            $event = AttendanceEvent::create([
+                'attendance_session_id' => $session->id, 'attendance_location_id' => $location->id,
+                'action' => $action, 'server_time' => $time, 'location_snapshot' => $location->toArray(),
+                'latitude' => -7, 'longitude' => 110.4, 'accuracy_m' => 10, 'distance_m' => 5,
+                'face_result' => ['similarity_percent' => 75], 'device_id' => 'test-phone',
+            ]);
+            $events[$event->id] = $event->fresh()->getRawOriginal();
+        }
+        auth()->forgetGuards();
+        $this->actingAs($admin)->post('/admin/requests/'.$request->id.'/decision', ['decision' => 'approved'])
+            ->assertRedirect()->assertSessionHasNoErrors();
+
+        $this->assertSame('approved', $request->fresh()->status);
+        $this->assertSame($expectedEntry, $session->fresh()->check_in_at->setTimezone('Asia/Jakarta')->format('H:i'));
+        $this->assertSame($expectedExit, $session->fresh()->check_out_at->setTimezone('Asia/Jakarta')->format('H:i'));
+        $this->assertSame($entrySource === 'request' ? 0 : 489, $session->fresh()->late_minutes);
+        $this->assertSame($exitSource === 'request' ? 0 : 50, $session->fresh()->early_minutes);
+        foreach ($events as $id => $original) {
+            $this->assertSame($original, AttendanceEvent::findOrFail($id)->getRawOriginal());
+        }
+        $this->getJson('/admin/attendance/'.$session->id.'/detail')->assertOk()
+            ->assertJsonPath('data.clocks.check-in.source', $entrySource)
+            ->assertJsonPath('data.clocks.check-out.source', $exitSource)->assertJsonCount(2, 'data.events');
+        $this->assertDatabaseHas('approval_actions', ['employee_request_id' => $request->id, 'decision' => 'approved']);
+    }
+
+    public function test_replacing_a_recorded_clock_still_rejects_clock_in_after_clock_out(): void
+    {
+        [$admin, $employee] = $this->workday();
+        $this->withHeader('Idempotency-Key', 'pending-invalid-order')->postJson('/api/v1/requests', [
+            'type' => 'koreksi', 'start_date' => '2026-12-01', 'end_date' => '2026-12-01',
+            'reason' => 'Koreksi jam masuk.', 'details' => ['proposed_check_in' => '2026-12-01T17:30:00+07:00'],
+        ])->assertOk();
+        $request = EmployeeRequest::sole();
+        $calendar = app(WorkCalendarService::class);
+        $session = AttendanceSession::create([
+            'employee_id' => $employee->id, 'work_date' => '2026-12-01', 'status' => 'terlambat',
+            'check_in_at' => '2026-12-01 09:09:00', 'check_out_at' => '2026-12-01 09:10:00',
+            'late_minutes' => 489, 'early_minutes' => 50, 'employee_snapshot' => [],
+            'schedule_snapshot' => $calendar->snapshot($calendar->range($employee, '2026-12-01', '2026-12-01')[0]),
+        ]);
+        $before = $session->fresh()->getRawOriginal();
+        auth()->forgetGuards();
+        $this->actingAs($admin)->postJson('/admin/requests/'.$request->id.'/decision', ['decision' => 'approved'])
+            ->assertUnprocessable()->assertJsonPath('error.code', 'INVALID_CORRECTION');
+
+        $this->assertSame('submitted', $request->fresh()->status);
+        $this->assertSame($before, $session->fresh()->getRawOriginal());
+        $this->assertDatabaseCount('approval_actions', 0);
+        $this->assertDatabaseMissing('audit_logs', ['action' => 'attendance.correct', 'subject' => (string) $session->id]);
+    }
+
+    public static function recordedClockProposals(): array
+    {
+        return [
+            'clock in only' => [['proposed_check_in' => '2026-12-01T07:25:00+07:00'], '07:25', '16:10', 'request', 'camera'],
+            'clock out only' => [['proposed_check_out' => '2026-12-01T17:00:00+07:00'], '16:09', '17:00', 'camera', 'request'],
+            'both clocks' => [[
+                'proposed_check_in' => '2026-12-01T07:25:00+07:00',
+                'proposed_check_out' => '2026-12-01T17:00:00+07:00',
+            ], '07:25', '17:00', 'request', 'request'],
+        ];
+    }
+
     public function test_overnight_exit_request_can_replace_exit_that_matches_the_next_shift_entry(): void
     {
         $this->travelTo(CarbonImmutable::parse('2026-12-23 12:00:00', 'Asia/Jakarta'));
@@ -220,7 +306,7 @@ class AttendanceCorrectionRequestTest extends TestCase
         $session = AttendanceSession::create(['employee_id' => $employee->id, 'work_date' => '2026-12-21', 'status' => 'hadir', 'check_in_at' => '2026-12-21 10:06:00', 'check_out_at' => '2026-12-22 09:24:00', 'schedule_snapshot' => $schedule, 'employee_snapshot' => []]);
         $request = EmployeeRequest::create(['employee_id' => $employee->id, 'office_id' => $employee->office_id, 'approver_id' => $admin->id, 'type' => 'koreksi', 'status' => 'submitted', 'start_date' => '2026-12-21', 'end_date' => '2026-12-21', 'duration' => 1, 'reason' => 'Lupa Clock Out', 'details' => ['proposed_check_out' => '2026-12-22T07:50:00+07:00']]);
         $service = app(RequestService::class);
-        $this->assertSame([], $service->bulkApprovalCandidates($admin, collect([$request])));
+        $this->assertSame([$request->id], $service->bulkApprovalCandidates($admin, collect([$request])));
         $next = AttendanceSession::create(['employee_id' => $employee->id, 'work_date' => '2026-12-22', 'status' => 'hadir', 'check_in_at' => '2026-12-22 09:24:47', 'schedule_snapshot' => $schedule, 'employee_snapshot' => []]);
         $prepared = app(AttendanceCorrection::class)->prepare($employee, '2026-12-21', $request->details);
         $this->assertNotEmpty($prepared['proposed_check_out']);
@@ -347,15 +433,15 @@ class AttendanceCorrectionRequestTest extends TestCase
     public static function protectedRecordedExits(): array
     {
         return [
-            'valid recorded checkout' => ['Satpam', true, '2026-12-23 14:00:00', '2026-12-24T05:50:00+07:00'],
-            'overnight disabled' => ['Satpam', false, '2026-12-23 02:16:00', '2026-12-24T05:50:00+07:00'],
-            'ordinary flexible position' => ['Sopir', null, '2026-12-23 02:16:00', '2026-12-24T05:50:00+07:00'],
+            'valid recorded checkout' => ['Satpam', true, '2026-12-23 14:00:00', '2026-12-24T05:50:00+07:00', true],
+            'overnight disabled' => ['Satpam', false, '2026-12-23 02:16:00', '2026-12-24T05:50:00+07:00', true],
+            'ordinary flexible position' => ['Sopir', null, '2026-12-23 02:16:00', '2026-12-24T05:50:00+07:00', true],
             'more than 24 hours' => ['Satpam', true, '2026-12-23 02:16:00', '2026-12-24T15:00:00+07:00'],
         ];
     }
 
     #[DataProvider('protectedRecordedExits')]
-    public function test_recorded_exit_remains_protected_without_an_eligible_overnight_correction(string $position, ?bool $overnight, string $recordedExit, string $proposedExit): void
+    public function test_recorded_exit_submission_is_protected_but_approval_can_replace_it_with_a_valid_time(string $position, ?bool $overnight, string $recordedExit, string $proposedExit, bool $canApprove = false): void
     {
         $this->travelTo(CarbonImmutable::parse('2026-12-26 12:00:00', 'Asia/Jakarta'));
         $admin = User::factory()->create(['role' => 'super_admin']);
@@ -370,17 +456,28 @@ class AttendanceCorrectionRequestTest extends TestCase
             'employee_snapshot' => [], 'schedule_snapshot' => $schedule,
         ]);
         $before = $session->fresh()->getRawOriginal();
+        $this->withToken(User::findOrFail($employee->user_id)->createToken('mobile')->plainTextToken)
+            ->withHeader('Idempotency-Key', 'recorded-exit-submission')->postJson('/api/v1/requests', [
+                'type' => 'koreksi', 'start_date' => '2026-12-23', 'end_date' => '2026-12-23',
+                'reason' => 'Koreksi Clock Out', 'details' => ['proposed_check_out' => $proposedExit],
+            ])->assertConflict()->assertJsonPath('error.code', 'CLOCK_ALREADY_RECORDED');
         $request = EmployeeRequest::create([
             'employee_id' => $employee->id, 'office_id' => $employee->office_id, 'approver_id' => $admin->id,
             'type' => 'koreksi', 'status' => 'submitted', 'start_date' => '2026-12-23', 'end_date' => '2026-12-23',
             'duration' => 1, 'reason' => 'Koreksi Clock Out', 'details' => ['proposed_check_out' => $proposedExit],
         ]);
 
-        $this->actingAs($admin)->postJson('/admin/requests/'.$request->id.'/decision', ['decision' => 'approved'])
-            ->assertConflict()->assertJsonPath('error.code', 'CLOCK_ALREADY_RECORDED');
-
-        $this->assertSame($before, $session->fresh()->getRawOriginal());
-        $this->assertSame('submitted', $request->fresh()->status);
+        auth()->forgetGuards();
+        $response = $this->actingAs($admin)->postJson('/admin/requests/'.$request->id.'/decision', ['decision' => 'approved']);
+        if ($canApprove) {
+            $response->assertRedirect()->assertSessionHasNoErrors();
+            $this->assertSame('2026-12-24 05:50', $session->fresh()->check_out_at->setTimezone('Asia/Jakarta')->format('Y-m-d H:i'));
+            $this->assertSame('approved', $request->fresh()->status);
+        } else {
+            $response->assertUnprocessable()->assertJsonPath('error.code', 'INVALID_CORRECTION');
+            $this->assertSame($before, $session->fresh()->getRawOriginal());
+            $this->assertSame('submitted', $request->fresh()->status);
+        }
     }
 
     #[DataProvider('ineligiblePreviousShifts')]
