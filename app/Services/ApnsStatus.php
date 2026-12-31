@@ -15,7 +15,7 @@ class ApnsStatus
         $connection = (string) config('services.apns.queue_connection');
         $driver = config('queue.connections.'.$connection.'.driver');
         $keyPath = config('services.apns.key_path');
-        $counts = $tablesReady ? DB::table('push_deliveries')->selectRaw('status, COUNT(*) AS total')->groupBy('status')->pluck('total', 'status')->all() : [];
+        $counts = $tablesReady ? DB::table('push_deliveries')->whereIn('push_token_id', DB::table('push_tokens')->select('id')->where('provider', 'apns'))->selectRaw('status, COUNT(*) AS total')->groupBy('status')->pluck('total', 'status')->all() : [];
 
         return [
             'enabled' => (bool) config('services.apns.enabled'),
@@ -25,9 +25,9 @@ class ApnsStatus
             'bundle_id' => config('services.apns.bundle_id'),
             'queue_connection' => $connection,
             'queue_async' => in_array($driver, ['database', 'redis', 'sqs', 'beanstalkd'], true),
-            'devices' => $tablesReady ? DB::table('push_tokens')->count() : 0,
+            'devices' => $tablesReady ? DB::table('push_tokens')->where('provider', 'apns')->count() : 0,
             'counts' => array_map('intval', $counts),
-            'recent' => $tablesReady ? DB::table('push_deliveries')->orderByDesc('id')->limit(25)
+            'recent' => $tablesReady ? DB::table('push_deliveries')->whereIn('push_token_id', DB::table('push_tokens')->select('id')->where('provider', 'apns'))->orderByDesc('id')->limit(25)
                 ->get(['id', 'status', 'failure_reason', 'created_at', 'sent_at'])->map(fn ($delivery): array => [
                     'id' => $delivery->id, 'status' => $delivery->status,
                     'failure_reason' => ApnsFailureReason::safe($delivery->failure_reason),

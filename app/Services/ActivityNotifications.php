@@ -11,7 +11,7 @@ class ActivityNotifications
         return DB::transaction(function () use ($userId, $eventType, $title, $body, $subjectType, $subjectId, $eventKey): int {
             $values = ['user_id' => $userId, 'event_type' => $eventType, 'title' => $title, 'body' => $body,
                 'subject_type' => $subjectType, 'subject_id' => $subjectId,
-                'push_requested_at' => config('services.apns.enabled') ? now() : null,
+                'push_requested_at' => app(PushDelivery::class)->enabled() ? now() : null,
                 'event_key' => $eventKey !== null ? hash('sha256', $userId.':'.$eventKey) : null,
                 'created_at' => now(), 'updated_at' => now()];
             if ($eventKey === null) {

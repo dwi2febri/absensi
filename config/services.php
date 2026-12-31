@@ -43,6 +43,12 @@ return [
         'ca_bundle' => env('EMPLOYEE_SSO_CA_BUNDLE'),
     ],
 
+    'fcm' => [
+        'enabled' => (bool) env('FCM_ENABLED', false),
+        'project_id' => env('FCM_PROJECT_ID', 'semar-push'),
+        'credentials_path' => env('FCM_CREDENTIALS_PATH'),
+    ],
+
     'apns' => [
         'enabled' => (bool) env('APNS_ENABLED', false),
         'key_id' => env('APNS_KEY_ID'),

@@ -30,6 +30,11 @@ class DiagnoseApnsDelivery extends Command
 
             return self::FAILURE;
         }
+        if (! DB::table('push_tokens')->where('id', $delivery->push_token_id)->where('provider', 'apns')->exists()) {
+            $this->error('Perintah diagnosis ini khusus APNs iOS.');
+
+            return self::FAILURE;
+        }
         $environment = DB::table('push_tokens')->where('id', $delivery->push_token_id)->value('environment');
         $localError = null;
         try {

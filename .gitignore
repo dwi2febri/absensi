@@ -44,3 +44,5 @@ Thumbs.db
 *.p8
 *.p12
 /storage/app/private/apns/
+
+/storage/app/private/firebase/

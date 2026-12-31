@@ -27,6 +27,7 @@ use App\Services\FaceEnrollmentService;
 use App\Services\FailedAccessAudit;
 use App\Services\Idempotency;
 use App\Services\MobileProfile;
+use App\Services\PushDelivery;
 use App\Services\RequestService;
 use App\Services\WorkCalendarService;
 use Carbon\CarbonImmutable;
@@ -232,7 +233,7 @@ class MobileController extends Controller
         abort_unless($device->employee_id === $this->employee($r)->id, 404);
         $wasActive = $device->active;
         $device->update(['active' => false]);
-        if (config('services.apns.enabled')) {
+        if (app(PushDelivery::class)->enabled()) {
             DB::table('push_tokens')->where('user_id', $r->user()->id)->where('device_id', $device->device_id)->delete();
         }
 
