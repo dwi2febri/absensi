@@ -48,12 +48,13 @@ class MobileAnnouncementNotificationTest extends TestCase
         $id = DB::table('notifications')->insertGetId(['user_id' => $user->id, 'title' => 'Pengumuman baru', 'body' => 'Informasi', 'subject_type' => 'announcement', 'subject_id' => $announcement->id, 'created_at' => now(), 'updated_at' => now()]);
         $this->withToken($user->createToken('mobile')->plainTextToken)->getJson('/api/v1/notifications')->assertOk()->assertJsonPath('data.0.body', 'Isi privat kantor');
         $employee->update(['office_id' => $other->office_id]);
-        $response = $this->getJson('/api/v1/notifications')->assertOk()->assertJsonPath('data.0.title', 'Pengumuman tidak tersedia');
+        $response = $this->getJson('/api/v1/notifications')->assertOk()->assertJsonCount(0, 'data')->assertJsonPath('total', 0);
         $this->assertStringNotContainsString('Isi privat kantor', $response->getContent());
         $this->assertStringNotContainsString('Judul privat kantor', $response->getContent());
         $employee->update(['office_id' => $announcement->office_id]);
         $announcement->delete();
-        $this->getJson('/api/v1/notifications')->assertOk()->assertJsonPath('data.0.id', $id)->assertJsonPath('data.0.title', 'Pengumuman tidak tersedia');
+        $this->getJson('/api/v1/notifications')->assertOk()->assertJsonCount(0, 'data')->assertJsonPath('total', 0);
+        $this->assertDatabaseHas('notifications', ['id' => $id]);
     }
 
     public function test_company_announcement_is_visible_and_unlinked_messages_are_not_guessed(): void
@@ -69,7 +70,30 @@ class MobileAnnouncementNotificationTest extends TestCase
             ->assertJsonPath('data.0.title', 'Informasi perusahaan')->assertJsonPath('data.0.body', 'Isi seluruh kantor')
             ->assertJsonPath('data.1.body', 'Pesan lama');
         $employee->update(['active' => false]);
-        $response = $this->getJson('/api/v1/notifications')->assertOk()->assertJsonPath('data.0.title', 'Pengumuman tidak tersedia');
+        $response = $this->getJson('/api/v1/notifications')->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('total', 1)->assertJsonPath('data.0.body', 'Pesan lama');
         $this->assertStringNotContainsString('Isi seluruh kantor', $response->getContent());
+    }
+
+    public function test_unavailable_announcements_are_excluded_before_pagination_without_exposing_other_users_notifications(): void
+    {
+        $employee = Employee::factory()->create();
+        $user = User::findOrFail($employee->user_id);
+        $first = null;
+        for ($index = 0; $index < 21; $index++) {
+            $id = DB::table('notifications')->insertGetId(['user_id' => $user->id, 'title' => 'Keputusan pengajuan', 'body' => 'Disetujui', 'subject_type' => 'request', 'subject_id' => null, 'created_at' => now(), 'updated_at' => now()]);
+            $first ??= $id;
+        }
+        $other = User::factory()->create();
+        $announcement = Announcement::create(['title' => 'Kantor lain', 'body' => 'Privat', 'office_id' => Employee::factory()->create()->office_id, 'created_by' => $other->id]);
+        for ($index = 0; $index < 25; $index++) {
+            DB::table('notifications')->insert(['user_id' => $user->id, 'title' => 'Pengumuman baru', 'body' => 'Informasi', 'subject_type' => 'announcement', 'subject_id' => $index % 2 === 0 ? $announcement->id : null, 'created_at' => now(), 'updated_at' => now()]);
+        }
+        DB::table('notifications')->insert(['user_id' => $other->id, 'title' => 'Privat', 'body' => 'Milik pengguna lain', 'subject_type' => null, 'created_at' => now(), 'updated_at' => now()]);
+
+        $this->withToken($user->createToken('mobile')->plainTextToken)->getJson('/api/v1/notifications')->assertOk()
+            ->assertJsonCount(20, 'data')->assertJsonPath('total', 21)->assertJsonPath('last_page', 2)
+            ->assertJsonMissing(['body' => 'Milik pengguna lain'])->assertJsonMissing(['title' => 'Pengumuman baru']);
+        $this->getJson('/api/v1/notifications?page=2')->assertOk()->assertJsonCount(1, 'data')
+            ->assertJsonPath('total', 21)->assertJsonPath('data.0.id', $first);
     }
 }

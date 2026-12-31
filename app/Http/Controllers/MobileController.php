@@ -32,6 +32,7 @@ use App\Services\WorkCalendarService;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Contracts\Pagination\Paginator;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -601,16 +602,24 @@ class MobileController extends Controller
 
     public function notifications(Request $r): LengthAwarePaginator
     {
-        $notifications = DB::table('notifications')->where('user_id', $r->user()->id)->orderByDesc('id')->paginate(20);
+        $employee = Employee::where('user_id', $r->user()->id)->where('active', true)->first(['id', 'office_id']);
+        $notifications = DB::table('notifications')->where('user_id', $r->user()->id)
+            ->where(function (Builder $query) use ($employee): void {
+                $query->whereNull('subject_type')->orWhere('subject_type', '!=', 'announcement');
+                if ($employee !== null) {
+                    $query->orWhere(function (Builder $query) use ($employee): void {
+                        $query->where('subject_type', 'announcement')->whereIn('subject_id',
+                            Announcement::select('id')->where(fn ($query) => $query->whereNull('office_id')->orWhere('office_id', $employee->office_id))
+                        );
+                    });
+                }
+            })->orderByDesc('id')->paginate(20);
         $announcementIds = $notifications->getCollection()->where('subject_type', 'announcement')->pluck('subject_id')->filter()->unique();
         $announcements = collect();
-        if ($announcementIds->isNotEmpty()) {
-            $employee = Employee::where('user_id', $r->user()->id)->where('active', true)->first(['id', 'office_id']);
-            if ($employee !== null) {
-                $announcements = Announcement::whereIn('id', $announcementIds)
-                    ->where(fn ($query) => $query->whereNull('office_id')->orWhere('office_id', $employee->office_id))
-                    ->get(['id', 'title', 'body'])->keyBy('id');
-            }
+        if ($announcementIds->isNotEmpty() && $employee !== null) {
+            $announcements = Announcement::whereIn('id', $announcementIds)
+                ->where(fn ($query) => $query->whereNull('office_id')->orWhere('office_id', $employee->office_id))
+                ->get(['id', 'title', 'body'])->keyBy('id');
         }
 
         return $notifications->through(function (object $notification) use ($announcements): object {

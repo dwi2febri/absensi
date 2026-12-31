@@ -18,7 +18,7 @@ class MobileNotificationTimestampTest extends TestCase
         return DB::table('notifications')->insertGetId([
             'user_id' => $user->id, 'title' => 'Pengumuman baru', 'body' => 'Informasi',
             'created_at' => '2026-12-31 17:59:59', 'updated_at' => '2026-12-31 18:00:01',
-            'event_type' => 'announcement.published', 'subject_type' => 'announcement', 'subject_id' => 42,
+            'event_type' => 'general', 'subject_type' => null, 'subject_id' => null,
             ...$timestamps,
         ]);
     }
@@ -38,8 +38,8 @@ class MobileNotificationTimestampTest extends TestCase
             ->assertJsonPath('data.0.read_at', null)
             ->assertJsonPath('data.0.push_requested_at', '2026-12-31T18:00:02+00:00')
             ->assertJsonPath('data.0.push_prepared_at', '2026-12-31T18:00:03+00:00')
-            ->assertJsonPath('data.0.event_type', 'announcement.published')
-            ->assertJsonPath('data.0.subject_id', 42);
+            ->assertJsonPath('data.0.event_type', 'general')
+            ->assertJsonPath('data.0.subject_id', null);
         $this->assertSame('2027-01-01 00:59:59', CarbonImmutable::parse($response->json('data.0.created_at'))->setTimezone('Asia/Jakarta')->format('Y-m-d H:i:s'));
         $this->assertDatabaseHas('notifications', ['id' => $id, 'created_at' => '2026-12-31 17:59:59', 'updated_at' => '2026-12-31 18:00:01', 'read_at' => null]);
     }
