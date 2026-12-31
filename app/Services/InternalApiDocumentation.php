@@ -2,6 +2,8 @@
 
 namespace App\Services;
 
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
 
 class InternalApiDocumentation
@@ -57,7 +59,48 @@ class InternalApiDocumentation
         }
         usort($endpoints, fn (array $left, array $right): int => [$left['group'], $left['path'], $left['method']] <=> [$right['group'], $right['path'], $right['method']]);
 
-        return ['endpoints' => $endpoints, 'schemas' => $spec['components']['schemas'] ?? []];
+        $dates = $this->firstSeenDates(array_column($endpoints, 'id'));
+        $days = (int) app(ApplicationSettings::class)->values()['internal_api_new_days'];
+        $now = CarbonImmutable::now('Asia/Jakarta');
+        foreach ($endpoints as &$endpoint) {
+            $introduced = $dates[$endpoint['id']] ?? null;
+            $expires = $introduced !== null ? CarbonImmutable::parse($introduced)->addDays($days) : null;
+            $endpoint['introduced_at'] = $introduced;
+            $endpoint['new_until'] = $days > 0 ? $expires?->toIso8601String() : null;
+            $endpoint['is_new'] = $days > 0 && $introduced !== null && $now->greaterThanOrEqualTo(CarbonImmutable::parse($introduced)) && $now->lessThan($expires);
+        }
+        unset($endpoint);
+
+        return ['endpoints' => $endpoints, 'newDays' => $days, 'schemas' => $spec['components']['schemas'] ?? []];
+    }
+
+    /**
+     * @param  list<string>  $ids
+     * @return array<string, string|null>
+     */
+    private function firstSeenDates(array $ids): array
+    {
+        $key = 'internal_api_endpoint_dates';
+        $stored = DB::table('application_settings')->where('key', $key)->value('value');
+        $dates = $stored !== null ? json_decode($stored, true, flags: JSON_THROW_ON_ERROR) : array_fill_keys(config('internal-api.existing_endpoints', []), null);
+        if ($stored !== null && array_diff($ids, array_keys($dates)) === []) {
+            return $dates;
+        }
+
+        return DB::transaction(function () use ($ids, $key, $dates): array {
+            DB::table('application_settings')->insertOrIgnore(['key' => $key, 'value' => json_encode($dates, JSON_THROW_ON_ERROR), 'created_at' => now(), 'updated_at' => now()]);
+            $stored = DB::table('application_settings')->where('key', $key)->lockForUpdate()->value('value');
+            $dates = json_decode($stored, true, flags: JSON_THROW_ON_ERROR);
+            $newIds = array_diff($ids, array_keys($dates));
+            foreach ($newIds as $id) {
+                $dates[$id] = CarbonImmutable::now('Asia/Jakarta')->toIso8601String();
+            }
+            if ($newIds !== []) {
+                DB::table('application_settings')->where('key', $key)->update(['value' => json_encode($dates, JSON_THROW_ON_ERROR), 'updated_at' => now()]);
+            }
+
+            return $dates;
+        });
     }
 
     /** @return array<string, mixed> */

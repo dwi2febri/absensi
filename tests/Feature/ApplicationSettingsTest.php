@@ -13,6 +13,26 @@ class ApplicationSettingsTest extends TestCase
 {
     use LazilyRefreshDatabase;
 
+    public function test_internal_api_new_badge_days_can_be_configured_and_validated_by_global_managers(): void
+    {
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $values = ['token_days' => 60, 'theme_colors' => ['#087D81'], 'login_colors' => ['#DFEDF7']];
+        $this->assertSame(14, app(ApplicationSettings::class)->values()['internal_api_new_days']);
+        foreach ([30, 0, 3650] as $days) {
+            $this->actingAs($admin)->put('/admin/settings/application', [...$values, 'internal_api_new_days' => $days])->assertSessionHasNoErrors();
+            $this->assertSame($days, app(ApplicationSettings::class)->values()['internal_api_new_days']);
+        }
+        foreach ([-1, 3651, 1.5, 'invalid', null] as $days) {
+            $this->put('/admin/settings/application', [...$values, 'internal_api_new_days' => $days])->assertSessionHasErrors('internal_api_new_days');
+            $this->assertSame(3650, app(ApplicationSettings::class)->values()['internal_api_new_days']);
+        }
+        $this->put('/admin/settings/application', $values)->assertSessionHasNoErrors();
+        $this->assertSame(3650, app(ApplicationSettings::class)->values()['internal_api_new_days']);
+        $restricted = User::factory()->create(['role' => 'admin_sdm', 'all_offices' => false]);
+        $this->actingAs($restricted)->put('/admin/settings/application', [...$values, 'internal_api_new_days' => 1])->assertForbidden();
+        $this->assertSame(3650, app(ApplicationSettings::class)->values()['internal_api_new_days']);
+    }
+
     public function test_mobile_login_uses_sixty_days_by_default(): void
     {
         $this->travelTo(now()->startOfSecond());

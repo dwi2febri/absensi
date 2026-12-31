@@ -564,6 +564,7 @@ class AdminController extends Controller
         $values = $request->validate([
             'token_days' => 'required|integer|between:1,3650',
             'attendance_cutoff_day' => 'sometimes|required|integer|between:1,31',
+            'internal_api_new_days' => 'sometimes|required|integer|between:0,3650',
             'theme_colors' => 'required|array|list|min:1|max:3',
             'theme_colors.*' => ['required', 'string', 'regex:/^#[0-9a-fA-F]{6}$/'],
             'login_colors' => 'required|array|list|min:1|max:3',

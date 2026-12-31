@@ -7,7 +7,9 @@ use App\Models\Employee;
 use App\Models\Office;
 use App\Models\Shift;
 use App\Models\User;
+use App\Services\ApplicationSettings;
 use App\Services\AttendanceBreakdown;
+use App\Services\InternalApiDocumentation;
 use App\Services\ReportService;
 use App\Services\SemarDataApi;
 use App\Services\WorkCalendarService;
@@ -96,6 +98,54 @@ class SemarDataApiTest extends TestCase
         $checkIn = $catalog->firstWhere('id', 'POST /attendance/check-in');
         $this->assertArrayHasKey('Idempotency-Key', $checkIn['headers']);
         $this->assertArrayHasKey('requestBody', $checkIn);
+    }
+
+    public function test_new_internal_endpoint_badge_expires_without_resetting_its_first_seen_date(): void
+    {
+        $this->withoutVite();
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $this->actingAs($admin)->get('/admin/api-docs')->assertInertia(fn (Assert $page) => $page
+            ->where('data.internalApi.newDays', 14)
+            ->where('data.internalApi.endpoints', fn ($items): bool => collect($items)->every(fn ($item): bool => ! $item['is_new'])));
+        Route::get('api/v1/testing/new-feature', fn (): array => [])->middleware('auth:sanctum');
+
+        $read = fn () => $this->get('/admin/api-docs')->assertOk()->original->getData()['page']['props']['data']['internalApi']['endpoints'];
+        $entry = collect($read())->firstWhere('id', 'GET /testing/new-feature');
+        $this->assertTrue($entry['is_new']);
+        $this->assertSame('GET /testing/new-feature', $entry['summary']);
+        $introduced = $entry['introduced_at'];
+        $this->travelTo(CarbonImmutable::parse($introduced)->addDays(14)->subSecond());
+        $entry = collect($read())->firstWhere('id', 'GET /testing/new-feature');
+        $this->assertTrue($entry['is_new']);
+        $this->assertSame($introduced, $entry['introduced_at']);
+        $this->travelTo(CarbonImmutable::parse($introduced)->addDays(14));
+        $entry = collect($read())->firstWhere('id', 'GET /testing/new-feature');
+        $this->assertFalse($entry['is_new']);
+        $this->assertSame($introduced, $entry['introduced_at']);
+
+        app(ApplicationSettings::class)->save($admin, ['internal_api_new_days' => 30]);
+        $this->assertTrue(collect($read())->firstWhere('id', 'GET /testing/new-feature')['is_new']);
+        app(ApplicationSettings::class)->save($admin, ['internal_api_new_days' => 0]);
+        $entry = collect($read())->firstWhere('id', 'GET /testing/new-feature');
+        $this->assertFalse($entry['is_new']);
+        $this->assertNull($entry['new_until']);
+        $this->assertSame($introduced, $entry['introduced_at']);
+    }
+
+    public function test_internal_endpoint_registry_tracks_each_method_and_retains_dates_after_route_reappears(): void
+    {
+        $documentation = app(InternalApiDocumentation::class);
+        Route::match(['GET', 'POST'], 'api/v1/testing/multi-method', fn (): array => []);
+
+        $items = collect($documentation->documentation()['endpoints']);
+
+        $this->assertTrue($items->firstWhere('id', 'GET /testing/multi-method')['is_new']);
+        $this->assertTrue($items->firstWhere('id', 'POST /testing/multi-method')['is_new']);
+        $introduced = $items->firstWhere('id', 'POST /testing/multi-method')['introduced_at'];
+        $stored = DB::table('application_settings')->where('key', 'internal_api_endpoint_dates')->value('value');
+        $this->travelTo(CarbonImmutable::parse($introduced)->addDays(20));
+        $this->assertFalse(collect($documentation->documentation()['endpoints'])->firstWhere('id', 'POST /testing/multi-method')['is_new']);
+        $this->assertSame($stored, DB::table('application_settings')->where('key', 'internal_api_endpoint_dates')->value('value'));
     }
 
     public function test_admin_can_issue_read_only_expiring_token_and_revoke_only_their_own_token(): void
