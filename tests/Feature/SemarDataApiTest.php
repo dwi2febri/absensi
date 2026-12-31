@@ -17,6 +17,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Route;
 use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
 
@@ -56,6 +57,45 @@ class SemarDataApiTest extends TestCase
         $this->actingAs(User::factory()->create(['role' => 'pegawai']))->get('/admin/api-docs')->assertForbidden();
         $monitor = User::factory()->create(['role' => 'admin']);
         $this->actingAs($monitor)->get('/admin/api-docs')->assertInertia(fn (Assert $page) => $page->where('data.canManageTokens', false)->has('data.tokens', 0));
+    }
+
+    public function test_internal_documentation_covers_active_mobile_methods_and_preserves_authentication_contract(): void
+    {
+        $this->withoutVite();
+        $admin = User::factory()->create(['role' => 'super_admin']);
+
+        $response = $this->actingAs($admin)->get('/admin/api-docs');
+
+        $response->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->has('data.internalApi.endpoints')
+            ->has('data.internalApi.schemas.Login'));
+        $catalog = collect($response->original->getData()['page']['props']['data']['internalApi']['endpoints']);
+        $this->assertSame($catalog->count(), $catalog->pluck('id')->unique()->count());
+        foreach (Route::getRoutes() as $route) {
+            if (! str_starts_with($route->uri(), 'api/v1/') || str_starts_with($route->uri(), 'api/v1/reports/')) {
+                continue;
+            }
+            $paths = $route->uri() === 'api/v1/attendance/{action}' ? ['api/v1/attendance/check-in', 'api/v1/attendance/check-out'] : [$route->uri()];
+            foreach ($paths as $path) {
+                foreach (array_diff($route->methods(), ['HEAD', 'OPTIONS']) as $method) {
+                    $entry = $catalog->first(fn (array $endpoint): bool => $endpoint['path'] === '/'.$path && $endpoint['method'] === $method);
+                    $this->assertNotNull($entry, $method.' '.$path.' missing from internal documentation');
+                    $this->assertSame(in_array('auth:sanctum', $route->gatherMiddleware(), true), $entry['authenticated']);
+                    $this->assertNotEmpty($entry['responses']);
+                }
+            }
+        }
+        $login = $catalog->firstWhere('id', 'POST /auth/login');
+        $this->assertStringContainsString('SSO', $login['description']);
+        $this->assertArrayNotHasKey('Authorization', $login['headers']);
+        $this->assertArrayHasKey('device', $login['requestBody']['content']['application/json']['schema']['properties']);
+        $agenda = $catalog->firstWhere('id', 'DELETE /calendar/agenda/{entry}');
+        $this->assertArrayHasKey('204', $agenda['responses']);
+        $this->assertSame('Bearer TOKEN_LOGIN_PEGAWAI', $agenda['headers']['Authorization']);
+        $this->assertNull($agenda['requestBody']);
+        $checkIn = $catalog->firstWhere('id', 'POST /attendance/check-in');
+        $this->assertArrayHasKey('Idempotency-Key', $checkIn['headers']);
+        $this->assertArrayHasKey('requestBody', $checkIn);
     }
 
     public function test_admin_can_issue_read_only_expiring_token_and_revoke_only_their_own_token(): void

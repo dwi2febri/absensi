@@ -42,6 +42,7 @@ class SemarDataApi
         $legend = AttendanceBreakdown::legend();
 
         $documentation = [
+            'internalApi' => app(InternalApiDocumentation::class)->documentation(),
             'offices' => Access::scope(Office::query(), $user, 'id')->orderBy('name')->get(['id', 'code', 'name']),
             'rateLimit' => $this->requestsPerMinute(),
             'canConfigureRateLimit' => Access::admin($user) && Access::global($user),

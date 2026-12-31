@@ -1,0 +1,41 @@
+import {useState} from 'react';
+import {BookOpen, Copy, Search, ShieldCheck} from 'lucide-react';
+import {DataTable} from './components';
+import '../css/api-documentation.css';
+
+type Schema = {type?: string; format?: string; description?: string; required?: string[]; properties?: Record<string, Schema>; items?: Schema; enum?: unknown[]; $ref?: string; [key: string]: unknown};
+type Parameter = {name: string; in: string; required?: boolean; description?: string; schema?: Schema};
+type Content = Record<string, {schema?: Schema}>;
+type Endpoint = {id: string; method: string; path: string; group: string; summary: string; description: string; authenticated: boolean; headers: Record<string, string>; limits: string[]; parameters: Parameter[]; requestBody?: {required?: boolean; content: Content} | null; responses: Record<string, {description: string; content?: Content}>};
+export type InternalApiCatalog = {endpoints: Endpoint[]; schemas: Record<string, Schema>};
+
+const groups: Record<string, string> = {auth: 'Login & SSO', me: 'Profil pegawai', face: 'Registrasi wajah', devices: 'Perangkat', attendance: 'Absensi & riwayat', requests: 'Pengajuan', reimbursements: 'Klaim', calendar: 'Kalender & agenda', directory: 'Direktori pegawai', home: 'Banner beranda', documents: 'Dokumen', announcements: 'Pengumuman', notifications: 'Notifikasi', payslips: 'Slip gaji', android: 'Pembaruan APK', support: 'Bantuan'};
+
+function resolve(schema: Schema, schemas: Record<string, Schema>): Schema {
+    const name = schema.$ref?.replace('#/components/schemas/', '');
+    return name && schemas[name] ? schemas[name] : schema;
+}
+
+function SchemaView({schema, schemas}: {schema: Schema; schemas: Record<string, Schema>}) {
+    const definition = resolve(schema, schemas);
+    const fields = Object.entries(definition.properties ?? {});
+    return <div className="grid min-w-0 gap-3">{fields.length > 0 && <DataTable headers={['Field', 'Tipe', 'Wajib', 'Keterangan']} empty={false}>{fields.map(([name, field]) => {
+        const value = resolve(field, schemas);
+        return <tr key={name}><td><code>{name}</code></td><td>{value.type ?? (value.oneOf ? 'oneOf' : 'object')}{value.format ? ` (${value.format})` : ''}</td><td>{definition.required?.includes(name) ? 'Ya' : 'Tidak'}</td><td>{value.description ?? (value.enum ? value.enum.join(' / ') : '-')}</td></tr>;
+    })}</DataTable>}<details><summary>Skema lengkap{schema.$ref ? ` - ${schema.$ref.split('/').pop()}` : ''}</summary><pre className="api-code api-response">{JSON.stringify(definition, null, 2)}</pre></details></div>;
+}
+
+export default function InternalApiDocumentation({catalog}: {catalog: InternalApiCatalog}) {
+    const [selectedId, setSelectedId] = useState('POST /auth/login');
+    const [query, setQuery] = useState('');
+    const [method, setMethod] = useState('all');
+    const [copied, setCopied] = useState(false);
+    const endpoints = catalog.endpoints.filter(item => (method === 'all' || item.method === method) && `${item.summary} ${item.path} ${groups[item.group] ?? item.group}`.toLowerCase().includes(query.toLowerCase()));
+    const selected = endpoints.find(item => item.id === selectedId) ?? endpoints[0];
+    const grouped = [...new Set(catalog.endpoints.map(item => item.group))].map(key => ({key, label: groups[key] ?? key, items: endpoints.filter(item => item.group === key)})).filter(group => group.items.length);
+    const methods = [...new Set(catalog.endpoints.map(item => item.method))].sort();
+    return <div className="api-docs-layout api-internal-layout">
+        <aside className="panel api-docs-nav"><div className="panel-heading"><div><h2><BookOpen size={19}/>API internal</h2><p className="muted">PWA & APK - {catalog.endpoints.length} operasi</p></div></div><div className="api-internal-filters"><label className="api-internal-search"><Search size={16}/><input aria-label="Cari API internal" placeholder="Cari endpoint..." value={query} onChange={event => setQuery(event.target.value)}/></label><label>Metode<select aria-label="Metode API internal" value={method} onChange={event => setMethod(event.target.value)}><option value="all">Semua metode</option>{methods.map(item => <option key={item}>{item}</option>)}</select></label></div><nav aria-label="Endpoint API internal">{grouped.map(group => <div key={group.key}><h3 className="api-internal-group">{group.label}</h3>{group.items.map(item => <button type="button" key={item.id} aria-current={selected?.id === item.id ? 'true' : undefined} className={`api-docs-endpoint ${selected?.id === item.id ? 'selected' : ''}`} onClick={() => {setSelectedId(item.id); setCopied(false);}}><span className={`api-method api-method-${item.method.toLowerCase()}`}>{item.method}</span><span>{item.summary}</span></button>)}</div>)}</nav>{!endpoints.length && <p className="p-4 muted" role="status">Tidak ada endpoint yang cocok.</p>}</aside>
+        <div className="api-docs-content">{selected ? <section className="panel" aria-label="Detail API internal"><div className="panel-heading"><div><h2>{selected.summary}</h2><p className="muted">{groups[selected.group] ?? selected.group}</p></div><ShieldCheck size={23}/></div><div className="api-docs-body"><div className="api-endpoint"><div className="flex min-w-0 flex-wrap items-center gap-3"><span className={`api-method api-method-${selected.method.toLowerCase()}`}>{selected.method}</span><code>{selected.path}</code></div><button type="button" className="secondary" onClick={async () => {try {await navigator.clipboard.writeText(`${selected.method} ${window.location.origin}${selected.path}`); setCopied(true);} catch {setCopied(false);}}}><Copy size={15}/>{copied ? 'Tersalin' : 'Salin endpoint'}</button></div><p>{selected.description}</p><div className="info-line">{selected.authenticated ? 'Memerlukan token login pegawai aktif. Token integrasi API eksternal tidak dapat digunakan untuk API mobile.' : 'Endpoint tanpa Bearer token. Validasi dan pembatasan permintaan tetap berlaku.'}</div><h3 className="font-semibold">Header request</h3><pre className="api-code">{Object.entries(selected.headers).map(([name, value]) => `${name}: ${value}`).join('\n')}</pre>{selected.limits.length > 0 && <p className="muted">Pembatasan route: {selected.limits.map(value => value.replace('throttle:', '')).join(' / ')}. Format angka: permintaan, menit; batas khusus berlaku bersama batas umum.</p>}<h3 className="font-semibold">Parameter URL & query</h3>{selected.parameters.length ? <DataTable headers={['Parameter', 'Lokasi', 'Wajib', 'Tipe', 'Keterangan']} empty={false}>{selected.parameters.map(item => <tr key={`${item.in}-${item.name}`}><td><code>{item.name}</code></td><td>{item.in}</td><td>{item.required ? 'Ya' : 'Tidak'}</td><td>{item.schema?.type ?? 'string'}</td><td>{item.description ?? item.schema?.description ?? '-'}</td></tr>)}</DataTable> : <p className="muted">Tidak ada parameter URL atau query yang didokumentasikan.</p>}<h3 className="font-semibold">Body request</h3>{selected.requestBody ? Object.entries(selected.requestBody.content).map(([media, content]) => <div className="grid min-w-0 gap-3" key={media}><strong className="text-sm">{media}</strong>{content.schema && <SchemaView schema={content.schema} schemas={catalog.schemas}/>}</div>) : <p className="muted">Tidak memerlukan body request.</p>}<h3 className="font-semibold">Respons</h3>{Object.entries(selected.responses).map(([status, response]) => <details key={status} className="api-internal-response" open={Number(status) < 300}><summary><span className={`badge ${Number(status) < 300 ? 'green' : 'amber'}`}>{status}</span> {response.description}</summary>{Object.entries(response.content ?? {}).map(([media, content]) => <div className="grid min-w-0 gap-3" key={media}><strong className="text-sm">{media}</strong>{content.schema && <SchemaView schema={content.schema} schemas={catalog.schemas}/>}</div>)}</details>)}<details><summary>Referensi skema data</summary><p className="muted">Nama $ref pada skema mengacu ke definisi berikut.</p><pre className="api-code api-response">{JSON.stringify(catalog.schemas, null, 2)}</pre></details></div></section> : <section className="panel p-6"><p className="muted">Ubah pencarian atau pilihan metode untuk melihat endpoint.</p></section>}</div>
+    </div>;
+}
