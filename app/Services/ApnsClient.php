@@ -11,8 +11,9 @@ class ApnsClient
     public function __construct(private ApnsProviderToken $provider) {}
 
     /** @return array{sent: bool, invalid: bool, reason: ?string} */
-    public function send(string $token, string $environment, string $deliveryId, int $notificationId): array
+    public function send(string $token, string $environment, string $deliveryId, int $notificationId, string $eventType = 'general'): array
     {
+        $alert = app(ActivityNotifications::class)->alert($eventType);
         $host = $environment === 'production' ? 'api.push.apple.com' : 'api.sandbox.push.apple.com';
         try {
             $response = Http::withOptions(['version' => '2.0'])->withToken($this->provider->token())
@@ -20,8 +21,8 @@ class ApnsClient
                     'apns-topic' => config('services.apns.bundle_id'), 'apns-push-type' => 'alert',
                     'apns-priority' => '10', 'apns-id' => $deliveryId, 'apns-collapse-id' => $deliveryId,
                 ])->connectTimeout(3)->timeout(10)->post('https://'.$host.'/3/device/'.$token, [
-                    'aps' => ['alert' => ['title' => 'Informasi SEMAR', 'body' => 'Ada pembaruan pengajuan. Buka SEMAR untuk melihat detail.'], 'sound' => 'default'],
-                    'notification_id' => (string) $notificationId,
+                    'aps' => ['alert' => $alert, 'sound' => 'default'],
+                    'notification_id' => (string) $notificationId, 'event_type' => $eventType,
                 ]);
         } catch (ConnectionException) {
             throw new RuntimeException('APNs connection unavailable.');

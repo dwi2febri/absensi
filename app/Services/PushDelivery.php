@@ -47,6 +47,7 @@ class PushDelivery
 
             }
         });
+        DB::table('notifications')->where('id', $notificationId)->whereNotNull('push_requested_at')->update(['push_prepared_at' => now()]);
     }
 
     public function dispatchPending(?int $notificationId = null): void
@@ -57,6 +58,12 @@ class PushDelivery
         $connection = config('services.apns.queue_connection');
         if (! in_array(config('queue.connections.'.$connection.'.driver'), ['database', 'redis', 'sqs', 'beanstalkd'], true)) {
             throw new \RuntimeException('APNs requires an asynchronous queue connection.');
+        }
+        if ($notificationId === null) {
+            DB::table('notifications')->whereNotNull('push_requested_at')->whereNull('push_prepared_at')
+                ->orderBy('id')->limit(500)->get(['id'])->each(function ($notification): void {
+                    $this->enqueue((int) $notification->id);
+                });
         }
         DB::table('push_deliveries')->whereNull('sent_at')
             ->when($notificationId !== null, fn ($query) => $query->where('notification_id', $notificationId))

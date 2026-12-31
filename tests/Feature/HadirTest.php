@@ -530,6 +530,8 @@ class HadirTest extends TestCase
         $this->assertDatabaseCount('attendance_events', 2);
         $this->assertDatabaseHas('attendance_events', ['action' => 'check-in', 'accuracy_m' => 1000]);
         $this->assertDatabaseHas('attendance_events', ['action' => 'check-out', 'accuracy_m' => 1000]);
+        $this->assertDatabaseHas('notifications', ['user_id' => $user->id, 'event_type' => 'attendance.check-in']);
+        $this->assertDatabaseHas('notifications', ['user_id' => $user->id, 'event_type' => 'attendance.check-out']);
     }
 
     public function test_accuracy_never_expands_the_radius_configured_by_the_admin(): void

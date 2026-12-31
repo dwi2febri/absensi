@@ -330,6 +330,10 @@ class AttendanceService
             DB::table('attendance_challenges')->where('id', $challenge->id)->update(['used_at' => $now]);
             DB::table('face_verification_attempts')->insert(['employee_id' => $employee->id, 'challenge_id' => $challenge->id, 'outcome' => 'passed', 'created_at' => $now, 'updated_at' => $now]);
 
+            if ($employee->user_id) {
+                app(ActivityNotifications::class)->send($employee->user_id, 'attendance.'.$action, $action === 'check-in' ? 'Clock In berhasil' : 'Clock Out berhasil', 'Absensi berhasil dicatat. Buka riwayat kehadiran untuk melihat detail.', 'attendance', $event->id, 'attendance:'.$event->id);
+            }
+
             return ['transaction_id' => $event->id, 'status' => $session->status, 'server_time' => $now->toIso8601String(), 'matched_location' => $event->location_snapshot, 'distance_m' => (float) $event->distance_m, 'attendance_session' => $session->toArray()];
         }, 3);
     }

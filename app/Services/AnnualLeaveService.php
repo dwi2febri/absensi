@@ -142,6 +142,9 @@ class AnnualLeaveService
                 throw ValidationException::withMessages(['days' => 'Jatah tidak boleh kurang dari '.$used.' hari cuti yang sudah digunakan.']);
             }
             DB::table('leave_balances')->where('id', $balance->id)->update(['granted_days' => $days, 'days' => $days - $used, 'grant_overridden' => true, 'updated_at' => now()]);
+            if ($employee->user_id && (int) $balance->granted_days !== $days) {
+                app(ActivityNotifications::class)->send($employee->user_id, 'leave.balance_changed', 'Saldo cuti diperbarui', 'Admin memperbarui jatah cuti Anda. Buka SEMAR untuk melihat detail.');
+            }
             Access::audit($actor, 'leave.balance', (string) $employee->id, ['year' => $year, 'leave_type_id' => $typeId, 'before' => ['granted_days' => $balance->granted_days, 'remaining_days' => $balance->days], 'after' => ['granted_days' => $days, 'remaining_days' => $days - $used]]);
         }, 3);
     }

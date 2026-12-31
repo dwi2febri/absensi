@@ -13,6 +13,7 @@ use App\Models\Employee;
 use App\Models\EmployeeDevice;
 use App\Models\EmployeeRequest;
 use App\Models\Office;
+use App\Services\ActivityNotifications;
 use App\Services\AnnualLeaveService;
 use App\Services\ApiError;
 use App\Services\ApplicationSettings;
@@ -157,6 +158,7 @@ class MobileController extends Controller
             $r->user()->forceFill(['password' => $data['password'], 'initial_password' => false])->save();
         }
         $r->user()->tokens()->where('id', '!=', $r->user()->currentAccessToken()->id)->delete();
+        app(ActivityNotifications::class)->send($r->user()->id, 'security.password_changed', 'Kata sandi diperbarui', 'Kata sandi akun Anda berhasil diperbarui.');
 
         return response()->noContent();
     }
@@ -227,9 +229,14 @@ class MobileController extends Controller
     public function revokeDevice(Request $r, EmployeeDevice $device): Response
     {
         abort_unless($device->employee_id === $this->employee($r)->id, 404);
+        $wasActive = $device->active;
         $device->update(['active' => false]);
         if (config('services.apns.enabled')) {
             DB::table('push_tokens')->where('user_id', $r->user()->id)->where('device_id', $device->device_id)->delete();
+        }
+
+        if ($wasActive) {
+            app(ActivityNotifications::class)->send($r->user()->id, 'security.device_revoked', 'Akses perangkat dicabut', 'Akses salah satu perangkat pada akun Anda dicabut.', 'device', $device->id);
         }
 
         return response()->noContent();
@@ -508,10 +515,17 @@ class MobileController extends Controller
     public function cancel(Request $r, EmployeeRequest $request): array
     {
         abort_unless($request->employee_id === $this->employee($r)->id, 404);
-        $changed = EmployeeRequest::where('id', $request->id)->where('status', 'submitted')->update(['status' => 'cancelled']);
-        if (! $changed) {
-            ApiError::fail('INVALID_TRANSITION', 'Hanya pengajuan menunggu yang dapat dibatalkan.', 409);
-        }
+        DB::transaction(function () use ($request, $r): void {
+            $changed = EmployeeRequest::where('id', $request->id)->where('status', 'submitted')->update(['status' => 'cancelled']);
+            if (! $changed) {
+                ApiError::fail('INVALID_TRANSITION', 'Hanya pengajuan menunggu yang dapat dibatalkan.', 409);
+            }
+            foreach (array_unique([$r->user()->id, $request->approver_id]) as $userId) {
+                if ($userId) {
+                    app(ActivityNotifications::class)->send($userId, 'request.cancelled', 'Pengajuan dibatalkan', 'Pengajuan #'.$request->id.' dibatalkan.', 'request', $request->id, 'request:'.$request->id.':cancelled');
+                }
+            }
+        });
 
         return ['data' => $request->fresh()];
     }

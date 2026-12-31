@@ -108,8 +108,7 @@ class RequestService
                 $data['details']['approval_flow'] = ['id' => $flow['id'], 'name' => $flow['name'], 'steps' => $flow['steps'], 'approver_ids' => array_map(fn (User $user) => $user->id, $flowApprovers), 'stage' => 0];
             }
             $request = EmployeeRequest::create(['employee_id' => $employee->id, 'office_id' => $officeId, 'approver_id' => $approver->id, 'type' => $data['type'], 'status' => 'submitted', 'start_date' => $data['start_date'], 'end_date' => $data['end_date'], 'reason' => $data['reason'], 'duration' => $duration, 'amount' => $data['amount'] ?? null, 'details' => $data['details'] ?? []]);
-            $notificationId = DB::table('notifications')->insertGetId(['user_id' => $approver->id, 'title' => 'Pengajuan baru', 'body' => $employee->name.' mengajukan '.$data['type'].'.', 'created_at' => now(), 'updated_at' => now()]);
-            app(PushDelivery::class)->schedule($notificationId);
+            app(ActivityNotifications::class)->send($approver->id, 'request.submitted', 'Pengajuan baru', $employee->name.' mengajukan '.$data['type'].'.', 'request', $request->id, 'request:'.$request->id.':submitted');
 
             return $request;
         });
@@ -182,6 +181,9 @@ class RequestService
                 return;
             }
             $request->update(['details' => [...$details, 'leave_type_id' => $leaveTypeId, 'leave_type_name' => $leaveType->name]]);
+            if ($request->employee->user_id) {
+                app(ActivityNotifications::class)->send($request->employee->user_id, 'request.leave_type_changed', 'Jenis cuti diperbarui', 'Jenis cuti pada pengajuan #'.$request->id.' diperbarui.', 'request', $request->id);
+            }
             Access::audit($actor, 'request.leave_type_changed', (string) $request->id, ['from_leave_type_id' => $before, 'to_leave_type_id' => $leaveTypeId]);
         }, 3);
     }
@@ -205,8 +207,7 @@ class RequestService
                 $details['approval_flow']['stage']++;
                 $request->update(['approver_id' => $next->id, 'details' => $details]);
                 DB::table('approval_actions')->insert(['employee_request_id' => $request->id, 'user_id' => $actor->id, 'decision' => $decision, 'note' => 'Tahap '.($stage + 1).' disetujui.'.($note ? ' '.$note : ''), 'created_at' => now(), 'updated_at' => now()]);
-                $notificationId = DB::table('notifications')->insertGetId(['user_id' => $next->id, 'title' => 'Persetujuan tahap berikutnya', 'body' => 'Pengajuan #'.$request->id.' menunggu persetujuan Anda.', 'created_at' => now(), 'updated_at' => now()]);
-                app(PushDelivery::class)->schedule($notificationId);
+                app(ActivityNotifications::class)->send($next->id, 'request.next_approval', 'Persetujuan tahap berikutnya', 'Pengajuan #'.$request->id.' menunggu persetujuan Anda.', 'request', $request->id, 'request:'.$request->id.':stage:'.$details['approval_flow']['stage']);
                 Access::audit($actor, 'request.stage_approved', (string) $request->id, ['stage' => $stage, 'next_approver_id' => $next->id, 'note' => $note]);
 
                 return $request;
@@ -233,8 +234,7 @@ class RequestService
             DB::table('approval_actions')->insert(['employee_request_id' => $request->id, 'user_id' => $actor->id, 'decision' => $decision, 'note' => $note, 'created_at' => now(), 'updated_at' => now()]);
             $userId = Employee::find($request->employee_id)->user_id;
             if ($userId) {
-                $notificationId = DB::table('notifications')->insertGetId(['user_id' => $userId, 'title' => 'Keputusan pengajuan', 'body' => 'Pengajuan #'.$request->id.' '.$decision.'.', 'created_at' => now(), 'updated_at' => now()]);
-                app(PushDelivery::class)->schedule($notificationId);
+                app(ActivityNotifications::class)->send($userId, 'request.'.$decision, 'Keputusan pengajuan', 'Pengajuan #'.$request->id.' '.$decision.'.', 'request', $request->id, 'request:'.$request->id.':'.$decision);
             }
             Access::audit($actor, 'request.'.$decision, (string) $request->id, ['note' => $note]);
 

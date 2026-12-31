@@ -3,6 +3,7 @@
 namespace App\Jobs;
 
 use App\Services\ApnsClient;
+use App\Services\NotificationBroadcasts;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
@@ -44,7 +45,7 @@ class SendPushNotification implements ShouldBeUnique, ShouldQueue
             && DB::table('employee_devices')->join('employees', 'employees.id', '=', 'employee_devices.employee_id')
                 ->where('employees.user_id', $token->user_id)->where('employees.active', true)
                 ->where('employee_devices.platform', 'ios')->where('employee_devices.device_id', $token->device_id)->where('employee_devices.active', true)->exists();
-        if (! $valid) {
+        if (! $valid || ! app(NotificationBroadcasts::class)->visibleTo($notification, (int) $token->user_id)) {
             DB::table('push_deliveries')->where('id', $this->deliveryId)->update(['status' => 'cancelled', 'updated_at' => now()]);
 
             return;
@@ -56,7 +57,7 @@ class SendPushNotification implements ShouldBeUnique, ShouldQueue
             return;
         }
         try {
-            $result = $client->send(Crypt::decryptString($token->token_encrypted), $token->environment, $delivery->uuid, $notification->id);
+            $result = $client->send(Crypt::decryptString($token->token_encrypted), $token->environment, $delivery->uuid, $notification->id, $notification->event_type ?? 'general');
             if ($result['invalid']) {
                 DB::table('push_tokens')->where('id', $token->id)->where('token_hash', $token->token_hash)->delete();
 

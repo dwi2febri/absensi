@@ -32,6 +32,7 @@ use App\Services\FaceEnrollmentService;
 use App\Services\FailedAccessAudit;
 use App\Services\HomeBanners;
 use App\Services\NationalHolidayService;
+use App\Services\NotificationBroadcasts;
 use App\Services\ReportService;
 use App\Services\RequestService;
 use App\Services\SemarDataApi;
@@ -1198,7 +1199,10 @@ class AdminController extends Controller
             abort_unless(Access::global($r->user()), 403);
         }
         $file = $r->file('file');
-        Document::create(['employee_id' => $data['employee_id'] ?? null, 'title' => $data['title'], 'office_id' => $data['office_id'] ?? null, 'path' => $file->store('documents', 'local'), 'original_name' => $file->getClientOriginalName(), 'uploaded_by' => $r->user()->id]);
+        DB::transaction(function () use ($data, $file, $r): void {
+            $document = Document::create(['employee_id' => $data['employee_id'] ?? null, 'title' => $data['title'], 'office_id' => $data['office_id'] ?? null, 'path' => $file->store('documents', 'local'), 'original_name' => $file->getClientOriginalName(), 'uploaded_by' => $r->user()->id]);
+            app(NotificationBroadcasts::class)->publish('document', $document->id);
+        });
 
         return back()->with('success', 'Dokumen diunggah ke penyimpanan privat.');
     }
@@ -1270,7 +1274,10 @@ class AdminController extends Controller
         } else {
             abort_unless(Access::global($r->user()), 403);
         }
-        Announcement::create([...$data, 'created_by' => $r->user()->id]);
+        DB::transaction(function () use ($data, $r): void {
+            $announcement = Announcement::create([...$data, 'created_by' => $r->user()->id]);
+            app(NotificationBroadcasts::class)->publish('announcement', $announcement->id);
+        });
 
         return back()->with('success', 'Pengumuman diterbitkan.');
     }

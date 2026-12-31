@@ -119,6 +119,7 @@ class MobileEmployeeAppTest extends TestCase
         $this->withToken($token)->putJson('/api/v1/me/password', ['current_password' => 'wrong', 'password' => 'New-password-123', 'password_confirmation' => 'New-password-123'])->assertUnprocessable();
         $this->withToken($token)->putJson('/api/v1/me/password', ['current_password' => 'Old-password-123', 'password' => 'New-password-123', 'password_confirmation' => 'New-password-123'])->assertNoContent();
         $this->assertTrue(Hash::check('New-password-123', $user->fresh()->password));
+        $this->assertDatabaseHas('notifications', ['user_id' => $user->id, 'event_type' => 'security.password_changed']);
         $this->assertDatabaseCount('personal_access_tokens', 1);
         $this->assertFalse($user->fresh()->initial_password);
     }
