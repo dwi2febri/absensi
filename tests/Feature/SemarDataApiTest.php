@@ -106,7 +106,7 @@ class SemarDataApiTest extends TestCase
         $admin = User::factory()->create(['role' => 'super_admin']);
         $this->actingAs($admin)->get('/admin/api-docs')->assertInertia(fn (Assert $page) => $page
             ->where('data.internalApi.newDays', 14)
-            ->where('data.internalApi.endpoints', fn ($items): bool => collect($items)->every(fn ($item): bool => ! $item['is_new'])));
+            ->where('data.internalApi.endpoints', fn ($items): bool => collect($items)->filter(fn ($item): bool => in_array($item['id'], config('internal-api.existing_endpoints'), true))->every(fn ($item): bool => ! $item['is_new'])));
         Route::get('api/v1/testing/new-feature', fn (): array => [])->middleware('auth:sanctum');
 
         $read = fn () => $this->get('/admin/api-docs')->assertOk()->original->getData()['page']['props']['data']['internalApi']['endpoints'];

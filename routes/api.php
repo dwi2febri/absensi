@@ -8,6 +8,7 @@ use App\Http\Controllers\EmployeeAgendaController;
 use App\Http\Controllers\EmployeePasswordRecoveryController;
 use App\Http\Controllers\HomeBannerController;
 use App\Http\Controllers\MobileController;
+use App\Http\Controllers\PushTokenController;
 use App\Http\Middleware\EnsureSemarDataTokenScope;
 use Illuminate\Support\Facades\Route;
 
@@ -50,6 +51,8 @@ Route::prefix('v1')->group(function () {
         Route::get('me/leave-balance', [MobileController::class, 'leaveBalance']);
         Route::get('me/schedule', [MobileController::class, 'schedule']);
         Route::match(['get', 'post'], 'devices', [MobileController::class, 'devices']);
+        Route::post('devices/push-token', [PushTokenController::class, 'store']);
+        Route::delete('devices/push-token', [PushTokenController::class, 'destroy']);
         Route::delete('devices/{device}', [MobileController::class, 'revokeDevice']);
         Route::post('attendance/challenges', [MobileController::class, 'challenge']);
         Route::post('attendance/location-failures', [MobileController::class, 'reportLocationFailure'])->middleware('throttle:10,1,location-failure:');

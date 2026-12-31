@@ -1,0 +1,31 @@
+import React from 'react';
+import {router} from '@inertiajs/react';
+import {Bell, RefreshCw} from 'lucide-react';
+
+export type ApnsStatus = {
+    enabled: boolean; tables_ready: boolean; key_readable: boolean; credentials_set: boolean;
+    bundle_id: string; queue_connection: string; queue_async: boolean; devices: number;
+    counts: Record<string, number>;
+    recent: {id: number; status: string; failure_reason: string | null; created_at: string; sent_at: string | null}[];
+};
+const labels: Record<string, string> = {pending: 'Menunggu', processing: 'Diproses', sent: 'Diterima APNs', failed: 'Gagal', cancelled: 'Dibatalkan'};
+export default function ApnsStatusPanel({status}: {status: ApnsStatus}) {
+    const checks = [
+        ['APNs dari konfigurasi server', status.enabled ? 'Aktif' : 'Nonaktif'],
+        ['Tabel database', status.tables_ready ? 'Tersedia' : 'Migration belum dijalankan'],
+        ['File key privat', status.key_readable ? 'Dapat dibaca' : 'Belum dapat dibaca'],
+        ['Key ID dan Team ID', status.credentials_set ? 'Terisi' : 'Belum lengkap'],
+        ['Bundle ID', status.bundle_id],
+        ['Koneksi antrean', `${status.queue_connection} (${status.queue_async ? 'asinkron' : 'perlu diperiksa'})`],
+    ];
+    return <section className="panel">
+        <div className="panel-heading"><div><h2><Bell size={20}/>Notifikasi iOS / APNs</h2><p>Pemantauan konfigurasi dan pengiriman notifikasi iOS.</p></div><button type="button" className="secondary" onClick={() => router.reload({only: ['data']})}><RefreshCw size={16}/>Perbarui</button></div>
+        <div className="settings-content">
+            <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{checks.map(([label, value]) => <div key={label} className="rounded-xl border border-slate-200 p-4"><dt className="text-sm text-slate-500">{label}</dt><dd className="mt-2 break-words font-semibold">{value}</dd></div>)}</dl>
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">{[['Perangkat terdaftar', status.devices], ['Menunggu / diproses', (status.counts.pending ?? 0) + (status.counts.processing ?? 0)], ['Diterima APNs', status.counts.sent ?? 0], ['Gagal', status.counts.failed ?? 0]].map(([label, value]) => <div key={label} className="rounded-xl bg-slate-50 p-4"><p className="text-sm text-slate-500">{label}</p><p className="mt-2 text-2xl font-semibold">{Number(value).toLocaleString('id-ID')}</p></div>)}</div>
+            <p className="muted">Konfigurasi dikelola melalui environment server. Worker antrean push dan scheduler harus tetap berjalan. Halaman ini tidak memeriksa proses worker secara langsung. Diterima APNs berarti Apple menerima pengiriman, bukan konfirmasi tampil di iPhone.</p>
+            <h3>25 pengiriman terbaru</h3>
+            {!status.recent.length ? <p className="muted">Belum ada riwayat pengiriman.</p> : <div className="overflow-x-auto"><table><thead><tr><th>ID</th><th>Status</th><th>Dibuat (waktu server)</th><th>Dikirim (waktu server)</th><th>Keterangan</th></tr></thead><tbody>{status.recent.map(item => <tr key={item.id}><td>#{item.id}</td><td>{labels[item.status] ?? item.status}</td><td>{item.created_at}</td><td>{item.sent_at ?? '-'}</td><td>{item.failure_reason ?? '-'}</td></tr>)}</tbody></table></div>}
+        </div>
+    </section>;
+}

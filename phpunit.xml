@@ -19,6 +19,7 @@
     </source>
     <php>
         <env name="APP_ENV" value="testing"/>
+        <env name="APNS_ENABLED" value="false" force="true"/>
         <env name="SIMPEG_DRIVER" value="http" force="true"/>
         <env name="EMPLOYEE_SSO_ENABLED" value="false" force="true"/>
         <env name="FACE_PHOTO_PYTHON" value="" force="true"/>

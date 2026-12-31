@@ -93,3 +93,5 @@ Artisan::command('leave:initialize {year?}', function (AnnualLeaveService $servi
 Schedule::command('leave:initialize')->yearlyOn(1, 1, '00:05')->timezone('Asia/Jakarta')->withoutOverlapping();
 
 Schedule::command('holidays:sync')->dailyAt('04:15')->timezone('Asia/Jakarta')->withoutOverlapping();
+
+Schedule::command('push:dispatch-pending')->everyMinute()->withoutOverlapping(5)->when(fn () => (bool) config('services.apns.enabled'));

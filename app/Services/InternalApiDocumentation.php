@@ -107,6 +107,7 @@ class InternalApiDocumentation
     private function supplement(string $path, string $method): array
     {
         $details = [
+            '/devices/push-token' => [$method === 'POST' ? 'Daftarkan token APNs iOS' : 'Cabut token APNs iOS', 'Khusus iOS; gunakan token login pegawai dan device_id perangkat iOS aktif milik akun. POST mendaftarkan atau merotasi token; DELETE mencabut binding sesi ini dan tetap tersedia saat APNs nonaktif. Android dan PWA tidak perlu memanggil endpoint ini.'],
             '/android/latest' => ['Rilis Android terbaru', 'Informasi pembaruan APK terbaru. Endpoint publik.'],
             '/android/releases/{release}/download' => ['Unduh APK', 'Mengunduh berkas APK rilis yang tersedia. Respons berupa berkas APK.'],
             '/support/contacts' => ['Kontak bantuan', 'Daftar kontak layanan bantuan yang diatur admin.'],
@@ -150,6 +151,7 @@ class InternalApiDocumentation
             }
         }
         $fields = match ($path) {
+            '/devices/push-token' => $method === 'POST' ? ['device_id' => 'ID perangkat iOS aktif, maksimal 100 karakter.', 'token' => 'Token APNs hex, 64-1024 karakter, bukan token login.', 'environment' => 'development untuk sandbox atau production untuk TestFlight/App Store.'] : ['device_id' => 'ID perangkat iOS milik sesi login.'],
             '/auth/login' => ['login' => 'ID pegawai SIMPEG saat SSO aktif; NIP untuk login lokal. Email tetap didukung untuk login lokal.', 'password' => 'Password akun, maksimal 128 karakter.'],
             '/auth/password/forgot' => ['email' => 'Email akun SSO, maksimal 254 karakter.'],
             '/auth/password/resend' => ['recovery_id' => 'ID pemulihan 64 karakter alfanumerik.'],
@@ -174,6 +176,13 @@ class InternalApiDocumentation
             if ($path === '/attendance/location-failures') {
                 $properties += ['latitude' => ['type' => 'number', 'minimum' => -90, 'maximum' => 90], 'longitude' => ['type' => 'number', 'minimum' => -180, 'maximum' => 180], 'accuracy_m' => ['type' => 'number', 'minimum' => 0]];
             }
+            if ($path === '/devices/push-token') {
+                $properties['device_id']['maxLength'] = 100;
+                if ($method === 'POST') {
+                    $properties['token'] += ['pattern' => '^(?:[a-fA-F0-9]{2}){32,512}$', 'minLength' => 64, 'maxLength' => 1024];
+                    $properties['environment']['enum'] = ['development', 'production'];
+                }
+            }
             $media = $path === '/me/photo' ? 'multipart/form-data' : 'application/json';
             if ($path === '/me/photo') {
                 $properties['attachment']['format'] = 'binary';
@@ -181,6 +190,7 @@ class InternalApiDocumentation
             $result['requestBody'] = ['required' => true, 'content' => [$media => ['schema' => ['type' => 'object', 'required' => $path === '/auth/login' ? ['password'] : array_keys($fields), 'properties' => $properties]]]];
         }
         $success = match (true) {
+            $path === '/devices/push-token' => $method === 'DELETE' ? ['204' => ['description' => 'Binding dicabut, tanpa body.']] : ['200' => ['description' => 'Token terdaftar. Body: {data: {registered: true}}.'], '503' => ['description' => 'Registrasi APNs belum diaktifkan.']],
             $path === '/calendar/agenda' && $method === 'POST' => ['201' => ['description' => 'Agenda dibuat. Body data berisi id, title, agenda_date, start_time, end_time, notes.']],
             $path === '/calendar/agenda/{entry}', $path === '/attendance/location-failures', $path === '/me/password' => ['204' => ['description' => 'Berhasil, tanpa body.']],
             str_starts_with($path, '/auth/password/') => ['200' => ['description' => $path === '/auth/password/forgot' ? 'Body {recovery_id: string}.' : 'Body {ok: true}.']],

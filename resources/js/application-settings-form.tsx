@@ -1,3 +1,4 @@
+import ApnsStatusPanel, {type ApnsStatus} from './apns-status-panel';
 import HomeBannerSettings, {type BannerSettings} from './home-banner-settings';
 import React, { useState, type ReactNode } from 'react';
 import { SelectControl } from './controls';
@@ -25,9 +26,9 @@ function ApkPasswordSettings() {
     </section>;
 }
 
-type SettingsTab = 'banners' | 'profile-art' | 'session' | 'api-docs' | 'cutoff' | 'appearance' | 'support' | 'apk' | 'simpeg' | 'api';
+type SettingsTab = 'banners' | 'profile-art' | 'session' | 'api-docs' | 'cutoff' | 'appearance' | 'support' | 'apk' | 'simpeg' | 'api' | 'apns';
 
-export default function ApplicationSettingsForm({settings, canEdit, simpeg, mobileApi}: {settings: Settings; canEdit: boolean; simpeg: ReactNode; mobileApi: ReactNode}) {
+export default function ApplicationSettingsForm({settings, canEdit, simpeg, mobileApi, apnsStatus}: {apnsStatus?: ApnsStatus | null; settings: Settings; canEdit: boolean; simpeg: ReactNode; mobileApi: ReactNode}) {
     const [activeTab, setActiveTab] = useState<SettingsTab>(settings.home_banners ? 'banners' : 'session');
     const tabs: {id: SettingsTab; label: string}[] = [
         ...(settings.home_banners ? [{id: 'banners' as const, label: 'Banner beranda PWA'}] : []),
@@ -39,6 +40,7 @@ export default function ApplicationSettingsForm({settings, canEdit, simpeg, mobi
         ...(canEdit ? [{id: 'apk' as const, label: 'Kata sandi APK'}] : []),
         {id: 'simpeg', label: 'Integrasi SIMPEG'},
         {id: 'api', label: 'API mobile & biometrik'},
+        ...(apnsStatus ? [{id: 'apns' as const, label: 'Notifikasi iOS / APNs'}] : []),
         {id: 'api-docs', label: 'Dokumentasi API'},
     ];
     const isApplicationTab = ['session', 'cutoff', 'appearance', 'support', 'api-docs', 'profile-art'].includes(activeTab);
@@ -122,5 +124,6 @@ export default function ApplicationSettingsForm({settings, canEdit, simpeg, mobi
     </form>
         <div {...panelProps('simpeg')}>{simpeg}</div>
         <div {...panelProps('api')}>{mobileApi}</div>
+        {apnsStatus && <div {...panelProps('apns')}><ApnsStatusPanel status={apnsStatus}/></div>}
     </>;
 }

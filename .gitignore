@@ -40,3 +40,7 @@ Thumbs.db
 
 /outputs/anti-fraud-banners-v2/
 /outputs/anti-fraud-banners-349x63/
+
+*.p8
+*.p12
+/storage/app/private/apns/

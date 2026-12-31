@@ -43,4 +43,13 @@ return [
         'ca_bundle' => env('EMPLOYEE_SSO_CA_BUNDLE'),
     ],
 
+    'apns' => [
+        'enabled' => (bool) env('APNS_ENABLED', false),
+        'key_id' => env('APNS_KEY_ID'),
+        'team_id' => env('APNS_TEAM_ID'),
+        'key_path' => env('APNS_KEY_PATH'),
+        'bundle_id' => env('APNS_BUNDLE_ID', 'co.id.bkkjateng.semar.ios'),
+        'queue_connection' => env('APNS_QUEUE_CONNECTION', 'database'),
+    ],
+
 ];

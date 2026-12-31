@@ -228,6 +228,9 @@ class MobileController extends Controller
     {
         abort_unless($device->employee_id === $this->employee($r)->id, 404);
         $device->update(['active' => false]);
+        if (config('services.apns.enabled')) {
+            DB::table('push_tokens')->where('user_id', $r->user()->id)->where('device_id', $device->device_id)->delete();
+        }
 
         return response()->noContent();
     }

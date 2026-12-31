@@ -1,0 +1,37 @@
+<?php
+
+namespace App\Services;
+
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+
+class ApnsStatus
+{
+    /** @return array<string, mixed> */
+    public function summary(): array
+    {
+        $tablesReady = Schema::hasTable('push_tokens') && Schema::hasTable('push_deliveries');
+        $connection = (string) config('services.apns.queue_connection');
+        $driver = config('queue.connections.'.$connection.'.driver');
+        $keyPath = config('services.apns.key_path');
+        $counts = $tablesReady ? DB::table('push_deliveries')->selectRaw('status, COUNT(*) AS total')->groupBy('status')->pluck('total', 'status')->all() : [];
+
+        return [
+            'enabled' => (bool) config('services.apns.enabled'),
+            'tables_ready' => $tablesReady,
+            'key_readable' => is_string($keyPath) && is_file($keyPath) && is_readable($keyPath),
+            'credentials_set' => (bool) (config('services.apns.key_id') && config('services.apns.team_id')),
+            'bundle_id' => config('services.apns.bundle_id'),
+            'queue_connection' => $connection,
+            'queue_async' => in_array($driver, ['database', 'redis', 'sqs', 'beanstalkd'], true),
+            'devices' => $tablesReady ? DB::table('push_tokens')->count() : 0,
+            'counts' => array_map('intval', $counts),
+            'recent' => $tablesReady ? DB::table('push_deliveries')->orderByDesc('id')->limit(25)
+                ->get(['id', 'status', 'failure_reason', 'created_at', 'sent_at'])->map(fn ($delivery): array => [
+                    'id' => $delivery->id, 'status' => $delivery->status,
+                    'failure_reason' => preg_match('/\A(?:APNsHTTP[0-9]{3}|RetriesExhausted)\z/', $delivery->failure_reason ?? '') ? $delivery->failure_reason : null,
+                    'created_at' => $delivery->created_at, 'sent_at' => $delivery->sent_at,
+                ])->all() : [],
+        ];
+    }
+}

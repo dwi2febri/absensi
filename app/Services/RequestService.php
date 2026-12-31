@@ -108,7 +108,8 @@ class RequestService
                 $data['details']['approval_flow'] = ['id' => $flow['id'], 'name' => $flow['name'], 'steps' => $flow['steps'], 'approver_ids' => array_map(fn (User $user) => $user->id, $flowApprovers), 'stage' => 0];
             }
             $request = EmployeeRequest::create(['employee_id' => $employee->id, 'office_id' => $officeId, 'approver_id' => $approver->id, 'type' => $data['type'], 'status' => 'submitted', 'start_date' => $data['start_date'], 'end_date' => $data['end_date'], 'reason' => $data['reason'], 'duration' => $duration, 'amount' => $data['amount'] ?? null, 'details' => $data['details'] ?? []]);
-            DB::table('notifications')->insert(['user_id' => $approver->id, 'title' => 'Pengajuan baru', 'body' => $employee->name.' mengajukan '.$data['type'].'.', 'created_at' => now(), 'updated_at' => now()]);
+            $notificationId = DB::table('notifications')->insertGetId(['user_id' => $approver->id, 'title' => 'Pengajuan baru', 'body' => $employee->name.' mengajukan '.$data['type'].'.', 'created_at' => now(), 'updated_at' => now()]);
+            app(PushDelivery::class)->schedule($notificationId);
 
             return $request;
         });
@@ -204,7 +205,8 @@ class RequestService
                 $details['approval_flow']['stage']++;
                 $request->update(['approver_id' => $next->id, 'details' => $details]);
                 DB::table('approval_actions')->insert(['employee_request_id' => $request->id, 'user_id' => $actor->id, 'decision' => $decision, 'note' => 'Tahap '.($stage + 1).' disetujui.'.($note ? ' '.$note : ''), 'created_at' => now(), 'updated_at' => now()]);
-                DB::table('notifications')->insert(['user_id' => $next->id, 'title' => 'Persetujuan tahap berikutnya', 'body' => 'Pengajuan #'.$request->id.' menunggu persetujuan Anda.', 'created_at' => now(), 'updated_at' => now()]);
+                $notificationId = DB::table('notifications')->insertGetId(['user_id' => $next->id, 'title' => 'Persetujuan tahap berikutnya', 'body' => 'Pengajuan #'.$request->id.' menunggu persetujuan Anda.', 'created_at' => now(), 'updated_at' => now()]);
+                app(PushDelivery::class)->schedule($notificationId);
                 Access::audit($actor, 'request.stage_approved', (string) $request->id, ['stage' => $stage, 'next_approver_id' => $next->id, 'note' => $note]);
 
                 return $request;
@@ -231,7 +233,8 @@ class RequestService
             DB::table('approval_actions')->insert(['employee_request_id' => $request->id, 'user_id' => $actor->id, 'decision' => $decision, 'note' => $note, 'created_at' => now(), 'updated_at' => now()]);
             $userId = Employee::find($request->employee_id)->user_id;
             if ($userId) {
-                DB::table('notifications')->insert(['user_id' => $userId, 'title' => 'Keputusan pengajuan', 'body' => 'Pengajuan #'.$request->id.' '.$decision.'.', 'created_at' => now(), 'updated_at' => now()]);
+                $notificationId = DB::table('notifications')->insertGetId(['user_id' => $userId, 'title' => 'Keputusan pengajuan', 'body' => 'Pengajuan #'.$request->id.' '.$decision.'.', 'created_at' => now(), 'updated_at' => now()]);
+                app(PushDelivery::class)->schedule($notificationId);
             }
             Access::audit($actor, 'request.'.$decision, (string) $request->id, ['note' => $note]);
 
