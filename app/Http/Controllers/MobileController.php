@@ -601,16 +601,33 @@ class MobileController extends Controller
 
     public function notifications(Request $r): LengthAwarePaginator
     {
-        return DB::table('notifications')->where('user_id', $r->user()->id)->orderByDesc('id')->paginate(20)
-            ->through(function (object $notification): object {
-                foreach (['created_at', 'updated_at', 'read_at', 'push_requested_at', 'push_prepared_at'] as $field) {
-                    if (isset($notification->{$field})) {
-                        $notification->{$field} = CarbonImmutable::parse($notification->{$field}, 'UTC')->utc()->toIso8601String();
-                    }
-                }
+        $notifications = DB::table('notifications')->where('user_id', $r->user()->id)->orderByDesc('id')->paginate(20);
+        $announcementIds = $notifications->getCollection()->where('subject_type', 'announcement')->pluck('subject_id')->filter()->unique();
+        $announcements = collect();
+        if ($announcementIds->isNotEmpty()) {
+            $employee = Employee::where('user_id', $r->user()->id)->where('active', true)->first(['id', 'office_id']);
+            if ($employee !== null) {
+                $announcements = Announcement::whereIn('id', $announcementIds)
+                    ->where(fn ($query) => $query->whereNull('office_id')->orWhere('office_id', $employee->office_id))
+                    ->get(['id', 'title', 'body'])->keyBy('id');
+            }
+        }
 
-                return $notification;
-            });
+        return $notifications->through(function (object $notification) use ($announcements): object {
+            foreach (['created_at', 'updated_at', 'read_at', 'push_requested_at', 'push_prepared_at'] as $field) {
+                if (isset($notification->{$field})) {
+                    $notification->{$field} = CarbonImmutable::parse($notification->{$field}, 'UTC')->utc()->toIso8601String();
+                }
+            }
+
+            if ($notification->subject_type === 'announcement') {
+                $announcement = $announcements->get($notification->subject_id);
+                $notification->title = $announcement?->title ?? 'Pengumuman tidak tersedia';
+                $notification->body = $announcement?->body ?? 'Pengumuman telah dihapus atau tidak lagi berada dalam cakupan akses Anda.';
+            }
+
+            return $notification;
+        });
     }
 
     public function readNotification(Request $r, int $id): Response
