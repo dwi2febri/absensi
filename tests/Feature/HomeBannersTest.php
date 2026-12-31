@@ -23,6 +23,41 @@ class HomeBannersTest extends TestCase
             ->assertJsonPath('data.items.0.id', 'integritas')->assertJsonPath('data.items.1.id', 'keamanan-akun');
         $this->get(route('home-banners.image', 'integritas'))->assertOk()->assertHeader('Content-Type', 'image/webp')->assertHeader('X-Content-Type-Options', 'nosniff');
         $this->get('/home-banners/unknown/image')->assertNotFound();
+        foreach (['integritas', 'keamanan-akun', 'laporkan-kecurangan'] as $id) {
+            $size = getimagesize(app(HomeBanners::class)->imagePath($id));
+            $this->assertSame(1047, $size[0]);
+            $this->assertSame(189, $size[1]);
+            $this->assertSame('image/webp', $size['mime']);
+        }
+        $this->assertStringContainsString('v=349x63-v4', app(HomeBanners::class)->presentation()['items'][0]['image_url']);
+
+    }
+
+    public function test_upgrade_activates_the_three_redesigned_banners_and_preserves_a_rollback_backup(): void
+    {
+        $previous = ['enabled' => false, 'items' => [
+            ['id' => 'old-upload', 'title' => 'Banner lama', 'active' => false, 'path' => 'home-banners/old.webp'],
+        ]];
+        DB::table('application_settings')->insert(['key' => 'home_banners', 'value' => json_encode($previous), 'created_at' => now(), 'updated_at' => now()]);
+        $otherSettings = DB::table('application_settings')->where('key', 'application')->value('value');
+        $migration = require database_path('migrations/2026_12_31_040419_activate_redesigned_home_banners.php');
+
+        $migration->up();
+
+        $current = app(HomeBanners::class)->values();
+        $this->assertTrue($current['enabled']);
+        $this->assertSame(['integritas', 'keamanan-akun', 'laporkan-kecurangan'], array_column($current['items'], 'id'));
+        $this->assertSame([true, true, true], array_column($current['items'], 'active'));
+        $this->assertCount(3, app(HomeBanners::class)->presentation(activeOnly: true)['items']);
+        $backup = DB::table('application_settings')->where('key', 'home_banners_before_349x63_v4')->value('value');
+        $this->assertSame($previous, json_decode($backup, true));
+        $this->assertSame($otherSettings, DB::table('application_settings')->where('key', 'application')->value('value'));
+
+        $migration->up();
+        $this->assertSame($previous, json_decode(DB::table('application_settings')->where('key', 'home_banners_before_349x63_v4')->value('value'), true));
+        $migration->down();
+        $this->assertSame($previous, app(HomeBanners::class)->values());
+        $this->assertDatabaseMissing('application_settings', ['key' => 'home_banners_before_349x63_v4']);
     }
 
     public function test_global_and_individual_toggles_and_order_are_saved_without_changing_other_settings(): void

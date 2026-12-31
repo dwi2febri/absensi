@@ -34,7 +34,7 @@ class HomeBanners
             ->filter(fn (array $item): bool => ! $activeOnly || $item['active'])
             ->map(fn (array $item): array => [
                 'id' => $item['id'], 'title' => $item['title'], 'active' => $item['active'],
-                'image_url' => route('home-banners.image', ['id' => $item['id'], ...isset($item['path']) ? ['v' => substr(hash('sha256', $item['path']), 0, 12)] : []]),
+                'image_url' => route('home-banners.image', ['id' => $item['id'], ...isset($item['path']) ? ['v' => substr(hash('sha256', $item['path']), 0, 12)] : ['v' => '349x63-v4']]),
             ])->values()->all()];
     }
 
