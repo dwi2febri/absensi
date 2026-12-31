@@ -13,6 +13,13 @@ class PublishedPayslipNotifications
         if (! $started) {
             return;
         }
+        $decoded = json_decode($started, true);
+        if (json_last_error() === JSON_ERROR_NONE) {
+            $started = $decoded;
+        }
+        if (! is_string($started) || $started === '') {
+            return;
+        }
         DB::table('payslips')->join('employees', 'employees.id', '=', 'payslips.employee_id')
             ->join('users', 'users.id', '=', 'employees.user_id')->where('employees.active', true)->where('users.active', true)
             ->whereBetween('payslips.published_at', [CarbonImmutable::parse($started)->utc(), now()])

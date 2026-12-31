@@ -141,7 +141,7 @@ class ActivityNotificationsTest extends TestCase
     {
         $this->freezeTime();
         $employee = Employee::factory()->create();
-        DB::table('application_settings')->where('key', 'activity_notifications_started_at')->update(['value' => now()->subMinute()->toIso8601String()]);
+        DB::table('application_settings')->where('key', 'activity_notifications_started_at')->update(['value' => json_encode(now()->subMinute()->toIso8601String(), JSON_THROW_ON_ERROR)]);
         foreach (['2027-01' => now(), '2026-12' => now()->subDay(), '2027-02' => null] as $period => $published) {
             DB::table('payslips')->insert(['employee_id' => $employee->id, 'period' => $period, 'earnings' => '{}', 'deductions' => '{}', 'gross_pay' => 100, 'deduction_total' => 0, 'net_pay' => 100, 'published_at' => $published, 'created_at' => now(), 'updated_at' => now()]);
         }
