@@ -2,9 +2,14 @@
 
 namespace Tests\Feature;
 
+use App\Models\Employee;
+use App\Models\EmployeeDevice;
 use App\Models\User;
+use App\Services\ActivityNotifications;
 use App\Services\InternalApiDocumentation;
+use App\Services\PushDelivery;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
 
@@ -51,5 +56,30 @@ class ApnsStatusTest extends TestCase
                 $this->assertArrayHasKey('204', $endpoint['responses']);
             }
         }
+    }
+
+    public function test_delivery_history_displays_wib_across_midnight_without_changing_stored_timestamps(): void
+    {
+        $this->freezeTime();
+        $employee = Employee::factory()->create();
+        EmployeeDevice::register($employee, ['device_id' => 'wib-phone', 'name' => 'iPhone', 'platform' => 'ios']);
+        $user = User::findOrFail($employee->user_id);
+        $access = $user->createToken('iOS');
+        DB::table('push_tokens')->insert(['user_id' => $user->id, 'personal_access_token_id' => $access->accessToken->id,
+            'device_id' => 'wib-phone', 'environment' => 'development', 'token_hash' => hash('sha256', 'test'),
+            'token_encrypted' => 'unused-in-display-test', 'created_at' => now(), 'updated_at' => now()]);
+        $notification = app(ActivityNotifications::class)->send($user->id, 'general', 'Test', 'Test');
+        config(['services.apns.enabled' => true]);
+        app(PushDelivery::class)->enqueue($notification);
+        $id = DB::table('push_deliveries')->value('id');
+        DB::table('push_deliveries')->where('id', $id)->update(['created_at' => '2026-12-31 17:59:59', 'sent_at' => '2026-12-31 18:00:01', 'status' => 'sent']);
+        $admin = User::factory()->create(['role' => 'super_admin']);
+
+        $this->actingAs($admin)->get('/admin/settings')->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->where('data.apnsStatus.recent.0.created_at', '2027-01-01 00:59:59')
+            ->where('data.apnsStatus.recent.0.sent_at', '2027-01-01 01:00:01'));
+        $this->assertDatabaseHas('push_deliveries', ['id' => $id, 'created_at' => '2026-12-31 17:59:59', 'sent_at' => '2026-12-31 18:00:01']);
+        DB::table('push_deliveries')->where('id', $id)->update(['sent_at' => null, 'status' => 'pending']);
+        $this->get('/admin/settings')->assertInertia(fn (Assert $page) => $page->where('data.apnsStatus.recent.0.sent_at', null));
     }
 }

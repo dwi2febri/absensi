@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
@@ -31,8 +32,13 @@ class ApnsStatus
                     'id' => $delivery->id, 'status' => $delivery->status,
                     'failure_reason' => ApnsFailureReason::safe($delivery->failure_reason),
                     'failure_hint' => ApnsFailureReason::hint($delivery->failure_reason),
-                    'created_at' => $delivery->created_at, 'sent_at' => $delivery->sent_at,
+                    'created_at' => $this->wib($delivery->created_at), 'sent_at' => $this->wib($delivery->sent_at),
                 ])->all() : [],
         ];
+    }
+
+    private function wib(?string $timestamp): ?string
+    {
+        return $timestamp !== null ? CarbonImmutable::parse($timestamp, 'UTC')->setTimezone('Asia/Jakarta')->format('Y-m-d H:i:s') : null;
     }
 }
