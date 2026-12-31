@@ -107,7 +107,7 @@ class InternalApiDocumentation
     private function supplement(string $path, string $method): array
     {
         $details = [
-            '/notifications' => ['Inbox notifikasi', 'Notifikasi milik akun login mencakup pengumuman, dokumen, status pengajuan, absensi, keamanan akun, saldo cuti dan slip gaji. Respons tetap memakai pagination; setiap item menambahkan event_type, subject_type dan subject_id. APNs iOS membawa notification_id dan event_type; buka inbox dengan token login untuk detail. Push tidak memuat isi sensitif.'],
+            '/notifications' => ['Inbox notifikasi', 'Notifikasi milik akun login mencakup pengumuman, dokumen, status pengajuan, absensi, keamanan akun, saldo cuti dan slip gaji. Respons tetap memakai pagination; setiap item menambahkan event_type, subject_type dan subject_id. APNs iOS membawa notification_id dan event_type; buka inbox dengan token login untuk detail. Push tidak memuat isi sensitif. Timestamp inbox (created_at, updated_at, read_at) memakai ISO 8601 dengan offset UTC +00:00; aplikasi mengonversinya ke Asia/Jakarta (WIB). Nilai waktu nullable tetap null.'],
             '/devices/push-token' => [$method === 'POST' ? 'Daftarkan token APNs iOS' : 'Cabut token APNs iOS', 'Khusus iOS; gunakan token login pegawai dan device_id perangkat iOS aktif milik akun. POST mendaftarkan atau merotasi token; DELETE mencabut binding sesi ini dan tetap tersedia saat APNs nonaktif. Android dan PWA tidak perlu memanggil endpoint ini.'],
             '/android/latest' => ['Rilis Android terbaru', 'Informasi pembaruan APK terbaru. Endpoint publik.'],
             '/android/releases/{release}/download' => ['Unduh APK', 'Mengunduh berkas APK rilis yang tersedia. Respons berupa berkas APK.'],

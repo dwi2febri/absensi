@@ -601,7 +601,16 @@ class MobileController extends Controller
 
     public function notifications(Request $r): LengthAwarePaginator
     {
-        return DB::table('notifications')->where('user_id', $r->user()->id)->orderByDesc('id')->paginate(20);
+        return DB::table('notifications')->where('user_id', $r->user()->id)->orderByDesc('id')->paginate(20)
+            ->through(function (object $notification): object {
+                foreach (['created_at', 'updated_at', 'read_at', 'push_requested_at', 'push_prepared_at'] as $field) {
+                    if (isset($notification->{$field})) {
+                        $notification->{$field} = CarbonImmutable::parse($notification->{$field}, 'UTC')->utc()->toIso8601String();
+                    }
+                }
+
+                return $notification;
+            });
     }
 
     public function readNotification(Request $r, int $id): Response
