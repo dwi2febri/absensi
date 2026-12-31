@@ -8,11 +8,21 @@ use RuntimeException;
 
 class ApnsClient
 {
+    /** @var array<string, int|string|bool|null> */
+    private array $diagnostics = [];
+
+    /** @return array<string, int|string|bool|null> */
+    public function diagnostics(): array
+    {
+        return $this->diagnostics;
+    }
+
     public function __construct(private ApnsProviderToken $provider) {}
 
     /** @return array{sent: bool, invalid: bool, reason: ?string} */
     public function send(string $token, string $environment, string $deliveryId, int $notificationId, string $eventType = 'general'): array
     {
+        $this->diagnostics = [];
         $alert = app(ActivityNotifications::class)->alert($eventType);
         $host = $environment === 'production' ? 'api.push.apple.com' : 'api.sandbox.push.apple.com';
         try {
@@ -27,10 +37,26 @@ class ApnsClient
         } catch (ConnectionException) {
             throw new RuntimeException('APNs connection unavailable.');
         }
+        $decoded = json_decode($response->body(), true);
+        $isJson = json_last_error() === JSON_ERROR_NONE;
+        $server = strtolower($response->header('server'));
+        $this->diagnostics = [
+            'http_status' => $response->status(),
+            'http_version' => $response->toPsrResponse()->getProtocolVersion(),
+            'body_format' => $isJson ? 'json' : ($response->body() === '' ? 'empty' : 'non-json'),
+            'apple_request_id_present' => (bool) preg_match('/\A[0-9a-f-]{36}\z/i', $response->header('apns-id')),
+            'server_family' => str_contains($server, 'apple') || str_contains($server, 'apns') ? 'apple/apns'
+                : (str_contains($server, 'nginx') ? 'nginx' : (str_contains($server, 'cloudflare') ? 'cloudflare' : 'other/unspecified')),
+        ];
         if ($response->successful()) {
             return ['sent' => true, 'invalid' => false, 'reason' => null];
         }
-        $reason = $response->json('reason');
+        $reason = is_array($decoded) ? ($decoded['reason'] ?? null) : null;
+        if (! $isJson) {
+            $reason = 'NonJsonResponse';
+        } elseif (! is_string($reason)) {
+            $reason = 'MissingReason';
+        }
         if (in_array($reason, ['ExpiredProviderToken', 'InvalidProviderToken'], true)) {
             $this->provider->invalidate();
         }

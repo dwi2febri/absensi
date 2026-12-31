@@ -11,17 +11,18 @@ class ApnsFailureReason
         'BadCertificateEnvironment', 'ExpiredProviderToken', 'Forbidden', 'InvalidProviderToken',
         'MissingProviderToken', 'BadEnvironmentKeyIdInToken', 'UnrelatedKeyIdInToken',
         'BadPath', 'MethodNotAllowed', 'ExpiredToken', 'Unregistered', 'PayloadTooLarge',
+        'NonJsonResponse', 'MissingReason', 'UnknownReason',
         'TooManyProviderTokenUpdates', 'TooManyRequests', 'InternalServerError', 'ServiceUnavailable', 'Shutdown',
     ];
 
     public static function code(int $status, mixed $reason): string
     {
-        return 'APNsHTTP'.$status.(is_string($reason) && in_array($reason, self::REASONS, true) ? ':'.$reason : '');
+        return 'APNsHTTP'.$status.':'.(is_string($reason) && in_array($reason, self::REASONS, true) ? $reason : 'UnknownReason');
     }
 
     public static function safe(?string $code): ?string
     {
-        if ($code === 'RetriesExhausted' || preg_match('/\AAPNsHTTP[0-9]{3}\z/', $code ?? '')) {
+        if (in_array($code, ['RetriesExhausted', 'LocalSigningOrTransportFailure'], true) || preg_match('/\AAPNsHTTP[0-9]{3}\z/', $code ?? '')) {
             return $code;
         }
         if (preg_match('/\AAPNsHTTP([0-9]{3}):([A-Za-z]+)\z/', $code ?? '', $parts)
@@ -40,6 +41,10 @@ class ApnsFailureReason
         }
 
         return match (explode(':', $safe, 2)[1] ?? $safe) {
+            'LocalSigningOrTransportFailure' => 'Periksa key P-256 privat, lokasi key, permission pengguna PHP, dan koneksi keluar HTTP/2.',
+            'NonJsonResponse' => 'Respons bukan JSON APNs. Periksa proxy, firewall keluar, atau perantara koneksi server.',
+            'MissingReason' => 'Respons JSON tidak menyertakan reason Apple. Jalankan push:diagnose untuk memeriksa koneksi.',
+            'UnknownReason' => 'Apple atau perantara mengirim alasan yang belum dikenali. Jalankan push:diagnose.',
             'InvalidProviderToken' => 'Periksa kecocokan Key ID, Team ID, file .p8, status key Apple, dan waktu server.',
             'ExpiredProviderToken' => 'Autentikasi kedaluwarsa. Periksa sinkronisasi waktu server dan ulangi dengan token provider baru.',
             'BadEnvironmentKeyIdInToken', 'BadCertificateEnvironment' => 'Izin environment key tidak cocok. Sesuaikan key Apple dengan sandbox atau production perangkat.',

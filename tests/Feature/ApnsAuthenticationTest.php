@@ -40,7 +40,7 @@ class ApnsAuthenticationTest extends TestCase
         $second = $client->send($token, 'development', 'test-delivery', 1);
         $this->assertSame('APNsHTTP403:BadEnvironmentKeyIdInToken', $second['reason']);
         $third = $client->send($token, 'development', 'test-delivery', 1);
-        $this->assertSame('APNsHTTP403', $third['reason']);
+        $this->assertSame('APNsHTTP403:UnknownReason', $third['reason']);
         Http::assertSentCount(3);
     }
 
@@ -134,5 +134,50 @@ class ApnsAuthenticationTest extends TestCase
         config(['services.apns.queue_connection' => 'sync']);
         $this->artisan('push:retry-failed', ['delivery' => '1'])->assertExitCode(1);
         Queue::assertNothingPushed();
+    }
+
+    public function test_direct_diagnosis_distinguishes_proxy_responses_without_exposing_tokens_or_raw_body(): void
+    {
+        config(['services.apns.enabled' => true]);
+        Http::preventStrayRequests();
+        [$id] = $this->failedDelivery();
+        DB::table('push_deliveries')->where('id', $id)->update(['status' => 'failed']);
+        $this->mock(ApnsProviderToken::class)->shouldReceive('token')->once()->andReturn('provider-secret')
+            ->shouldReceive('invalidate')->once();
+        Http::fake(['https://api.push.apple.com/3/device/'.str_repeat('a', 64) => Http::response('<html>private proxy diagnostic</html>', 403, ['server' => 'nginx'])]);
+
+        $this->artisan('push:diagnose', ['delivery' => (string) $id])->expectsOutputToContain('NonJsonResponse')->assertExitCode(1);
+
+        $this->assertDatabaseHas('push_deliveries', ['id' => $id, 'status' => 'failed', 'failure_reason' => 'APNsHTTP403:NonJsonResponse']);
+        Http::assertSentCount(1);
+        $code = DB::table('push_deliveries')->where('id', $id)->value('failure_reason');
+        $this->assertStringNotContainsString('private proxy diagnostic', $code);
+        $this->assertStringNotContainsString('provider-secret', $code);
+    }
+
+    public function test_direct_diagnosis_preserves_account_revocation_checks(): void
+    {
+        config(['services.apns.enabled' => true]);
+        Http::preventStrayRequests();
+        [$id, $pushId] = $this->failedDelivery();
+        DB::table('push_deliveries')->where('id', $id)->update(['status' => 'failed']);
+        DB::table('employee_devices')->update(['active' => false]);
+        $this->mock(ApnsProviderToken::class)->shouldReceive('invalidate')->once();
+        $this->artisan('push:diagnose', ['delivery' => (string) $id])->assertExitCode(1);
+        $this->assertDatabaseHas('push_deliveries', ['id' => $id, 'status' => 'cancelled']);
+        Http::assertNothingSent();
+    }
+
+    public function test_direct_diagnosis_signing_failure_leaves_delivery_retryable_without_printing_secret_exception(): void
+    {
+        config(['services.apns.enabled' => true]);
+        Http::preventStrayRequests();
+        [$id] = $this->failedDelivery();
+        DB::table('push_deliveries')->where('id', $id)->update(['status' => 'failed']);
+        $this->mock(ApnsProviderToken::class)->shouldReceive('invalidate')->once()
+            ->shouldReceive('token')->once()->andThrow(new \RuntimeException('secret error from signing'));
+        $this->artisan('push:diagnose', ['delivery' => (string) $id])->expectsOutputToContain('LocalSigningOrTransportFailure')->assertExitCode(1);
+        $this->assertDatabaseHas('push_deliveries', ['id' => $id, 'status' => 'failed', 'failure_reason' => 'LocalSigningOrTransportFailure']);
+        Http::assertNothingSent();
     }
 }
