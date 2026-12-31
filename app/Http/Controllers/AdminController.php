@@ -423,7 +423,11 @@ class AdminController extends Controller
         }
         $rows = $requests->when($onlyBlocked, fn ($query) => $query->whereIntegerInRaw('id', $blockedIds))
             ->orderByDesc('id')->paginate(15)->withQueryString();
-        $rows->getCollection()->each(function (EmployeeRequest $item) use ($actor): void {
+        $branchNames = DB::table('offices')->join('branches', 'branches.id', '=', 'offices.branch_id')
+            ->whereIn('offices.id', $rows->getCollection()->pluck('office_id')->unique())
+            ->where('offices.type', 'KK')->pluck('branches.name', 'offices.id');
+        $rows->getCollection()->each(function (EmployeeRequest $item) use ($actor, $branchNames): void {
+            $item->setAttribute('branch_name', $branchNames[$item->office_id] ?? null);
             $item->setAttribute('can_decide', $item->status === 'submitted' && $actor->can('decide', $item));
             $item->setAttribute('can_change_leave_type', $item->type === 'cuti' && $item->status === 'submitted' && $actor->can('changeLeaveType', $item));
         });

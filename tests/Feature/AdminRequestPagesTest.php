@@ -3,8 +3,10 @@
 namespace Tests\Feature;
 
 use App\Models\AttendanceSession;
+use App\Models\Branch;
 use App\Models\Employee;
 use App\Models\EmployeeRequest;
+use App\Models\Office;
 use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
@@ -23,6 +25,38 @@ class AdminRequestPagesTest extends TestCase
             'type' => $type, 'status' => 'submitted', 'start_date' => $from, 'end_date' => $to,
             'duration' => 1, 'reason' => 'Pengajuan uji.',
         ]);
+    }
+
+    public function test_cash_office_requests_claims_and_overtime_include_the_request_offices_parent_branch(): void
+    {
+        $this->withoutVite();
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $branch = Branch::create(['code' => '001', 'name' => 'Kc. Contoh']);
+        $office = Office::factory()->create(['type' => 'KK', 'branch_id' => $branch->id, 'name' => 'KanKas Contoh']);
+        $employee = Employee::factory()->create(['office_id' => $office->id]);
+        $requests = [];
+        foreach (['requests' => 'izin', 'claims' => 'klaim', 'overtime' => 'lembur'] as $page => $type) {
+            $requests[$page] = $this->requestFor($admin, $employee, $type, '2026-12-31', '2026-12-31');
+        }
+        $employee->update(['office_id' => Office::factory()->create()->id]);
+
+        foreach ($requests as $page => $request) {
+            $this->actingAs($admin)->get('/admin/'.$page.'?selected_request='.$request->id)->assertOk()
+                ->assertInertia(fn (Assert $view) => $view
+                    ->where('data.rows.data.0.office_id', $office->id)
+                    ->where('data.rows.data.0.branch_name', 'Kc. Contoh'));
+        }
+    }
+
+    public function test_non_cash_office_request_does_not_repeat_its_branch_name(): void
+    {
+        $this->withoutVite();
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $employee = Employee::factory()->create();
+        $request = $this->requestFor($admin, $employee, 'izin', '2026-12-31', '2026-12-31');
+
+        $this->actingAs($admin)->get('/admin/requests?selected_request='.$request->id)->assertOk()
+            ->assertInertia(fn (Assert $view) => $view->where('data.rows.data.0.branch_name', null));
     }
 
     public function test_approval_history_includes_timezone_and_matches_the_actual_decision_time_in_wib(): void
