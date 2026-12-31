@@ -15,9 +15,27 @@ class ApnsFailureReason
         'TooManyProviderTokenUpdates', 'TooManyRequests', 'InternalServerError', 'ServiceUnavailable', 'Shutdown',
     ];
 
+    public static function normalize(mixed $reason): string
+    {
+        if (! is_string($reason)) {
+            return 'UnknownReason';
+        }
+        $reason = trim($reason);
+        foreach (self::REASONS as $known) {
+            if (strcasecmp($known, $reason) === 0) {
+                return $known;
+            }
+        }
+        if (preg_match('/\A[A-Z][A-Za-z]{2,47}\z/', $reason) && preg_match('/[a-z]/', $reason)) {
+            return $reason;
+        }
+
+        return 'UnknownReason';
+    }
+
     public static function code(int $status, mixed $reason): string
     {
-        return 'APNsHTTP'.$status.':'.(is_string($reason) && in_array($reason, self::REASONS, true) ? $reason : 'UnknownReason');
+        return 'APNsHTTP'.$status.':'.self::normalize($reason);
     }
 
     public static function safe(?string $code): ?string
@@ -26,7 +44,7 @@ class ApnsFailureReason
             return $code;
         }
         if (preg_match('/\AAPNsHTTP([0-9]{3}):([A-Za-z]+)\z/', $code ?? '', $parts)
-            && in_array($parts[2], self::REASONS, true)) {
+            && self::normalize($parts[2]) === $parts[2]) {
             return $code;
         }
 

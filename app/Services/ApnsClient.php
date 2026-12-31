@@ -57,6 +57,10 @@ class ApnsClient
         } elseif (! is_string($reason)) {
             $reason = 'MissingReason';
         }
+        $rawReasonLength = is_string($reason) ? strlen($reason) : 0;
+        $reason = ApnsFailureReason::normalize($reason);
+        $this->diagnostics['reason_code'] = $reason;
+        $this->diagnostics['reason_length'] = $rawReasonLength;
         if (in_array($reason, ['ExpiredProviderToken', 'InvalidProviderToken'], true)) {
             $this->provider->invalidate();
         }

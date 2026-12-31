@@ -122,7 +122,7 @@ class ApnsAuthenticationTest extends TestCase
         $row = app(ApnsStatus::class)->summary()['recent'][0];
         $this->assertNull($row['failure_reason']);
         $this->assertNull($row['failure_hint']);
-        $this->assertNull(ApnsFailureReason::safe('APNsHTTP403:SecretMessage'));
+        $this->assertNull(ApnsFailureReason::safe('APNsHTTP403:secret message with spaces'));
     }
 
     public function test_retry_requires_an_explicit_failed_delivery_and_async_queue(): void
@@ -179,5 +179,30 @@ class ApnsAuthenticationTest extends TestCase
         $this->artisan('push:diagnose', ['delivery' => (string) $id])->expectsOutputToContain('LocalSigningOrTransportFailure')->assertExitCode(1);
         $this->assertDatabaseHas('push_deliveries', ['id' => $id, 'status' => 'failed', 'failure_reason' => 'LocalSigningOrTransportFailure']);
         Http::assertNothingSent();
+    }
+
+    public function test_known_reasons_are_normalized_and_new_reason_identifiers_remain_visible(): void
+    {
+        $this->assertSame('APNsHTTP403:InvalidProviderToken', ApnsFailureReason::code(403, "  invalidprovidertoken\r\n"));
+        $this->assertSame('APNsHTTP403:EnvironmentNotAllowed', ApnsFailureReason::code(403, 'EnvironmentNotAllowed'));
+        $this->assertSame('APNsHTTP403:EnvironmentNotAllowed', ApnsFailureReason::safe('APNsHTTP403:EnvironmentNotAllowed'));
+        foreach (['private message with spaces', str_repeat('a', 64), 'eyJhbGci.secret.signature', '<html>forbidden</html>', 'KEY1234567', str_repeat('A', 45), ['reason' => 'secret']] as $unsafe) {
+            $this->assertSame('APNsHTTP403:UnknownReason', ApnsFailureReason::code(403, $unsafe));
+        }
+    }
+
+    public function test_normalized_provider_error_is_used_for_cache_invalidation_and_diagnostics(): void
+    {
+        Http::preventStrayRequests();
+        $this->mock(ApnsProviderToken::class)->shouldReceive('token')->once()->andReturn('provider-placeholder')
+            ->shouldReceive('invalidate')->once();
+        $token = str_repeat('a', 64);
+        Http::fake(['https://api.sandbox.push.apple.com/3/device/'.$token => Http::response(['reason' => " InvalidProviderToken\n"], 403)]);
+        $client = app(ApnsClient::class);
+        $result = $client->send($token, 'development', 'test-delivery', 1);
+        $this->assertSame('APNsHTTP403:InvalidProviderToken', $result['reason']);
+        $this->assertSame('InvalidProviderToken', $client->diagnostics()['reason_code']);
+        $this->assertSame(22, $client->diagnostics()['reason_length']);
+        Http::assertSentCount(1);
     }
 }
