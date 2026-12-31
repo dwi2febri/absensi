@@ -31,6 +31,7 @@ class HomeBannerController extends Controller
         if ($request->has('items_json')) {
             $request->merge(['items' => json_decode((string) $request->input('items_json'), true)]);
         }
+        $imageRules = ['required', 'image', 'mimes:jpg,jpeg,png,webp', 'max:2048', 'dimensions:min_width=349,min_height=63,max_width=4096,max_height=4096'];
         $data = $request->validate([
             'enabled' => ['required', 'boolean'],
             'items' => ['present', 'array', 'list', 'max:10'],
@@ -38,9 +39,11 @@ class HomeBannerController extends Controller
             'items.*.title' => ['required', 'string', 'max:100'],
             'items.*.active' => ['required', 'boolean'],
             'images' => ['sometimes', 'array', 'list', 'max:10'],
-            'images.*' => ['required', 'image', 'mimes:jpg,jpeg,png,webp', 'max:2048', 'dimensions:min_width=600,min_height=200,max_width=4096,max_height=2048'],
+            'images.*' => $imageRules,
+            'replacements' => ['sometimes', 'array', 'max:10'],
+            'replacements.*' => $imageRules,
         ]);
-        $banners->save($request->user(), (bool) $data['enabled'], $data['items'], $request->file('images', []));
+        $banners->save($request->user(), (bool) $data['enabled'], $data['items'], $request->file('images', []), $request->file('replacements', []));
 
         return back()->with('success', 'Pengaturan banner beranda berhasil disimpan.');
     }

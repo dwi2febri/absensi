@@ -6,6 +6,7 @@ use App\Models\User;
 use App\Services\HomeBanners;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
@@ -55,7 +56,7 @@ class HomeBannersTest extends TestCase
         $this->get(route('home-banners.image', $items[0]['id']))->assertOk()->assertHeader('Content-Type', 'image/webp');
     }
 
-    public function test_jpg_upload_is_compressed_to_webp_and_resized_proportionally(): void
+    public function test_jpg_upload_is_compressed_to_webp_with_the_banner_display_ratio(): void
     {
         Storage::fake('local');
         $upload = UploadedFile::fake()->image('Banner.jpg', 2400, 800);
@@ -68,9 +69,116 @@ class HomeBannersTest extends TestCase
         $bytes = Storage::disk('local')->get($item['path']);
         $size = getimagesizefromstring($bytes);
         $this->assertSame('image/webp', $size['mime']);
-        $this->assertSame(1600, $size[0]);
-        $this->assertSame(533, $size[1]);
+        $this->assertSame(1047, $size[0]);
+        $this->assertSame(189, $size[1]);
         $this->assertLessThan($upload->getSize(), strlen($bytes));
+    }
+
+    public function test_exact_display_size_is_accepted_and_not_upscaled(): void
+    {
+        Storage::fake('local');
+        $upload = UploadedFile::fake()->image('349x63.png', 349, 63);
+
+        $this->actingAs(User::factory()->create(['role' => 'super_admin']))
+            ->post('/admin/settings/home-banners', ['enabled' => true, 'items' => [], 'images' => [$upload]])
+            ->assertSessionHasNoErrors();
+
+        $item = app(HomeBanners::class)->values()['items'][0];
+        $size = getimagesizefromstring(Storage::disk('local')->get($item['path']));
+        $this->assertSame(349, $size[0]);
+        $this->assertSame(63, $size[1]);
+        $this->assertDatabaseCount('audit_logs', 1);
+    }
+
+    public function test_portrait_upload_is_center_cropped_without_stretching(): void
+    {
+        Storage::fake('local');
+        $image = imagecreatetruecolor(698, 1200);
+        imagefill($image, 0, 0, imagecolorallocate($image, 255, 0, 0));
+        imagefilledrectangle($image, 0, 400, 697, 800, imagecolorallocate($image, 0, 0, 255));
+        ob_start();
+        imagepng($image);
+        $upload = UploadedFile::fake()->createWithContent('portrait.png', ob_get_clean());
+
+        $this->actingAs(User::factory()->create(['role' => 'super_admin']))
+            ->post('/admin/settings/home-banners', ['enabled' => true, 'items' => [], 'images' => [$upload]])
+            ->assertSessionHasNoErrors();
+
+        $item = app(HomeBanners::class)->values()['items'][0];
+        $result = imagecreatefromstring(Storage::disk('local')->get($item['path']));
+        $this->assertSame(698, imagesx($result));
+        $this->assertSame(126, imagesy($result));
+        $color = imagecolorsforindex($result, imagecolorat($result, 0, 0));
+        $this->assertLessThan(10, $color['red']);
+        $this->assertGreaterThan(240, $color['blue']);
+    }
+
+    public function test_existing_uploaded_banner_can_be_cropped_without_changing_its_identity_or_order(): void
+    {
+        Storage::fake('local');
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $oldPath = 'home-banners/legacy.webp';
+        Storage::disk('local')->put($oldPath, 'original retained');
+        $items = [
+            ['id' => 'legacy-banner', 'title' => 'Banner lama', 'active' => false, 'path' => $oldPath],
+            ['id' => 'integritas', 'title' => 'Integritas', 'active' => true],
+        ];
+        DB::table('application_settings')->insert([
+            'key' => 'home_banners', 'value' => json_encode(['enabled' => true, 'items' => $items]), 'updated_at' => now(),
+        ]);
+        $oldUrl = app(HomeBanners::class)->presentation()['items'][0]['image_url'];
+
+        $this->actingAs($admin)->post('/admin/settings/home-banners', [
+            'enabled' => true, 'items' => $items,
+            'replacements' => ['legacy-banner' => UploadedFile::fake()->image('cropped.webp', 1047, 189)],
+        ])->assertSessionHasNoErrors();
+
+        $saved = app(HomeBanners::class)->values()['items'];
+        $this->assertSame(['legacy-banner', 'integritas'], array_column($saved, 'id'));
+        $this->assertSame('Banner lama', $saved[0]['title']);
+        $this->assertFalse($saved[0]['active']);
+        $this->assertSame($items[1], $saved[1]);
+        $this->assertNotSame($oldPath, $saved[0]['path']);
+        Storage::disk('local')->assertExists($oldPath);
+        $size = getimagesizefromstring(Storage::disk('local')->get($saved[0]['path']));
+        $this->assertSame(1047, $size[0]);
+        $this->assertSame(189, $size[1]);
+        $this->assertNotSame($oldUrl, app(HomeBanners::class)->presentation()['items'][0]['image_url']);
+        $this->assertDatabaseCount('audit_logs', 1);
+    }
+
+    public function test_default_banner_can_be_replaced_with_a_saved_crop(): void
+    {
+        Storage::fake('local');
+        $items = app(HomeBanners::class)->values()['items'];
+
+        $this->actingAs(User::factory()->create(['role' => 'super_admin']))->post('/admin/settings/home-banners', [
+            'enabled' => true, 'items' => $items,
+            'replacements' => ['integritas' => UploadedFile::fake()->image('crop.png', 349, 63)],
+        ])->assertSessionHasNoErrors();
+
+        $saved = app(HomeBanners::class)->values()['items'];
+        $this->assertSame('integritas', $saved[0]['id']);
+        Storage::disk('local')->assertExists($saved[0]['path']);
+        $this->get(route('home-banners.image', 'integritas'))->assertOk()->assertHeader('Content-Type', 'image/webp');
+    }
+
+    public function test_crop_for_unknown_or_removed_banner_is_rejected_without_writing_files(): void
+    {
+        Storage::fake('local');
+        $items = app(HomeBanners::class)->values()['items'];
+        $this->actingAs(User::factory()->create(['role' => 'super_admin']));
+
+        foreach (['unknown', 'integritas'] as $id) {
+            $this->post('/admin/settings/home-banners', [
+                'enabled' => true, 'items' => [$items[1], $items[2]],
+                'replacements' => [$id => UploadedFile::fake()->image('crop.png', 349, 63)],
+            ])->assertSessionHasErrors('replacements');
+        }
+
+        $this->assertSame($items, app(HomeBanners::class)->values()['items']);
+        $this->assertSame([], Storage::disk('local')->allFiles());
+        $this->assertDatabaseCount('audit_logs', 0);
     }
 
     public function test_only_global_managers_can_change_banners(): void

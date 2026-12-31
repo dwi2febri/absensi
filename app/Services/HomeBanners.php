@@ -34,7 +34,7 @@ class HomeBanners
             ->filter(fn (array $item): bool => ! $activeOnly || $item['active'])
             ->map(fn (array $item): array => [
                 'id' => $item['id'], 'title' => $item['title'], 'active' => $item['active'],
-                'image_url' => route('home-banners.image', $item['id']),
+                'image_url' => route('home-banners.image', ['id' => $item['id'], ...isset($item['path']) ? ['v' => substr(hash('sha256', $item['path']), 0, 12)] : []]),
             ])->values()->all()];
     }
 
@@ -54,42 +54,36 @@ class HomeBanners
 
     /** @param list<array{id: string, title: string, active: bool}> $items
      * @param  list<UploadedFile>  $uploads
+     * @param  array<string, UploadedFile>  $replacements
      */
-    public function save(User $actor, bool $enabled, array $items, array $uploads): void
+    public function save(User $actor, bool $enabled, array $items, array $uploads, array $replacements = []): void
     {
         $created = [];
         try {
-            DB::transaction(function () use ($actor, $enabled, $items, $uploads, &$created): void {
+            DB::transaction(function () use ($actor, $enabled, $items, $uploads, $replacements, &$created): void {
                 DB::table('application_settings')->where('key', 'home_banners')->lockForUpdate()->first();
                 $existing = collect($this->values()['items'])->keyBy('id');
+                if (array_diff(array_keys($replacements), array_column($items, 'id')) !== []) {
+                    throw ValidationException::withMessages(['replacements' => 'Banner yang akan disesuaikan tidak tersedia dalam daftar. Muat ulang halaman.']);
+                }
                 $next = [];
                 foreach ($items as $item) {
                     if (! $existing->has($item['id'])) {
                         throw ValidationException::withMessages(['items' => 'Daftar banner berubah. Muat ulang halaman sebelum menyimpan.']);
                     }
-                    $next[] = [...$existing[$item['id']], 'title' => $item['title'], 'active' => (bool) $item['active']];
+                    $updated = [...$existing[$item['id']], 'title' => $item['title'], 'active' => (bool) $item['active']];
+                    if (isset($replacements[$item['id']])) {
+                        $updated['path'] = $this->storeImage($replacements[$item['id']]);
+                        $created[] = $updated['path'];
+                    }
+                    $next[] = $updated;
                 }
                 if (count($next) + count($uploads) > 10) {
                     throw ValidationException::withMessages(['images' => 'Maksimal 10 banner. Hapus beberapa banner terlebih dahulu.']);
                 }
                 foreach ($uploads as $file) {
                     $id = (string) Str::uuid();
-                    $path = 'home-banners/'.$id.'.webp';
-                    $image = imagecreatefromstring($file->getContent());
-                    if ($image === false) {
-                        throw ValidationException::withMessages(['images' => 'Gambar banner tidak dapat dibaca.']);
-                    }
-                    $width = min(1600, imagesx($image));
-                    $height = max(1, (int) round(imagesy($image) * $width / imagesx($image)));
-                    $canvas = imagecreatetruecolor($width, $height);
-                    imagefill($canvas, 0, 0, imagecolorallocate($canvas, 255, 255, 255));
-                    imagecopyresampled($canvas, $image, 0, 0, 0, 0, $width, $height, imagesx($image), imagesy($image));
-                    ob_start();
-                    imagewebp($canvas, null, 85);
-                    $bytes = ob_get_clean();
-                    if (! Storage::disk('local')->put($path, $bytes)) {
-                        throw new \RuntimeException('Banner tidak dapat disimpan.');
-                    }
+                    $path = $this->storeImage($file);
                     $created[] = $path;
                     $next[] = ['id' => $id, 'title' => Str::limit(pathinfo($file->getClientOriginalName(), PATHINFO_FILENAME), 100, ''), 'active' => true, 'path' => $path];
                 }
@@ -101,5 +95,32 @@ class HomeBanners
             Storage::disk('local')->delete($created);
             throw $exception;
         }
+    }
+
+    private function storeImage(UploadedFile $file): string
+    {
+        $path = 'home-banners/'.Str::uuid().'.webp';
+        $image = imagecreatefromstring($file->getContent());
+        if ($image === false) {
+            throw ValidationException::withMessages(['images' => 'Gambar banner tidak dapat dibaca.']);
+        }
+        $sourceWidth = imagesx($image);
+        $sourceHeight = imagesy($image);
+        $cropWidth = min($sourceWidth, $sourceHeight * 349 / 63);
+        $cropHeight = $cropWidth * 63 / 349;
+        $multiplier = max(1, min(3, (int) floor(min($cropWidth / 349, $cropHeight / 63))));
+        $width = 349 * $multiplier;
+        $height = 63 * $multiplier;
+        $canvas = imagecreatetruecolor($width, $height);
+        imagefill($canvas, 0, 0, imagecolorallocate($canvas, 255, 255, 255));
+        imagecopyresampled($canvas, $image, 0, 0, (int) round(($sourceWidth - $cropWidth) / 2), (int) round(($sourceHeight - $cropHeight) / 2), $width, $height, (int) round($cropWidth), (int) round($cropHeight));
+        ob_start();
+        imagewebp($canvas, null, 85);
+        $bytes = ob_get_clean();
+        if (! Storage::disk('local')->put($path, $bytes)) {
+            throw new \RuntimeException('Banner tidak dapat disimpan.');
+        }
+
+        return $path;
     }
 }
