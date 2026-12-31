@@ -6,7 +6,7 @@ export type ApnsStatus = {
     enabled: boolean; tables_ready: boolean; key_readable: boolean; credentials_set: boolean;
     bundle_id: string; queue_connection: string; queue_async: boolean; devices: number;
     counts: Record<string, number>;
-    recent: {id: number; status: string; failure_reason: string | null; created_at: string; sent_at: string | null}[];
+    recent: {id: number; status: string; failure_reason: string | null; failure_hint?: string | null; created_at: string; sent_at: string | null}[];
 };
 const labels: Record<string, string> = {pending: 'Menunggu', processing: 'Diproses', sent: 'Diterima APNs', failed: 'Gagal', cancelled: 'Dibatalkan'};
 export default function ApnsStatusPanel({status}: {status: ApnsStatus}) {
@@ -26,7 +26,7 @@ export default function ApnsStatusPanel({status}: {status: ApnsStatus}) {
             <p className="muted">Konfigurasi dikelola melalui environment server. Worker antrean push dan scheduler harus tetap berjalan. Halaman ini tidak memeriksa proses worker secara langsung. Diterima APNs berarti Apple menerima pengiriman, bukan konfirmasi tampil di iPhone.</p>
             <p className="muted">Cakupan: pengumuman, dokumen baru, pengajuan dan persetujuan, pembatalan, absensi berhasil, perubahan keamanan akun, saldo cuti, serta slip gaji baru. Pengumuman dan dokumen mengikuti akses kantor atau pegawai.</p>
             <h3>25 pengiriman terbaru</h3>
-            {!status.recent.length ? <p className="muted">Belum ada riwayat pengiriman.</p> : <div className="overflow-x-auto"><table><thead><tr><th>ID</th><th>Status</th><th>Dibuat (waktu server)</th><th>Dikirim (waktu server)</th><th>Keterangan</th></tr></thead><tbody>{status.recent.map(item => <tr key={item.id}><td>#{item.id}</td><td>{labels[item.status] ?? item.status}</td><td>{item.created_at}</td><td>{item.sent_at ?? '-'}</td><td>{item.failure_reason ?? '-'}</td></tr>)}</tbody></table></div>}
+            {!status.recent.length ? <p className="muted">Belum ada riwayat pengiriman.</p> : <div className="overflow-x-auto"><table><thead><tr><th>ID</th><th>Status</th><th>Dibuat (waktu server)</th><th>Dikirim (waktu server)</th><th>Keterangan</th></tr></thead><tbody>{status.recent.map(item => <tr key={item.id}><td>#{item.id}</td><td>{labels[item.status] ?? item.status}</td><td>{item.created_at}</td><td>{item.sent_at ?? '-'}</td><td>{item.failure_reason ?? '-'}{item.failure_hint && <p className="muted mt-1 max-w-md">{item.failure_hint}</p>}</td></tr>)}</tbody></table></div>}
         </div>
     </section>;
 }

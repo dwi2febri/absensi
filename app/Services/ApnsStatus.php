@@ -29,7 +29,8 @@ class ApnsStatus
             'recent' => $tablesReady ? DB::table('push_deliveries')->orderByDesc('id')->limit(25)
                 ->get(['id', 'status', 'failure_reason', 'created_at', 'sent_at'])->map(fn ($delivery): array => [
                     'id' => $delivery->id, 'status' => $delivery->status,
-                    'failure_reason' => preg_match('/\A(?:APNsHTTP[0-9]{3}|RetriesExhausted)\z/', $delivery->failure_reason ?? '') ? $delivery->failure_reason : null,
+                    'failure_reason' => ApnsFailureReason::safe($delivery->failure_reason),
+                    'failure_hint' => ApnsFailureReason::hint($delivery->failure_reason),
                     'created_at' => $delivery->created_at, 'sent_at' => $delivery->sent_at,
                 ])->all() : [],
         ];

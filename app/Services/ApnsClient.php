@@ -31,13 +31,13 @@ class ApnsClient
             return ['sent' => true, 'invalid' => false, 'reason' => null];
         }
         $reason = $response->json('reason');
-        if ($reason === 'ExpiredProviderToken') {
+        if (in_array($reason, ['ExpiredProviderToken', 'InvalidProviderToken'], true)) {
             $this->provider->invalidate();
         }
         if ($response->status() === 429 || $response->serverError() || $reason === 'ExpiredProviderToken') {
             throw new RuntimeException('APNs temporarily unavailable (HTTP '.$response->status().').');
         }
 
-        return ['sent' => false, 'invalid' => $response->status() === 410 || $reason === 'BadDeviceToken', 'reason' => 'APNsHTTP'.$response->status()];
+        return ['sent' => false, 'invalid' => $response->status() === 410 || $reason === 'BadDeviceToken', 'reason' => ApnsFailureReason::code($response->status(), $reason)];
     }
 }

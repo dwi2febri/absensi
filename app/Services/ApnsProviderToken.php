@@ -13,8 +13,8 @@ class ApnsProviderToken
     {
         return Cache::remember($this->cacheKey(), now()->addMinutes(40), function (): string {
             $path = config('services.apns.key_path');
-            $keyId = config('services.apns.key_id');
-            $teamId = config('services.apns.team_id');
+            $keyId = trim((string) config('services.apns.key_id'));
+            $teamId = trim((string) config('services.apns.team_id'));
             $resolved = $path ? realpath($path) : false;
             $privateDirectory = realpath(storage_path('app/private/apns'));
             $projectDirectory = realpath(base_path()) ?: base_path();
@@ -29,7 +29,14 @@ class ApnsProviderToken
                 throw new RuntimeException('APNs authentication is not configured.');
             }
             try {
-                return JWT::encode(['iss' => $teamId, 'iat' => now()->timestamp], file_get_contents($resolved), 'ES256', $keyId);
+                $private = file_get_contents($resolved);
+                $key = openssl_pkey_get_private($private);
+                $details = $key !== false ? openssl_pkey_get_details($key) : false;
+                if (! $details || $details['type'] !== OPENSSL_KEYTYPE_EC || ($details['ec']['curve_name'] ?? null) !== 'prime256v1') {
+                    throw new RuntimeException('APNs requires a P-256 signing key.');
+                }
+
+                return JWT::encode(['iss' => $teamId, 'iat' => now()->timestamp], $private, 'ES256', $keyId);
             } catch (Throwable) {
                 throw new RuntimeException('APNs provider authentication failed.');
             }
@@ -43,6 +50,13 @@ class ApnsProviderToken
 
     private function cacheKey(): string
     {
-        return 'apns.provider.'.hash('sha256', implode('|', [config('services.apns.key_id', ''), config('services.apns.team_id', ''), config('services.apns.key_path', '')]));
+        $path = (string) config('services.apns.key_path', '');
+        clearstatcache(true, $path);
+        $fingerprint = is_file($path) && is_readable($path) ? hash_file('sha256', $path) : '';
+
+        return 'apns.provider.v2.'.hash('sha256', implode('|', [
+            trim((string) config('services.apns.key_id')), trim((string) config('services.apns.team_id')),
+            $path, $fingerprint, (string) config('services.apns.bundle_id'),
+        ]));
     }
 }
