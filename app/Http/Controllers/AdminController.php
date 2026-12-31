@@ -569,6 +569,7 @@ class AdminController extends Controller
             'token_days' => 'required|integer|between:1,3650',
             'attendance_cutoff_day' => 'sometimes|required|integer|between:1,31',
             'internal_api_new_days' => 'sometimes|required|integer|between:0,3650',
+            'profile_illustration_enabled' => 'sometimes|required|boolean',
             'theme_colors' => 'required|array|list|min:1|max:3',
             'theme_colors.*' => ['required', 'string', 'regex:/^#[0-9a-fA-F]{6}$/'],
             'login_colors' => 'required|array|list|min:1|max:3',
@@ -593,6 +594,9 @@ class AdminController extends Controller
         $values['login_colors'] = array_map('strtoupper', $values['login_colors']);
         if (isset($values['sidebar_colors'])) {
             $values['sidebar_colors'] = array_map('strtoupper', $values['sidebar_colors']);
+        }
+        if (array_key_exists('profile_illustration_enabled', $values)) {
+            $values['profile_illustration_enabled'] = $request->boolean('profile_illustration_enabled');
         }
         $settings->save($request->user(), $values);
 

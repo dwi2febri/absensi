@@ -110,6 +110,7 @@ class InternalApiDocumentation
             '/android/latest' => ['Rilis Android terbaru', 'Informasi pembaruan APK terbaru. Endpoint publik.'],
             '/android/releases/{release}/download' => ['Unduh APK', 'Mengunduh berkas APK rilis yang tersedia. Respons berupa berkas APK.'],
             '/support/contacts' => ['Kontak bantuan', 'Daftar kontak layanan bantuan yang diatur admin.'],
+            '/me' => ['Profil pegawai', 'Profil akun login dan pengaturan profile_illustration_enabled (boolean) untuk ilustrasi header PWA/APK. Nilai true menampilkan ilustrasi; false memakai header polos.'],
             '/auth/login' => ['Login pegawai / SSO', 'Kirim login, password, dan identitas perangkat. Jika SSO diaktifkan, backend memverifikasi ID pegawai SIMPEG dan password ke SSO; konfigurasi SSO berada di backend. Jika SSO nonaktif, backend memakai kredensial lokal. Respons berisi token Bearer, kedaluwarsa, onboarding, dan profil bila device dikirim.'],
             '/auth/password/forgot' => ['Kirim OTP pemulihan SSO', 'Kirim email akun. Respons recovery_id dipakai pada langkah resend, verify, dan reset; sesi pemulihan berlaku 10 menit.'],
             '/auth/password/resend' => ['Kirim ulang OTP', 'Gunakan recovery_id pada tahap OTP. Pengiriman email dibatasi satu kali per menit.'],

@@ -6,7 +6,7 @@ import { Clock3, Palette, Save, PanelLeft, RotateCcw, LayoutDashboard, Headset, 
 import { colorFill, defaultAppearance, foreground, type Appearance } from './application-theme';
 
 type SupportContact = {name: string; phone: string};
-type Settings = Appearance & {internal_api_new_days: number; token_days: number; attendance_cutoff_day: number; support_contacts: SupportContact[]; home_banners?: BannerSettings};
+type Settings = Appearance & {profile_illustration_enabled: boolean; internal_api_new_days: number; token_days: number; attendance_cutoff_day: number; support_contacts: SupportContact[]; home_banners?: BannerSettings};
 function ApkPasswordSettings() {
     const form = useForm({password: ''});
     return <section className="panel">
@@ -25,12 +25,13 @@ function ApkPasswordSettings() {
     </section>;
 }
 
-type SettingsTab = 'banners' | 'session' | 'api-docs' | 'cutoff' | 'appearance' | 'support' | 'apk' | 'simpeg' | 'api';
+type SettingsTab = 'banners' | 'profile-art' | 'session' | 'api-docs' | 'cutoff' | 'appearance' | 'support' | 'apk' | 'simpeg' | 'api';
 
 export default function ApplicationSettingsForm({settings, canEdit, simpeg, mobileApi}: {settings: Settings; canEdit: boolean; simpeg: ReactNode; mobileApi: ReactNode}) {
     const [activeTab, setActiveTab] = useState<SettingsTab>(settings.home_banners ? 'banners' : 'session');
     const tabs: {id: SettingsTab; label: string}[] = [
         ...(settings.home_banners ? [{id: 'banners' as const, label: 'Banner beranda PWA'}] : []),
+        {id: 'profile-art', label: 'Ilustrasi profil'},
         {id: 'session', label: 'Sesi login aplikasi'},
         {id: 'cutoff', label: 'Cutoff absensi'},
         {id: 'appearance', label: 'Tampilan'},
@@ -40,15 +41,15 @@ export default function ApplicationSettingsForm({settings, canEdit, simpeg, mobi
         {id: 'api', label: 'API mobile & biometrik'},
         {id: 'api-docs', label: 'Dokumentasi API'},
     ];
-    const isApplicationTab = ['session', 'cutoff', 'appearance', 'support', 'api-docs'].includes(activeTab);
+    const isApplicationTab = ['session', 'cutoff', 'appearance', 'support', 'api-docs', 'profile-art'].includes(activeTab);
     function panelProps(id: SettingsTab) {
         return {id: `settings-panel-${id}`, role: 'tabpanel', 'aria-labelledby': `settings-tab-${id}`, tabIndex: 0, style: {display: activeTab === id ? 'contents' : 'none'}};
     }
     function selectErrorTab(errors: Record<string, string>) {
         const field = Object.keys(errors)[0] ?? '';
-        setActiveTab(field === 'internal_api_new_days' ? 'api-docs' : field === 'token_days' ? 'session' : field === 'attendance_cutoff_day' ? 'cutoff' : field.startsWith('support_contacts') ? 'support' : 'appearance');
+        setActiveTab(field === 'profile_illustration_enabled' ? 'profile-art' : field === 'internal_api_new_days' ? 'api-docs' : field === 'token_days' ? 'session' : field === 'attendance_cutoff_day' ? 'cutoff' : field.startsWith('support_contacts') ? 'support' : 'appearance');
     }
-    const form = useForm<Settings>({...defaultAppearance, ...settings, internal_api_new_days: settings.internal_api_new_days ?? 14, sidebar_icon_color: settings.sidebar_icon_color ?? null, support_contacts: settings.support_contacts ?? []});
+    const form = useForm<Settings>({...defaultAppearance, ...settings, profile_illustration_enabled: settings.profile_illustration_enabled ?? true, internal_api_new_days: settings.internal_api_new_days ?? 14, sidebar_icon_color: settings.sidebar_icon_color ?? null, support_contacts: settings.support_contacts ?? []});
     const [resetNotice, setResetNotice] = useState(false);
     const errors = form.errors as Record<string, string>;
     function updateContact(index: number, field: keyof SupportContact, value: string) {
@@ -85,6 +86,7 @@ export default function ApplicationSettingsForm({settings, canEdit, simpeg, mobi
             <div className="settings-content session-setting"><label className="settings-label">Tanggal cutoff<input type="number" min={1} max={31} required disabled={!canEdit} value={form.data.attendance_cutoff_day} onChange={event => form.setData('attendance_cutoff_day', event.target.valueAsNumber || 0)}/>{errors.attendance_cutoff_day && <small className="error">{errors.attendance_cutoff_day}</small>}</label><p>Contoh cutoff 20. Periode Desember dimulai 21 November dan berakhir 20 Desember.</p></div>
         </section>
         </fieldset>
+        <fieldset {...panelProps('profile-art')} disabled={activeTab !== 'profile-art'}><section className="panel"><div className="panel-heading"><div><h2>Ilustrasi profil PWA & APK</h2><p>Atur tampilan karakter dan doodle pada header Profil pegawai.</p></div></div><div className="settings-content"><label className="flex items-center gap-3"><input type="checkbox" role="switch" aria-label="Tampilkan ilustrasi profil PWA dan APK" checked={form.data.profile_illustration_enabled} disabled={!canEdit || form.processing} onChange={event => form.setData('profile_illustration_enabled', event.target.checked)}/><span>{form.data.profile_illustration_enabled ? 'Aktif' : 'Nonaktif'}</span></label><p className="muted">Berlaku untuk PWA dan APK yang mendukung fitur ini. Saat nonaktif, header memakai warna tema tanpa ilustrasi. Perubahan diterima saat pegawai membuka kembali menu Profil atau memuat ulang aplikasi.</p>{errors.profile_illustration_enabled && <p className="error">{errors.profile_illustration_enabled}</p>}</div></section></fieldset>
         <fieldset {...panelProps('api-docs')} disabled={activeTab !== 'api-docs'}>
             <section className="panel"><div className="panel-heading"><div><h2>Penanda endpoint API baru</h2><p>Durasi label Baru pada daftar dan detail API internal.</p></div></div><div className="settings-content"><label className="settings-label max-w-sm">Lama tampil label Baru (hari)<input aria-label="Lama tampil label Baru (hari)" type="number" min={0} max={3650} required disabled={!canEdit} value={form.data.internal_api_new_days} onChange={event => form.setData('internal_api_new_days', event.target.valueAsNumber || 0)}/>{errors.internal_api_new_days && <small className="error">{errors.internal_api_new_days}</small>}</label><p className="muted">Default 14 hari. Isi 0 untuk menyembunyikan label. Durasi dihitung sejak endpoint pertama kali terdeteksi di dokumentasi API internal, dan tidak dimulai ulang saat halaman dimuat kembali. Endpoint lama tidak ditandai baru.</p></div></section>
         </fieldset>

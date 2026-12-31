@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Employee;
 use App\Models\User;
 use App\Services\ApplicationSettings;
+use App\Services\MobileProfile;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
@@ -31,6 +32,23 @@ class ApplicationSettingsTest extends TestCase
         $restricted = User::factory()->create(['role' => 'admin_sdm', 'all_offices' => false]);
         $this->actingAs($restricted)->put('/admin/settings/application', [...$values, 'internal_api_new_days' => 1])->assertForbidden();
         $this->assertSame(3650, app(ApplicationSettings::class)->values()['internal_api_new_days']);
+    }
+
+    public function test_profile_illustration_toggle_is_shared_by_mobile_profiles_and_requires_global_management(): void
+    {
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $employee = Employee::factory()->create();
+        $user = User::findOrFail($employee->user_id);
+        $values = ['token_days' => 60, 'theme_colors' => ['#087D81'], 'login_colors' => ['#DFEDF7']];
+        $this->assertTrue(app(MobileProfile::class)->forEmployee($employee, $user)['profile_illustration_enabled']);
+        foreach ([false, true, false] as $enabled) {
+            $this->actingAs($admin)->put('/admin/settings/application', [...$values, 'profile_illustration_enabled' => $enabled])->assertSessionHasNoErrors();
+            $this->assertSame($enabled, app(ApplicationSettings::class)->values()['profile_illustration_enabled']);
+            $this->assertSame($enabled, app(MobileProfile::class)->forEmployee($employee, $user)['profile_illustration_enabled']);
+        }
+        $this->put('/admin/settings/application', [...$values, 'profile_illustration_enabled' => 'invalid'])->assertSessionHasErrors('profile_illustration_enabled');
+        $this->assertFalse(app(ApplicationSettings::class)->values()['profile_illustration_enabled']);
+        $this->actingAs($user)->put('/admin/settings/application', [...$values, 'profile_illustration_enabled' => true])->assertForbidden();
     }
 
     public function test_mobile_login_uses_sixty_days_by_default(): void

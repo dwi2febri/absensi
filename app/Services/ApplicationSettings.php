@@ -11,6 +11,7 @@ class ApplicationSettings
 {
     public const DEFAULTS = [
         'token_days' => 60,
+        'profile_illustration_enabled' => true,
         'internal_api_new_days' => 14,
         'attendance_cutoff_day' => 20,
         'theme_colors' => ['#087D81'],

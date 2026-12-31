@@ -26,6 +26,7 @@ class MobileProfile
             'password_managed_by_sso' => $this->sso->enabled(),
             'initial_password' => ! $this->sso->enabled() && (bool) $user->initial_password,
             'onboarding' => $this->faces->status($employee),
+            'profile_illustration_enabled' => (bool) app(ApplicationSettings::class)->values()['profile_illustration_enabled'],
             'server_time' => now()->toIso8601String(),
         ];
     }
